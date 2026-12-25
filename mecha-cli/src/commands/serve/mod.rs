@@ -1316,6 +1316,66 @@ fn api() -> gate::Owned {
         )
         .at("/api/tasks", Owner::Of(Feature::Tasks), get(board::tasks))
         .at(
+            "/api/tasks/projects",
+            Owner::Of(Feature::Tasks),
+            get(board::projects),
+        )
+        .at(
+            "/api/tasks/projects/create",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::project_create),
+        )
+        .at(
+            "/api/tasks/projects/adopt",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::project_adopt),
+        )
+        .at(
+            "/api/tasks/projects/rename",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::project_rename),
+        )
+        .at(
+            "/api/tasks/projects/pin",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::project_pin),
+        )
+        .at(
+            "/api/tasks/projects/unpin",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::project_unpin),
+        )
+        .at(
+            "/api/tasks/projects/layout",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::project_layout),
+        )
+        .at(
+            "/api/tasks/projects/archive",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::project_archive),
+        )
+        .at(
+            "/api/tasks/projects/restore",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::project_restore),
+        )
+        .at(
+            "/api/tasks/rename",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::task_rename),
+        )
+        .at(
+            "/api/tasks/project",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::task_project),
+        )
+        .at(
+            "/api/tasks/bring-back",
+            Owner::Of(Feature::Tasks),
+            axum::routing::post(board::task_bring_back),
+        )
+        .at(
             "/api/tasks/set",
             Owner::Of(Feature::Tasks),
             axum::routing::post(board::task_set),
@@ -2929,6 +2989,18 @@ mod tests {
             ("POST", "/api/mail/compose", "mail"),
             ("POST", "/api/mail/write", "mail"),
             ("POST", "/api/tasks/order", "tasks"),
+            ("GET", "/api/tasks/projects", "tasks"),
+            ("POST", "/api/tasks/projects/create", "tasks"),
+            ("POST", "/api/tasks/projects/adopt", "tasks"),
+            ("POST", "/api/tasks/projects/rename", "tasks"),
+            ("POST", "/api/tasks/projects/pin", "tasks"),
+            ("POST", "/api/tasks/projects/unpin", "tasks"),
+            ("POST", "/api/tasks/projects/layout", "tasks"),
+            ("POST", "/api/tasks/projects/archive", "tasks"),
+            ("POST", "/api/tasks/projects/restore", "tasks"),
+            ("POST", "/api/tasks/rename", "tasks"),
+            ("POST", "/api/tasks/project", "tasks"),
+            ("POST", "/api/tasks/bring-back", "tasks"),
             ("GET", "/api/mail/contacts?q=a", "graph"),
             ("GET", "/api/mail/rules", "mail_rules"),
             ("POST", "/api/mail/rules/add", "mail_rules"),
@@ -3455,6 +3527,18 @@ mod tests {
             ("POST", "/api/entity/unalias"),
             ("POST", "/api/entity/merge"),
             ("POST", "/api/entity/create"),
+            ("GET", "/api/tasks/projects"),
+            ("POST", "/api/tasks/projects/create"),
+            ("POST", "/api/tasks/projects/adopt"),
+            ("POST", "/api/tasks/projects/rename"),
+            ("POST", "/api/tasks/projects/pin"),
+            ("POST", "/api/tasks/projects/unpin"),
+            ("POST", "/api/tasks/projects/layout"),
+            ("POST", "/api/tasks/projects/archive"),
+            ("POST", "/api/tasks/projects/restore"),
+            ("POST", "/api/tasks/rename"),
+            ("POST", "/api/tasks/project"),
+            ("POST", "/api/tasks/bring-back"),
             // The proposal stores, and the higher-stakes half: an accept on
             // `rules` changes a prompt every future
             // run reads, and one on `entities` applies a

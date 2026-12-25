@@ -133,6 +133,41 @@ const draw = (t, extra = {}) => render(Card, {
   props: { t, open: true, questions: [], actions: { state: questionState() }, comment: '', starting: null, ...extra },
 }).body;
 
+test('checklists suppress a saved reading while keeping edit and the task conversation accessible', () => {
+  const html = draw({ ...old, lane: 'mecha', shape: 'look-up', project_listed: true, project_layout: 'checklist', offer: 'Read the catalogue' }, { grouped: true, edit: () => {} });
+  assert.doesNotMatch(html, /Kind of task|Read the catalogue|Keep it mine|mecha will do this/);
+  assert.match(html, />Edit</);
+  assert.match(html, /Run in background/);
+});
+
+const { default: TaskForm } = await import('../src/lib/TaskForm.svelte');
+const { default: TaskBoard } = await import('../src/lib/TaskBoard.svelte');
+test('the whole task form keeps the footer outside its scroller and preserves an unlisted label', () => {
+  const html = render(TaskForm, { props: {
+    row: { ...old, name: 'Fold fins', project: 'Blue kite', project_id: 'p1', project_listed: false, notes: 'thin paper' },
+    projects: [], items: demoTasks.items,
+  } }).body;
+  for (const label of ['Edit task', 'Fold fins', 'Who does it', 'Together', 'Next week', 'No project · Blue kite', 'Tag', 'thin paper']) {
+    assert.ok(html.includes(label), label);
+  }
+  assert.match(html, /<textarea[^>]*>thin paper<\/textarea>\s*<\/div>.*<footer[^>]*>.*Cancel.*Save.*<\/footer>/s);
+  const css = readFileSync(new URL('../src/lib/TaskForm.svelte', import.meta.url), 'utf8');
+  assert.match(css, /\.fields \{[^}]*min-height: 0;[^}]*overflow-y: auto;[^}]*overscroll-behavior: contain/);
+  assert.match(css, /footer \{[^}]*flex: none;[^}]*safe-area-inset-bottom/);
+});
+
+test('a folded project keeps its drop surface and an open checklist keeps its input', () => {
+  const columns = [
+    { key: 'p:1', label: 'Paper', project: { node_id: '1', name: 'Paper' }, open: false, rows: [] },
+    { key: 'p:2', label: 'Brass', project: { node_id: '2', name: 'Brass', layout: 'checklist' }, open: true, rows: [] },
+  ];
+  const html = render(TaskBoard, { props: { columns, layout: false } }).body;
+  assert.match(html, /data-column="p:1"/);
+  assert.match(html, /Options for Paper/);
+  assert.match(html, /Add a task to Brass/);
+  assert.doesNotMatch(html, /Add a task to Paper/);
+});
+
 const { default: ReplyAfter } = await import('../src/lib/ReplyAfter.svelte');
 test('thread actions follow the link and never offer an automatic send', () => {
   const drawReply = (row) => render(ReplyAfter, { props: { row } }).body;
@@ -671,7 +706,7 @@ test('the tag box offers each tag on the board once, most used first', () => {
 });
 
 test('the capture sheet shows due and tag without a click', () => {
-  const sheet = readFileSync(new URL('../src/lib/Tasks.svelte', import.meta.url), 'utf8');
+  const sheet = readFileSync(new URL('../src/lib/TaskForm.svelte', import.meta.url), 'utf8');
   assert.ok(!sheet.includes('moreFields') && !sheet.includes('more — due'), 'nothing hides the two fields');
   assert.match(sheet, /<span>Due <i>optional<\/i><\/span>/);
   assert.match(sheet, /<span>Tag <i>optional<\/i><\/span>/);
@@ -679,7 +714,7 @@ test('the capture sheet shows due and tag without a click', () => {
   assert.match(sheet, /function pickTag\(tag\) \{\s*addContext = tag;\s*tagBox\?\.focus\(\);/, 'and hands the focus to the tag box, so ↵ still captures');
   assert.ok(!sheet.includes('<datalist'), 'no native popup competes for ↵ and Esc');
   assert.match(sheet, /use:focusOnOpen/, 'the name box takes the focus as the sheet opens');
-  assert.match(sheet, /due: captureDue\(addDue, when, whenDismissed\)/, 'the add sends the date captureDue picks');
+  assert.match(sheet, /due: captureDue\(addDue, when, whenDismissed \|\| explicit\)/, 'the add sends the date captureDue picks');
 });
 
 test('a cached plan is drawn only for the conversation it came from', () => {

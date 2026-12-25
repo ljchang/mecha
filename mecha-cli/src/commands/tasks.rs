@@ -46,6 +46,9 @@ pub enum Cmd {
         /// Also show done and dropped tasks — the history.
         #[arg(long)]
         closed: bool,
+        /// Include Someday when the store supports it.
+        #[arg(long)]
+        include_parked: bool,
         /// Machine output: the tool's own JSON, which is what the modal reads.
         #[arg(long)]
         json: bool,
@@ -65,6 +68,14 @@ pub enum Cmd {
         /// GTD context tag, e.g. `@email`, `@lab`.
         #[arg(long)]
         context: Option<String>,
+        /// Choose who takes the task. Only the web form also asks for a start.
+        #[arg(long, value_parser = ["yours", "mecha", "shared"])]
+        lane: Option<String>,
+        /// Read private notes from standard input.
+        #[arg(long)]
+        notes_stdin: bool,
+        #[arg(long)]
+        json: bool,
         /// Which surface is capturing the task — `cli`, `tui`, `web`,
         /// `slack` or `graph-tui`. Set by the surface that shells out,
         /// never typed; it lands on the task's log.
@@ -265,6 +276,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
     super::features::require(Feature::Tasks)?;
     match args.cmd.unwrap_or(Cmd::List {
         closed: false,
+        include_parked: false,
         json: false,
     }) {
         Cmd::CheckWait { task, token } => {
@@ -272,14 +284,38 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             println!("{}", serde_json::to_string(&sample)?);
             Ok(())
         }
-        Cmd::List { closed, json } => list(global, closed, json).await,
+        Cmd::List {
+            closed,
+            include_parked,
+            json,
+        } => list(global, closed, include_parked, json).await,
         Cmd::Add {
             name,
             due,
             project,
             context,
+            lane,
+            notes_stdin,
+            json,
             surface,
-        } => add(global, &name.join(" "), due, project, context, surface).await,
+        } => {
+            let notes = notes_stdin
+                .then(|| std::io::read_to_string(std::io::stdin()))
+                .transpose()?;
+            let mut fields = json!({"name": name.join(" ")});
+            for (key, value) in [
+                ("due", due),
+                ("project", project),
+                ("context", context),
+                ("lane", lane),
+                ("notes", notes),
+            ] {
+                if let Some(v) = value {
+                    fields[key] = Value::String(v);
+                }
+            }
+            add(global, fields, surface, json).await
+        }
         Cmd::Read {
             task,
             recent,
@@ -731,9 +767,26 @@ pub(super) fn attach_waits(board: &mut Value, store: &mecha_core::workflow::Work
     }
 }
 
-async fn list(global: &GlobalOpts, closed: bool, as_json: bool) -> Result<()> {
+async fn list(
+    global: &GlobalOpts,
+    closed: bool,
+    include_parked: bool,
+    as_json: bool,
+) -> Result<()> {
     super::mail::reply::observe(global).await;
-    let mut board = call(global, "kg_task_list", json!({ "include_closed": closed })).await?;
+    let prepared = setup::prepare_tools(global, false).await?;
+    let mut args = json!({"include_closed": closed});
+    // Ask only on the Tasks page. Home and the scheduler must not see parked work.
+    let supported = include_parked
+        && find_tool(&prepared.registry, "kg_task_list")
+            .is_some_and(|t| t.input_schema()["properties"]["include_parked"]["type"] == "boolean");
+    if supported {
+        args["include_parked"] = json!(true);
+    }
+    let mut board = call_with(&prepared, "kg_task_list", args).await?;
+    if include_parked {
+        board["projects_supported"] = json!(supported);
+    }
     super::mail::reply::attach(&mut board)?;
     board_defaults(&mut board);
     attach_waits(
@@ -886,10 +939,13 @@ async fn save_reading(
     prepared: &setup::PreparedTools,
     task: &str,
     shape: Option<Shape>,
-    lane: Lane,
+    lane: Option<Lane>,
     words: mecha_core::closure::LogWords,
 ) -> Result<()> {
-    let mut args = json!({"task": task, "lane": lane});
+    let mut args = json!({"task": task});
+    if let Some(lane) = lane {
+        args["lane"] = json!(lane);
+    }
     if let Some(shape) = shape {
         args["shape"] = json!(shape);
     }
@@ -900,7 +956,9 @@ async fn save_reading(
         Ok(_) => {}
     }
     let saved = find_task_with(prepared, task).await?;
-    if saved["lane"] != json!(lane) || shape.is_some_and(|s| saved["shape"] != json!(s)) {
+    if lane.is_some_and(|l| saved["lane"] != json!(l))
+        || shape.is_some_and(|s| saved["shape"] != json!(s))
+    {
         bail!(UPDATE_GRAPH);
     }
     Ok(())
@@ -916,7 +974,7 @@ pub(super) async fn save_capture_reading(
         prepared,
         task,
         Some(shape),
-        lane,
+        Some(lane),
         mecha_core::closure::LogWords::harness("capture"),
     )
     .await
@@ -960,7 +1018,7 @@ async fn correct(
     let (shape, lane) = match edit {
         Correction::Lane(lane) => {
             let shape = serde_json::from_value(row["shape"].clone()).unwrap_or(Shape::Unknown);
-            if lane != Lane::Yours && lane != capture::lane_of(shape, mail) {
+            if mail.is_some() && lane != Lane::Yours && lane != capture::lane_of(shape, mail) {
                 if mail.is_some_and(|name| !capture::is_harness_mail_name(name)) {
                     bail!("Tasks from mail stay yours for now.");
                 }
@@ -970,7 +1028,7 @@ async fn correct(
         }
         Correction::Shape(shape) => (Some(shape), capture::lane_of(shape, mail)),
     };
-    save_reading(&prepared, task, shape, lane, words).await?;
+    save_reading(&prepared, task, shape, Some(lane), words).await?;
     println!("Updated {task}.");
     Ok(())
 }
@@ -1092,6 +1150,7 @@ async fn read_tasks(
         .iter()
         .filter(|row| {
             open_task(row)
+                && row["project_layout"] != "checklist"
                 && row["shape"].is_null()
                 // Even a graph that lost the reading must never send a
                 // generated mail name to the model. Old names still qualify.
@@ -1124,17 +1183,31 @@ async fn read_tasks(
             .with_context(|| format!("Could not read {id}."))?;
         // A person may have corrected or closed it while the model was answering.
         let current = find_task_with(&prepared, id).await?;
-        if !open_task(&current) || !current["shape"].is_null() {
+        if !open_task(&current)
+            || current["project_layout"] == "checklist"
+            || !current["shape"].is_null()
+        {
             continue;
         }
         // Preserve an explicit owner choice made before the first reading.
         let mail = mail_name(&current);
         let lane = if current["lane"].is_null() || mail.is_some() {
-            capture::lane_of(shape, mail)
+            let lane = capture::lane_of(shape, mail);
+            save_capture_reading(&prepared, id, shape, lane).await?;
+            lane
         } else {
-            serde_json::from_value(current["lane"].clone())?
+            // Write only the shape. A stale lane could undo a newer owner edit.
+            let lane = serde_json::from_value(current["lane"].clone())?;
+            save_reading(
+                &prepared,
+                id,
+                Some(shape),
+                None,
+                mecha_core::closure::LogWords::harness("capture"),
+            )
+            .await?;
+            lane
         };
-        save_capture_reading(&prepared, id, shape, lane).await?;
         report(id, shape, lane);
     }
     Ok(())
@@ -1142,21 +1215,49 @@ async fn read_tasks(
 
 async fn add(
     global: &GlobalOpts,
-    name: &str,
-    due: Option<String>,
-    project: Option<String>,
-    context: Option<String>,
+    mut args: Value,
     surface: Option<String>,
+    as_json: bool,
 ) -> Result<()> {
-    let flagged = surface_flag(surface.as_deref())?;
-    let mut args = json!({ "name": name });
-    for (key, value) in [("due", due), ("project", project), ("context", context)] {
-        if let Some(v) = value {
-            args[key] = json!(v);
+    let words = mecha_core::closure::acting_log_words(surface_flag(surface.as_deref())?);
+    let prepared = setup::prepare_tools(global, false).await?;
+    if args.get("lane").is_some() || args.get("notes").is_some() {
+        anyhow::ensure!(
+            words.actor == mecha_core::closure::Actor::Owner.as_str(),
+            "Only the owner can choose a lane or write notes."
+        );
+        let create = find_tool(&prepared.registry, "kg_task_create").with_context(|| {
+            super::features::graph_tool_absent(Feature::Tasks, "kg_task_create")
+        })?;
+        let schema = create.input_schema();
+        for key in ["lane", "notes"] {
+            anyhow::ensure!(
+                args.get(key).is_none() || schema["properties"].get(key).is_some(),
+                "Update mecha-graph to save {key}. No task was created."
+            );
         }
     }
-    stamp(&mut args, mecha_core::closure::acting_log_words(flagged));
-    let out = call(global, "kg_task_create", args).await?;
+    let name = args["name"].clone();
+    stamp(&mut args, words);
+    // Create once with all fields. An uncertain reply must never trigger a second insert.
+    let out = match write_with_outcome(&prepared, "kg_task_create", args).await {
+        Ok(out) => out,
+        Err(WriteFailure::Refused(e)) => return Err(e),
+        Err(WriteFailure::Unknown(e)) => {
+            return Err(e.context(
+                "The graph did not confirm the new task. Check the board before retrying.",
+            ));
+        }
+    };
+    if as_json {
+        let row = &out["task"];
+        println!(
+            "{}",
+            json!({"id": out["id"], "lane": row["lane"], "project_layout": row["project_layout"]})
+        );
+        return Ok(());
+    }
+    let name = name.as_str().unwrap_or_default();
     println!(
         "{}  {}",
         out["id"].as_str().unwrap_or("created"),
@@ -5915,6 +6016,9 @@ fn work_prompt_with_delivery(
         Some("assemble-and-draft") if reach.propose_plan => p.push_str("This is a task to gather material and write a draft. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait. After the answer, do your steps and stage the draft for the owner. Send nothing.\n"),
         Some("look-up") => p.push_str("This is a look-up: find the answer and say where you found it.\n"),
         Some("reach-someone") => p.push_str("This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n"),
+        // Together means the owner has a part in it. A task just added has
+        // no shape yet, so the lane alone must ask for the plan.
+        _ if field("lane") == Some("shared") && reach.propose_plan => p.push_str("The owner wants to do this together with you. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait.\n"),
         _ => {}
     }
     for (key, label) in [
@@ -6897,14 +7001,15 @@ mod tests {
         let lamp = "which form does the lamp order need";
         let board = json!({"v":1,"next":10,"tasks":[
             {"id":"task-1","name":"crates","status":"next","created_at":now-chrono::Duration::hours(1)},
-            {"id":"task-2","name":lamp,"status":"working","created_at":now-chrono::Duration::days(2)},
+            {"id":"task-2","name":lamp,"status":"working","lane":"shared","created_at":now-chrono::Duration::days(2)},
             {"id":"task-3","name":"too old","status":"next","created_at":now-chrono::Duration::days(9)},
             {"id":"task-4","name":"closed","status":"done","created_at":now-chrono::Duration::days(3)},
             {"id":"task-5","name":lamp,"status":"next","created_at":now-chrono::Duration::days(1),"captured_from":{"kind":"mail","id":"lamp"}},
             {"id":"task-6","name":"after error","status":"inbox","created_at":now},
             {"id":"task-7","name":"Mail on 2026-12-18","status":"next","created_at":now-chrono::Duration::days(4),"captured_from":{"kind":"mail","id":"gaskets"}},
             {"id":"task-8","name":"Contact the lamp supplier","status":"next","created_at":now-chrono::Duration::days(5)},
-            {"id":"task-9","name":"Contact the lamp supplier","status":"next","created_at":now-chrono::Duration::days(6),"shape":"reach-someone","lane":"yours"}
+            {"id":"task-9","name":"Contact the lamp supplier","status":"next","created_at":now-chrono::Duration::days(6),"shape":"reach-someone","lane":"yours"},
+            {"id":"task-10","name":"skip this item","status":"inbox","created_at":now-chrono::Duration::days(6),"project_layout":"checklist"}
         ]});
         for mode in ["absent", "ignore", "refuse", "save"] {
             std::fs::write(&path, board.to_string()).unwrap();
@@ -6936,7 +7041,7 @@ mod tests {
                 saved,
                 [
                     ("task-8".into(), Shape::ReachSomeone, Lane::Shared),
-                    ("task-2".into(), Shape::LookUp, Lane::Mecha),
+                    ("task-2".into(), Shape::LookUp, Lane::Shared),
                     ("task-5".into(), Shape::LookUp, Lane::Yours)
                 ]
             );
@@ -6965,7 +7070,8 @@ mod tests {
             assert!(board["tasks"][0]["shape"].is_null());
             assert_eq!(board["tasks"][8]["lane"], "yours");
             let events = board["events"].as_array().unwrap();
-            assert_eq!(events.len(), 6);
+            assert_eq!(events.len(), 5);
+            assert_eq!(board["tasks"][1]["lane"], "shared");
             assert!(events
                 .iter()
                 .all(|e| e["actor"] == "harness" && e["surface"] == "capture"));
@@ -7048,6 +7154,26 @@ mod tests {
                 "{shape}"
             );
         }
+    }
+
+    #[test]
+    fn a_task_done_together_opens_with_a_plan_before_it_has_a_shape() {
+        let together = "The owner wants to do this together with you. Before anything else, call `propose_plan`";
+        for shape in [Value::Null, json!("unknown"), json!("decide")] {
+            for (lane, asks) in [("shared", true), ("mecha", false), ("yours", false)] {
+                let task = json!({"name":"lamp","shape":shape,"lane":lane});
+                let p = work_prompt(&task, "", None, true, &reach());
+                assert_eq!(p.contains(together), asks, "{shape} {lane}");
+            }
+        }
+        // A shape with its own words keeps them, and says them alone.
+        for shape in ["look-up", "reach-someone", "assemble-and-draft"] {
+            let task = json!({"name":"lamp","shape":shape,"lane":"shared"});
+            assert!(!work_prompt(&task, "", None, true, &reach()).contains(together));
+        }
+        let bare = Reach::of(&mecha_core::tool::Registry::new());
+        let task = json!({"name":"lamp","lane":"shared"});
+        assert!(!work_prompt(&task, "", None, true, &bare).contains("propose_plan"));
     }
 
     #[test]
