@@ -29,7 +29,11 @@ pub enum Args {
 // Check before taking a router hold or following a loaded model. A nightly
 // command that is switched off must not even probe the server.
 fn enabled() -> Result<bool> {
-    Ok(feature::switch(&Config::load_global()?, Feature::WorkNotes) == Some(feature::Switch::On))
+    // Memory off switches this off too, and the nightly says nothing.
+    Ok(feature::switched_on(
+        &Config::load_global()?,
+        Feature::WorkNotes,
+    ))
 }
 
 pub fn preflight() -> Result<bool> {
@@ -260,5 +264,10 @@ work_notes = {on}
         ));
     }
     assert_eq!(surfaces[0], surfaces[1]);
+    std::fs::write(
+        home.dir.join("config.toml"),
+        "[features]\nwork_notes = true\nmemory = false\n",
+    )?;
+    assert!(!preflight()?, "off with the memory it needs, not an error");
     Ok(())
 }

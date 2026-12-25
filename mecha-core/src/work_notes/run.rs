@@ -48,7 +48,12 @@ fn refused(e: &anyhow::Error) -> bool {
 }
 
 fn idle(path: &Path) -> Result<Option<u64>> {
-    let meta = path.symlink_metadata()?;
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        // Forgotten since the walk began. The others are still to be read.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
     Ok((meta.is_file()
         && meta
             .modified()?
@@ -170,6 +175,7 @@ mod tests {
         let link = home.dir().join("link");
         std::os::unix::fs::symlink(&path, &link)?;
         assert_eq!(idle(&link)?, None);
+        assert_eq!(idle(&home.dir().join("gone"))?, None);
         Ok(())
     }
 
