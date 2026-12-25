@@ -16,6 +16,8 @@ use super::mac::Disks;
 use super::updates::{Browsers, Source, Updated, Version};
 use crate::proto::BrowserStatus;
 
+/// Where in the vault's state the sites' disks are.
+pub const SITES: &str = "sites";
 const DAY: u64 = 24 * 60 * 60;
 /// After a failure. A build that keeps failing its checks is fetched again
 /// each time, so this is not short.
@@ -78,7 +80,7 @@ pub fn browsers(from: &Path, state: &Path, whose: u32) -> Result<Browsers> {
             system: placed("system.erofs")?,
             browser: placed("browser.erofs")?,
             blank: placed("blank.ext4")?,
-            sites: own("sites")?,
+            sites: own(SITES)?,
         },
         placed_version: Version::parse(version.trim()).context("the placed browser's version")?,
         dir: own("browsers")?,

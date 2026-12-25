@@ -280,7 +280,7 @@ async fn a_forgotten_site_starts_signed_out() {
         assert_eq!(sent, before == "signed in");
         browser.end().await.unwrap();
         if forget {
-            walls.0.forget(&SiteId::parse("one").unwrap()).unwrap();
+            super::mac::forget(&walls.0.sites, &SiteId::parse("one").unwrap()).unwrap();
         }
     }
 }

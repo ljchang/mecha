@@ -67,46 +67,8 @@ impl Disks {
         })
     }
 
-    /// Deletes what `site`'s browser kept, its sign-in with it. Refused
-    /// while a session has the disk. The lock's file stays, empty: one that
-    /// was deleted could be held by two at once.
-    pub fn forget(&self, site: &SiteId) -> Result<()> {
-        let _only = self.only(site)?;
-        for kept in ["disk", "new"] {
-            let at = site.file(&self.sites, kept);
-            match std::fs::remove_file(&at) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(e).with_context(|| format!("deleting {}", at.display()));
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    /// Forgets every site that is not one of `enrolled`, and says how each
-    /// went. One that fails stops none of the others.
-    pub fn forget_all_but(&self, enrolled: &[String]) -> Result<Vec<(String, Result<()>)>> {
-        let mut went = Vec::new();
-        for found in std::fs::read_dir(&self.sites)? {
-            let name = found?.file_name().to_string_lossy().into_owned();
-            let Some(id) = name.strip_suffix(".disk") else {
-                continue;
-            };
-            if id != super::view::LOOKING && !enrolled.iter().any(|e| e == id) {
-                let done = SiteId::parse(id).and_then(|id| self.forget(&id));
-                went.push((id.to_string(), done));
-            }
-        }
-        Ok(went)
-    }
-
-    /// The site's lock, or a refusal while another session holds it. Two
-    /// VMs writing one filesystem would destroy it.
     fn only(&self, site: &SiteId) -> Result<Lock> {
-        let at = site.file(&self.sites, "lock");
-        let taken = Lock::take(&at).with_context(|| format!("opening {}", at.display()))?;
-        Ok(taken.ok_or(super::Busy)?)
+        only(&self.sites, site)
     }
 
     /// The site's disk, made if there is none, and in either case checked:
@@ -139,6 +101,58 @@ impl Disks {
         }
         Ok(at)
     }
+}
+
+/// The site's lock, or a refusal while another session holds it. Two VMs
+/// writing one filesystem would destroy it.
+fn only(sites: &Path, site: &SiteId) -> Result<Lock> {
+    let at = site.file(sites, "lock");
+    let taken = Lock::take(&at).with_context(|| format!("opening {}", at.display()))?;
+    Ok(taken.ok_or(super::Busy)?)
+}
+
+/// Deletes what `site`'s browser kept in `sites`, its sign-in with it.
+/// It takes the folder and no [`Disks`], since a sign-in is there also when
+/// the browser's own files are not. Refused while a session has the disk.
+/// The lock's file stays, empty: one that was deleted could be held by two
+/// at once.
+pub fn forget(sites: &Path, site: &SiteId) -> Result<()> {
+    if matches!(sites.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(());
+    }
+    let _only = only(sites, site)?;
+    for kept in ["disk", "new"] {
+        let at = site.file(sites, kept);
+        match std::fs::remove_file(&at) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("deleting {}", at.display()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Forgets every site that is not one of `enrolled`, and says how each
+/// went. One that fails stops none of the others.
+pub fn forget_all_but(sites: &Path, enrolled: &[String]) -> Result<Vec<(String, Result<()>)>> {
+    let mut went = Vec::new();
+    let found = match std::fs::read_dir(sites) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(went),
+        found => found?,
+    };
+    for found in found {
+        let name = found?.file_name().to_string_lossy().into_owned();
+        let Some(id) = name.strip_suffix(".disk") else {
+            continue;
+        };
+        // The vault's own end in a dash, as no site's name does.
+        if !id.ends_with('-') && !enrolled.iter().any(|e| e == id) {
+            let done = SiteId::parse(id).and_then(|id| forget(sites, &id));
+            went.push((id.to_string(), done));
+        }
+    }
+    Ok(went)
 }
 
 fn exclude(at: &Path) -> std::io::Result<()> {
@@ -286,26 +300,27 @@ mod tests {
             disks.disk(&id(site)).unwrap();
         }
         let held = disks.only(&id("one")).unwrap();
-        assert!(disks
-            .forget(&id("one"))
+        assert!(forget(&disks.sites, &id("one"))
             .unwrap_err()
             .is::<crate::site::Busy>());
         assert!(there("one"));
         drop(held);
-        disks.forget(&id("one")).unwrap();
+        forget(&disks.sites, &id("one")).unwrap();
         assert!(!there("one") && there("one-more"));
-        disks.forget(&id("one")).unwrap();
-        disks.forget(&id("never")).unwrap();
+        forget(&disks.sites, &id("one")).unwrap();
+        forget(&disks.sites, &id("never")).unwrap();
 
         for site in ["held", "looking-"] {
             disks.disk(&id(site)).unwrap();
         }
         let _held = disks.only(&id("held")).unwrap();
-        let mut went = disks.forget_all_but(&["one-more".into()]).unwrap();
+        let mut went = forget_all_but(&disks.sites, &["one-more".into()]).unwrap();
         went.sort_by(|a, b| a.0.cmp(&b.0));
         let went: Vec<_> = went.iter().map(|(n, d)| (n.as_str(), d.is_ok())).collect();
         assert_eq!(went, [("gone", true), ("held", false)]);
-        assert!(!there("gone") && there("one-more") && there("looking-"));
+        assert!(!there("gone") && there("one-more"));
+        assert!(there("looking-"), "the vault's own");
+        forget(&dir.path().join("none"), &id("one")).unwrap();
     }
 
     #[test]

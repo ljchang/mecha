@@ -469,7 +469,12 @@ impl Door {
         // was removed and its profile could not be deleted then. Asked of
         // the list, since what is on it is not to be touched.
         if let Some(name) = new {
-            let listed = service.with_store(|store, _, _| store.sites())?;
+            // The passkey first: nothing is deleted on a request nobody
+            // signed. It is looked up again below, with the act.
+            let listed = service.with_store(|store, _, _| {
+                self.signed(store, &answer, &asked)?;
+                Ok::<_, Refused>(store.sites()?)
+            })?;
             if !listed.iter().any(|s| s.name == name) {
                 if let Err(why) = self.forget_site(service, name.clone()).await {
                     let why = format!(
@@ -487,6 +492,13 @@ impl Door {
             }
         }
         Ok(said)
+    }
+
+    fn signed(&self, store: &Store, answer: &Finish, asked: &Asked) -> Result<(), Refused> {
+        let keys: Vec<_> = store.passkeys()?.into_iter().map(|k| k.key).collect();
+        proven(&answer.signed, &self.page, &asked.challenge, &keys)
+            .map(|_| ())
+            .map_err(|why| Refused::new(403, why.to_string()))
     }
 
     async fn forget_site(&self, service: &Service, name: String) -> Result<(), String> {
@@ -515,9 +527,7 @@ impl Door {
         // The key is looked up and the act done under one hold of the
         // store, so a passkey forgotten meanwhile does nothing more.
         service.with_store(|store, definitions, now| {
-            let keys: Vec<_> = store.passkeys()?.into_iter().map(|k| k.key).collect();
-            proven(&answer.signed, &self.page, &asked.challenge, &keys)
-                .map_err(|why| refused(why.to_string()))?;
+            self.signed(store, &answer, &asked)?;
             match asked.asking {
                 Asking::Act(act) => {
                     self.done(act, store, definitions, now, service.signings.clone())

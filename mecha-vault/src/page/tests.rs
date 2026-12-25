@@ -1301,6 +1301,11 @@ async fn a_new_site_starts_with_nothing_of_an_earlier_one_of_its_name() {
     site.enrol(&phone).await;
     let token = site.open(&phone).await;
     let new = acme_with("me@example.org", (Value::Null, Value::Null));
+    // Signed by a passkey the vault does not know, it deletes nothing.
+    let stranger = device(b"another");
+    let (status, _) = site.set_up(&stranger, &token, &new, CANARY).await;
+    assert_eq!(status, 403);
+    assert_eq!(asked.lock().unwrap().len(), 0, "deleted unsigned");
     let (status, said) = site.set_up(&phone, &token, &new, CANARY).await;
     assert_eq!(status, 409, "{said}");
     assert!(said.to_string().contains("on fire"), "{said}");

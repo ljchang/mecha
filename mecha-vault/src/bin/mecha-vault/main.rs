@@ -851,6 +851,36 @@ fn serve_at(
     let (service, keeping) = match site {
         None => (service, None),
         Some((from, state)) => {
+            let sites = state.join(mecha_vault::site::keep::SITES);
+            // Before anything can open a site: what is left of those
+            // removed by a build that kept it, or when it could not be
+            // deleted. A list that cannot be read removes nothing.
+            match &enrolled {
+                Ok(listed) => {
+                    let names: Vec<_> = listed.iter().map(|s| s.name.clone()).collect();
+                    let went = mecha_vault::site::mac::forget_all_but(&sites, &names);
+                    for (name, done) in went.unwrap_or_else(|e| {
+                        eprintln!("mecha-vault: the sites' folder cannot be read: {e:#}");
+                        Vec::new()
+                    }) {
+                        let is = "is no longer a site; what its browser kept";
+                        match done {
+                            Ok(()) => eprintln!("mecha-vault: {name} {is} was deleted"),
+                            Err(e) => {
+                                eprintln!("mecha-vault: {name} {is} could not be deleted: {e:#}")
+                            }
+                        }
+                    }
+                }
+                Err(e) => eprintln!("mecha-vault: the sites cannot be read: {e}"),
+            }
+            forgetter = Some(Arc::new(move |name| {
+                let sites = sites.clone();
+                Box::pin(async move {
+                    let id = mecha_vault::site::SiteId::parse(&name)?;
+                    mecha_vault::site::mac::forget(&sites, &id)
+                })
+            }));
             let known = mecha_vault::site::keep::Known::default();
             let found = mecha_vault::site::keep::browsers(&from, &state, vendors.1);
             if let Err(e) = &found {
@@ -861,33 +891,6 @@ fn serve_at(
             }
             let found = found.ok().map(Arc::new);
             if let Some(browsers) = found.clone() {
-                // Before anything can open a site: what is left of those
-                // removed by a build that kept it, or when it could not be
-                // deleted. A list that cannot be read removes nothing.
-                match &enrolled {
-                    Ok(sites) => {
-                        let names: Vec<_> = sites.iter().map(|s| s.name.clone()).collect();
-                        let went = browsers.placed.forget_all_but(&names);
-                        for (name, done) in went.unwrap_or_else(|e| {
-                            eprintln!("mecha-vault: the sites' folder cannot be read: {e:#}");
-                            Vec::new()
-                        }) {
-                            let is = "is no longer a site; what its browser kept";
-                            match done {
-                                Ok(()) => eprintln!("mecha-vault: {name} {is} was deleted"),
-                                Err(e) => eprintln!(
-                                    "mecha-vault: {name} {is} could not be deleted: {e:#}"
-                                ),
-                            }
-                        }
-                    }
-                    Err(e) => eprintln!("mecha-vault: the sites cannot be read: {e}"),
-                }
-                let disks = browsers.placed.clone();
-                forgetter = Some(Arc::new(move |name| {
-                    let disks = disks.clone();
-                    Box::pin(async move { disks.forget(&mecha_vault::site::SiteId::parse(&name)?) })
-                }));
                 opener = Some(Arc::new(move |visit| {
                     let browsers = browsers.clone();
                     Box::pin(async move {
