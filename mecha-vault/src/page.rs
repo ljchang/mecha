@@ -222,6 +222,7 @@ pub struct Door {
     now: fn() -> Instant,
     live: live::Lives,
     opener: Option<live::Opener>,
+    forgetter: Option<live::Forgetter>,
     /// Whether it has its port, so that no one is sent to a page that is
     /// not there.
     listening: std::sync::atomic::AtomicBool,
@@ -298,6 +299,7 @@ impl Door {
             now: Instant::now,
             live: live::Lives::default(),
             opener: None,
+            forgetter: None,
             listening: false.into(),
         })
     }
@@ -305,6 +307,12 @@ impl Door {
     /// How a site's browser is started here. Without it none is opened.
     pub fn opening(mut self, opener: live::Opener) -> Door {
         self.opener = Some(opener);
+        self
+    }
+
+    /// How what a site's browser kept is deleted here.
+    pub fn forgetting(mut self, forgetter: live::Forgetter) -> Door {
+        self.forgetter = Some(forgetter);
         self
     }
 
@@ -447,8 +455,36 @@ impl Door {
         }
     }
 
-    fn finish(&self, service: &Service, answer: Finish) -> Result<Value, Refused> {
+    async fn finish(&self, service: &Service, answer: Finish) -> Result<Value, Refused> {
         let asked = self.answered(&answer.challenge)?;
+        let dropped = match &asked.asking {
+            Asking::Act(Act::DropSite { name, .. }) => Some(name.clone()),
+            _ => None,
+        };
+        let mut said = self.finish_asked(service, answer, asked)?;
+        if let (Some(name), Some(forgetter)) = (dropped, self.forgetter.clone()) {
+            // In a task of its own: a page closed meanwhile stops nothing.
+            let (lives, signings) = (self.live.clone(), service.signings.clone());
+            let gone = tokio::spawn(async move { lives.forget(name, forgetter, signings).await });
+            let left = match gone.await {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(format!("{e:#}")),
+                Err(_) => Some("deleting it stopped".into()),
+            };
+            if let Some(why) = left {
+                eprintln!("mecha-vault: a removed site's browser data was not deleted: {why}");
+                said["left"] = why.into();
+            }
+        }
+        Ok(said)
+    }
+
+    fn finish_asked(
+        &self,
+        service: &Service,
+        answer: Finish,
+        asked: Asked,
+    ) -> Result<Value, Refused> {
         if let Asking::Enrol { .. } = asked.asking {
             return Err(Refused::new(403, "that challenge was for an enrolment"));
         }
@@ -821,7 +857,7 @@ impl Door {
                 let digest = act.digest()?;
                 self.ask(Asking::Act(act), &digest)?
             }
-            "/api/finish" => self.finish(service, read(&body)?)?,
+            "/api/finish" => self.finish(service, read(&body)?).await?,
             "/api/setup" => {
                 let typed = !body.is_empty();
                 let secret = typed.then(|| value_of(body)).transpose();

@@ -67,6 +67,40 @@ impl Disks {
         })
     }
 
+    /// Deletes what `site`'s browser kept, its sign-in with it. Refused
+    /// while a session has the disk. The lock's file stays, empty: one that
+    /// was deleted could be held by two at once.
+    pub fn forget(&self, site: &SiteId) -> Result<()> {
+        let _only = self.only(site)?;
+        for kept in ["disk", "new"] {
+            let at = site.file(&self.sites, kept);
+            match std::fs::remove_file(&at) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(e).with_context(|| format!("deleting {}", at.display()));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Forgets every site that is not one of `enrolled`, and says which.
+    pub fn forget_all_but(&self, enrolled: &[String]) -> Result<Vec<String>> {
+        let mut gone = Vec::new();
+        for found in std::fs::read_dir(&self.sites)? {
+            let name = found?.file_name().to_string_lossy().into_owned();
+            let Some(id) = name.strip_suffix(".disk") else {
+                continue;
+            };
+            if enrolled.iter().any(|e| e == id) {
+                continue;
+            }
+            self.forget(&SiteId::parse(id)?)?;
+            gone.push(id.to_string());
+        }
+        Ok(gone)
+    }
+
     /// The site's lock, or a refusal while another session holds it. Two
     /// VMs writing one filesystem would destroy it.
     fn only(&self, site: &SiteId) -> Result<Lock> {
@@ -241,6 +275,29 @@ mod tests {
         };
         assert!(e.to_string().contains("lists no hosts"), "{e:#}");
         assert!(std::fs::read_dir(&disks.sites).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_forgotten_site_keeps_nothing_and_the_others_keep_theirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let disks = disks(dir.path());
+        let id = |s: &str| SiteId::parse(s).unwrap();
+        let there = |s: &str| id(s).file(&disks.sites, "disk").exists();
+        for site in ["one", "one-more", "gone"] {
+            disks.disk(&id(site)).unwrap();
+        }
+        let held = disks.only(&id("one")).unwrap();
+        assert!(disks.forget(&id("one")).is_err(), "a session has it");
+        assert!(there("one"));
+        drop(held);
+        disks.forget(&id("one")).unwrap();
+        assert!(!there("one") && there("one-more"));
+        disks.forget(&id("one")).unwrap();
+        disks.forget(&id("never")).unwrap();
+
+        let gone = disks.forget_all_but(&["one-more".into()]).unwrap();
+        assert_eq!(gone, ["gone"]);
+        assert!(!there("gone") && there("one-more"));
     }
 
     #[test]

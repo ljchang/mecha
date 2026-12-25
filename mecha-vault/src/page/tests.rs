@@ -1226,6 +1226,58 @@ async fn a_browser_closes_whole_though_nobody_waits_for_it() {
     assert!(closed(), "it was let go of half way");
 }
 
+/// Removing a site signs the vault out of it: its browser is closed first,
+/// and what could not be deleted is said, never passed over.
+#[tokio::test]
+async fn a_removed_site_is_forgotten_after_its_browser_has_closed() {
+    for stays in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let script = crate::site::view::tests::Script {
+            closes_in: Duration::from_millis(300),
+            ..Default::default()
+        };
+        let asked: Arc<Mutex<Vec<(String, bool)>>> = Arc::default();
+        let (closed, log) = (script.closed.clone(), asked.clone());
+        let forgetter: live::Forgetter = Arc::new(move |name| {
+            let closed = closed.load(std::sync::atomic::Ordering::SeqCst);
+            log.lock().unwrap().push((name, closed));
+            let tries = log.lock().unwrap().len();
+            Box::pin(async move {
+                // Busy at first, as a disk is that is just let go.
+                anyhow::ensure!(!stays && tries > 1, "this site already has a session");
+                Ok(())
+            })
+        });
+        let site = site_with(tmp.path(), |door| {
+            door.opener = Some(scripted(&script));
+            door.forgetter = Some(forgetter);
+        })
+        .await;
+        let phone = device(b"phone");
+        site.enrol(&phone).await;
+        let token = site.open(&phone).await;
+        let acme = crate::enrolled::tests::acme();
+        let shown = json!(acme.digest());
+        site.service
+            .with_store(|s, _, _| s.enrol_site(acme.clone(), None))
+            .unwrap();
+        let view = json!({ "act": "view", "name": "acme", "shown": shown });
+        let (_, said) = site.act(&phone, &token, view).await;
+        let view = said["view"].as_str().unwrap().to_string();
+        assert_eq!(looked(&site, &view).await.1["state"], "open");
+
+        let drop = json!({ "act": "drop_site", "name": "acme", "shown": shown, "password": null });
+        let (status, said) = site.act(&phone, &token, drop).await;
+        assert_eq!((status, &said["done"]), (200, &json!("dropped")), "{said}");
+        assert_eq!(said["left"].is_string(), stays, "{said}");
+        assert_eq!(site.listing(&token).await["sites"], json!([]));
+        let asked = asked.lock().unwrap().clone();
+        assert!(asked.len() > 1, "it was not tried again");
+        assert!(asked.iter().all(|a| *a == ("acme".to_string(), true)));
+        assert_eq!(looked(&site, &view).await.1["state"], "closed");
+    }
+}
+
 /// Whoever asks is sent to a page that is there, or told there is none.
 #[tokio::test]
 async fn the_pages_address_is_given_only_once_it_listens() {

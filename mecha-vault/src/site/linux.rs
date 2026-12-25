@@ -76,6 +76,50 @@ pub(super) fn wall(stream: tokio::net::UnixStream, site: &SiteId) -> Wall {
     }
 }
 
+/// Told in place of what to run: the site is to be forgotten.
+const FORGET: &str = "forget";
+const FORGOTTEN: &[u8] = b"MECHA-SITE-FORGOTTEN\n";
+/// How long the service has to delete a profile.
+const FORGETS: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Has the service delete what `site`'s browser kept, its sign-in with it.
+/// Only its own word for it counts: a service of before this knows no such
+/// request, and ends saying nothing.
+pub async fn forget(socket: &Path, site: &SiteId) -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let asked = async {
+        let mut stream = tokio::net::UnixStream::connect(socket).await?;
+        super::ready(&mut stream).await?;
+        for said in [site.0.as_str(), FORGET] {
+            stream.write_all(&(said.len() as u32).to_be_bytes()).await?;
+            stream.write_all(said.as_bytes()).await?;
+        }
+        let mut answer = Vec::new();
+        stream.take(64).read_to_end(&mut answer).await?;
+        if answer != FORGOTTEN {
+            bail!("the site browser's service did not delete the site's profile; its log says why");
+        }
+        Ok(())
+    };
+    tokio::time::timeout(FORGETS, asked)
+        .await
+        .context("the site browser's service did not answer")?
+}
+
+/// Deletes the site's profile. Refused while a session has it. The lock's
+/// file stays, empty: one that was deleted could be held by two at once.
+fn forget_here(state: &Path, site: &SiteId) -> Result<()> {
+    let _only = Lock::take(&site.file(state, "lock"))
+        .context("the site's lock")?
+        .context("this site already has a session")?;
+    match std::fs::remove_dir_all(site.file(state, "profile")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).context("deleting the site's profile")
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The whole of an instance's life, from its first word to the browser's
 /// exit code. Called before there is a second thread: what is shut here is
 /// shut for this thread and what it starts.
@@ -88,7 +132,14 @@ pub fn inside() -> Result<i32> {
     out.flush()?;
     drop(out);
     let site = SiteId::parse(&frame()?)?;
-    let mut told: Inside = serde_json::from_str(&frame()?).context("the instructions")?;
+    let told = frame()?;
+    if told == FORGET {
+        forget_here(&state, &site)?;
+        std::io::stdout().write_all(FORGOTTEN)?;
+        std::io::stdout().flush()?;
+        return Ok(0);
+    }
+    let mut told: Inside = serde_json::from_str(&told).context("the instructions")?;
     told.browser = browser()?;
 
     // Held by this process and, since its descriptor is handed on, by the
@@ -265,6 +316,48 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    #[test]
+    fn a_forgotten_site_keeps_nothing_and_the_others_keep_theirs() {
+        let state = tempfile::tempdir().unwrap();
+        let id = |s: &str| SiteId::parse(s).unwrap();
+        let (one, two) = (id("one"), id("two"));
+        for site in [&one, &two] {
+            let at = profile(state.path(), site).unwrap();
+            std::fs::create_dir(at.join("Default")).unwrap();
+            std::fs::write(at.join("Default/Cookies"), b"signed in").unwrap();
+        }
+        let there = |s: &SiteId| s.file(state.path(), "profile").exists();
+        let held = Lock::take(&one.file(state.path(), "lock")).unwrap();
+        assert!(forget_here(state.path(), &one).is_err(), "a session has it");
+        assert!(there(&one));
+        drop(held);
+        forget_here(state.path(), &one).unwrap();
+        assert!(!there(&one) && there(&two));
+        forget_here(state.path(), &one).unwrap();
+    }
+
+    /// Anything but the service's own word is a profile that may be there.
+    #[tokio::test]
+    async fn a_site_is_forgotten_only_when_the_service_says_so() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for (says, done) in [(FORGOTTEN, true), (&b""[..], false), (ENDED_WELL, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path().join("s");
+            let listener = tokio::net::UnixListener::bind(&at).unwrap();
+            let service = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                stream.write_all(READY).await.unwrap();
+                let mut told = [0; 4 + 3 + 4 + 6];
+                stream.read_exact(&mut told).await.unwrap();
+                stream.write_all(says).await.unwrap();
+                told
+            });
+            let site = SiteId::parse("one").unwrap();
+            assert_eq!(forget(&at, &site).await.is_ok(), done, "{says:?}");
+            assert_eq!(&service.await.unwrap(), b"\0\0\0\x03one\0\0\0\x06forget");
+        }
     }
 
     #[test]
