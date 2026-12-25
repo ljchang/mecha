@@ -1,5 +1,6 @@
 //! Host operations over a memory store: the mecha home's
 //! (`mecha_core::memory_home`) unless `--request` names a manifest.
+//! Offline recovery takes explicit paths and never opens the home implicitly.
 
 mod local_model;
 mod recovery;

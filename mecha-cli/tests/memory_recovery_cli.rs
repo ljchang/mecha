@@ -51,7 +51,7 @@ fn input(id: &str) -> Capture {
     }
 }
 fn matches(db: &Memory) -> usize {
-    db.search(
+    db.search_reporting(
         &Query {
             text: "zeolite".into(),
             known_at: db.snapshot().unwrap(),
@@ -65,6 +65,7 @@ fn matches(db: &Memory) -> usize {
         },
     )
     .unwrap()
+    .0
     .len()
 }
 #[test]
@@ -94,6 +95,16 @@ fn key_generation_is_separate_from_database_creation() {
         f.run(&combined)
     };
 
+    let mut manifest = vec!["memory-session", "--request", "unused.json", "key-generate"];
+    manifest.extend_from_slice(&args[1..]);
+    let denied = f.run(&manifest);
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("no --request"));
+    assert!(!key.exists());
+    let mut missing_ack = vec!["memory-session", "key-generate"];
+    missing_ack.extend_from_slice(&args[2..]);
+    assert!(!f.run(&missing_ack).status.success());
+    assert!(!key.exists());
     let excluded = invoke(&[
         "--key-exclude-root",
         data.to_str().unwrap(),

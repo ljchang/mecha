@@ -2904,9 +2904,38 @@ mod tests {
 
         // A cost summary can follow the sealed prefix. A changed record,
         // altered audit or withdrawn source cannot keep the old authority.
-        fs::write(root.join("session"), format!("{transcript}{{}}\n")).unwrap();
-        assert_ne!(authority.check(&binding), SourceStatus::Checked);
+        use crate::session::Record;
+        for (record, allowed) in [
+            (
+                Record::Summary {
+                    usage: Default::default(),
+                    turns: 1,
+                },
+                true,
+            ),
+            (
+                Record::LateFailure {
+                    run: 0,
+                    tool_use_id: "fixture".into(),
+                },
+                false,
+            ),
+            (Record::Rewrite { messages: vec![] }, false),
+        ] {
+            fs::write(
+                root.join("session"),
+                format!("{transcript}{}\n", serde_json::to_string(&record).unwrap()),
+            )
+            .unwrap();
+            assert_eq!(authority.check(&binding) == SourceStatus::Checked, allowed);
+        }
         fs::write(root.join("session"), &transcript).unwrap();
+        fs::write(root.join("rows"), "[] ").unwrap();
+        assert_ne!(authority.check(&binding), SourceStatus::Checked);
+        fs::write(root.join("rows"), "[]").unwrap();
+        fs::remove_file(store.join("authority")).unwrap();
+        assert_ne!(authority.check(&binding), SourceStatus::Checked);
+        fs::write(store.join("authority"), version).unwrap();
         let path = store.join(format!("{}.audit", binding.locator));
         fs::write(&path, format!("{audit} ")).unwrap();
         assert_ne!(authority.check(&binding), SourceStatus::Checked);

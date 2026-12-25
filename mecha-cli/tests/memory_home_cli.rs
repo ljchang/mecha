@@ -93,9 +93,8 @@ fn init_without_a_manifest_makes_the_home_store_once_and_features_reads_it() {
     );
     assert_eq!(memory_row(&home)["state"], "on");
 
-    // The offline backup command holds the
-    // right key and names the right file, and is still not the admitted
-    // opener (review of #862).
+    // Knowing both paths and holding the right key must never grant an
+    // offline reader access to the live store (review of #862).
     let store = home.join("memory/store/agent.memory-prototype.sqlite");
     let before = std::fs::read(&store).unwrap();
     // Run from a directory that holds neither the key nor the store, so the
@@ -115,7 +114,7 @@ fn init_without_a_manifest_makes_the_home_store_once_and_features_reads_it() {
             "--key-file",
             home.join("memory/key/agent.key").to_str().unwrap(),
             "--destination",
-            root.join("copy.memory-prototype.sqlite").to_str().unwrap(),
+            cwd.join("copy.memory-prototype.sqlite").to_str().unwrap(),
             "--destination-key",
             home.join("memory/key/agent.key").to_str().unwrap(),
         ],
