@@ -338,10 +338,17 @@ impl Browser {
         });
         let told = Inside {
             browser,
-            args: [format!("--force-device-scale-factor={DOTS}")]
-                .into_iter()
-                .chain(flags::browser_args(RELAY_PORT, PROFILE, no_sandbox))
-                .collect(),
+            args: [
+                format!("--force-device-scale-factor={DOTS}"),
+                // Cookies that end with the browser are kept for the next
+                // visit. With no window at the start, the old tabs are not
+                // opened again with them (a test holds both).
+                "--restore-last-session".to_string(),
+                "--no-startup-window".to_string(),
+            ]
+            .into_iter()
+            .chain(flags::browser_args(RELAY_PORT, PROFILE, no_sandbox))
+            .collect(),
             probe: !no_sandbox,
             dictionaries,
         };
@@ -753,6 +760,11 @@ mod tests {
         assert_eq!(said[0], b"bank-1");
         let told: Inside = serde_json::from_slice(&said[1]).unwrap();
         assert!(told.probe, "the service checks its wall before Chrome runs");
+        // The second is what makes the first safe: without it the last visit's
+        // tabs come back before any rule is on them.
+        for needed in ["--restore-last-session", "--no-startup-window"] {
+            assert!(told.args.iter().any(|a| a == needed), "no {needed}");
+        }
         drop(theirs);
         assert!(start.await.unwrap().is_err());
     }
