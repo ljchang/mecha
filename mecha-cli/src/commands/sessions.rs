@@ -567,7 +567,8 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
 
         Args::Show { id, json } => {
             let path = Session::find(&dir, &id)?;
-            let raw = std::fs::read_to_string(&path)?;
+            let raw = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
             let shown = mecha_core::session::redact_edit_keys(&raw);
             if json {
                 print!("{shown}");

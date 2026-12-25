@@ -775,7 +775,7 @@ impl DocsClient {
             .map_err(|e| MailError::AuthError(e.to_string()))?;
         #[cfg(test)]
         if let Some(fake) = &self.fake {
-            return fake.lock().unwrap().post(url, body);
+            return fake.lock().unwrap().post(url, body, private);
         }
         let resp = if private {
             // Never repeat a write under a stale privacy check.
@@ -1534,6 +1534,8 @@ mod tests {
 pub(super) struct FakeDrive {
     pub reads: std::collections::VecDeque<(&'static str, serde_json::Value)>,
     pub writes: Vec<(String, serde_json::Value)>,
+    /// Per write: sent once, with no retry under an old privacy check.
+    pub sent_once: Vec<bool>,
 }
 
 #[cfg(test)]
@@ -1550,7 +1552,13 @@ impl FakeDrive {
         Ok(response)
     }
 
-    fn post(&mut self, url: &str, body: serde_json::Value) -> Result<serde_json::Value, MailError> {
+    fn post(
+        &mut self,
+        url: &str,
+        body: serde_json::Value,
+        private: bool,
+    ) -> Result<serde_json::Value, MailError> {
+        self.sent_once.push(private);
         self.writes.push((url.into(), body));
         Ok(if url.ends_with("/documents") {
             serde_json::json!({"documentId":"doc-fixture-1234567890"})

@@ -878,6 +878,11 @@ mod tests {
             let mut drive = client.fake.as_ref().unwrap().lock().unwrap();
             assert!(drive.reads.is_empty());
             assert_eq!(drive.writes.len(), 1);
+            assert_eq!(
+                drive.sent_once.pop(),
+                Some(true),
+                "a revision never retries"
+            );
             let (url, body) = drive.writes.pop().unwrap();
             assert!(url.ends_with(&format!("/{DOC}:batchUpdate")));
             assert_eq!(body, json!({"requests":[expected]}));
