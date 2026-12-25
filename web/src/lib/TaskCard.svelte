@@ -5,18 +5,20 @@
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
   import { closed, columnOf, commentAction, planGate, planReveal, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, waitOf, sentDraftText, SHAPES } from './task-view.js';
+  import { checklist, taskSummary } from './projects.js';
   import CommentBox from './CommentBox.svelte';
   import AskRow from './AskRow.svelte';
   import { askKey } from './asks.js';
   import RunQuestion from './RunQuestion.svelte';
 
-  let { t, open, toggle, board = false, drag, move, up, down, setStatus,
+  let { t, open, toggle, board = false, grouped = false, edit, bringBack, drag, move, up, down, setStatus,
     busy, starting, plan, questions, asks, refresh, uncertain = false, actions, review, preferredQuestion = null, stopMecha, askMecha, runInBackground,
     source, toggleSource, draft, editNote, comment, editComment, send, save, saving, problem, feedback } = $props();
   const note = $derived(draft ?? t.notes ?? '');
   const live = $derived(running(t));
   const heading = $derived(taskTitle(t));
-  const reading = $derived(readingOf(t));
+  const list = $derived(checklist(t));
+  const reading = $derived(list ? {} : readingOf(t));
   let shownDraft = $state.raw(null);
 
   // Resolved drafts have left the review queue. Read the outbox on an
@@ -127,8 +129,13 @@
   {/if}
 {/snippet}
 
-<div class="rowline" class:board>
-  {#if !board && !closed(t)}
+<div class="rowline" class:board class:grouped class:finished={closed(t)} class:list>
+  {#if t.parked_at}
+    <button class="statusbtn" onclick={() => bringBack(t)}>Bring back</button>
+  {:else if grouped}
+    <button class="tick" disabled={locked} aria-label={(closed(t) ? 'Reopen ' : 'Mark done: ') + heading.title}
+      onclick={() => move(t, closed(t) ? 'next' : 'done')}></button>
+  {:else if !board && !closed(t)}
     <button class="tick" disabled={locked} title="done (↵)" aria-label="mark done" onclick={() => move(t, 'done')}></button>
   {/if}
   <div class="card row">
@@ -148,6 +155,13 @@
         <span class="evline">{t.reply_closed === 'sent' ? 'Closed by mecha · reply sent' : t.reply_closed === 'elsewhere' ? 'You replied elsewhere' : 'Dropped · back in Needs you'}</span>
       {/if}
       {#if heading.secondary}<span class="evline">{heading.secondary}</span>{/if}
+      {#if grouped && !open}
+        {#if !list || t.parked_at || state !== 'idle'}
+          <span class="summary" class:broke={state === 'needs' || state === 'failed'}>
+            {taskSummary(t, STATES[state].word, dueLabel(t)?.text, board)}
+          </span>
+        {/if}
+      {:else}
       <span class="meta">
         {#if t.now}<span class="chip now">Now</span>{/if}
         <span class="chip">{t.status}</span>
@@ -160,30 +174,36 @@
           </span>
         {/if}
         {#if t.context}<span class="chip">{t.context}</span>{/if}
-        {#if t.project}<span class="chip">{t.project}</span>{/if}
+        {#if t.project}<span class:chip={!!t.project_listed}>{t.project}</span>{/if}
         {#if t.captured_from}<span class="chip">from {sourceWord(t)}</span>{/if}
         {#if STATES[state].word}<span class="chip {STATES[state].cls}">{STATES[state].word}</span>{/if}
         {#if state === 'idle' && t.waiting_on && t.waiting_on !== AGENT}
           <span class="chip">waiting on {t.waiting_on}</span>
         {/if}
       </span>
+      {/if}
       {#if !open}
         {#if state === 'waiting'}
           <span class="evline"><bdi>{wait.line}</bdi>{#if wait.when} · {wait.when}{/if}</span>
         {:else if state === 'unknown'}
           <span class="evline broke">This run never recorded how it ended. Open the chat to see how far it got.</span>
-        {:else if evidence(t)}
+        {:else if !grouped && evidence(t)}
           <span class="evline" class:broke={state === 'failed'}>{evidence(t)}</span>
         {/if}
       {/if}
     </button>
-    {#if board}
+    {#if open && edit}
+      <div class="actions">
+        <button class="statusbtn askbtn" disabled={locked || saving} onclick={() => edit(t)}>Edit</button>
+      </div>
+    {/if}
+    {#if board && !t.parked_at && (!grouped || open)}
       <div class="moves">
         {#if live}
           <span class="nowline">mecha’s run · stop it before moving</span>
         {:else}
-          <span class="handle" aria-hidden="true" title="Drag to another column"
-            onpointerdown={(e) => { if (!locked) drag(e, t); }}>⠿</span>
+          {#if !grouped}<span class="handle" aria-hidden="true" title="Drag to another column"
+            onpointerdown={(e) => { if (!locked) drag(e, t); }}>⠿</span>{/if}
           <select aria-label={`Move ${heading.title}`} disabled={locked} onchange={chooseMove}>
             <option value="" disabled selected>Move…</option>
             {#each COLUMNS as [status, label]}
@@ -252,6 +272,7 @@
           {/if}
         </section>
       {/if}
+      {#if !list && !t.parked_at}
       <section>
         {#if reading.offer && action === 'start'}
           <div class="actions">
@@ -280,6 +301,7 @@
         </div>
         {/if}
       </section>
+      {/if}
       <section>
         <div class="actions">
           <h3>Notes</h3>
@@ -369,7 +391,7 @@
         {/each}
       </section>
     {/if}
-    {#if (open && action !== 'answer') || (!open && review && question)}
+    {#if (open && !t.parked_at && action !== 'answer') || (!open && review && question)}
       <section class:parked={action === 'answer'}>
         <h3>Comment</h3>
         {#if action === 'answer'}
@@ -401,7 +423,7 @@
       </section>
     {/if}
     {#if open}
-      {#if !live}
+      {#if !live && !t.parked_at}
         <div class="actions lifecycle">
           {#if up || down}
             <button class="statusbtn" disabled={!up} onclick={up}>move up</button>
@@ -410,7 +432,7 @@
           {#each LIFECYCLE as [status, verb]}
             {#if status !== t.status && !(board && (status === 'working' || (status === 'next' && columnOf(t) !== 'next')))}
               <button class="statusbtn" disabled={locked}
-                onclick={() => (board || status === 'working') ? move(t, status) : setStatus(t.id, status)}>
+                onclick={() => (grouped || board || status === 'working') ? move(t, status) : setStatus(t.id, status)}>
                 {closed(t) && status === 'next' ? 'reopen' : t.reply_owed && status === 'done' ? 'Work done' : verb}
               </button>
             {/if}
@@ -440,6 +462,11 @@
 
     {/if}
   </div>
+  {#if grouped && drag && (!board || !live)}
+    <button class="handle" aria-label={'Drag to move ' + heading.title}
+      onpointerdown={e => { if (!locked) drag(e, t); }}
+      onclick={e => { if (!e.detail) edit(t); }}>⠿</button>
+  {/if}
 </div>
 
 <style>
@@ -520,4 +547,17 @@
   .nowline { font-size: 12px; color: var(--accent-400); line-height: 1.45; }
   .evline { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); line-height: 1.5; }
   .evline.broke { color: var(--hazard); border: none; }
+  .grouped { gap: 4px; }
+  .grouped .row { border: none; background: none; padding: 4px 0; }
+  .grouped .cardhead { justify-content: center; gap: 2px; min-height: 44px; }
+  .grouped .name { font-size: 15px; }
+  .grouped .statusbtn, .grouped select { min-height: 44px; }
+  .grouped .tick::before { border-color: var(--accent-500); }
+  .finished .tick::before { background: var(--accent-500); }
+  .finished .name { color: var(--text-muted); }
+  .finished.list .name { text-decoration: line-through; }
+  .summary { font-size: 13px; color: var(--text-muted); }
+  .summary:empty { display: none; }
+  .summary.broke { color: var(--hazard); }
+  button.handle { flex: none; background: none; border: none; margin-top: 4px; }
 </style>

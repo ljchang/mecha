@@ -889,7 +889,89 @@ fn correcting_the_shape_resets_the_lane_and_stamps_the_owner() {
 }
 
 #[test]
-fn lane_corrections_allow_only_yours_or_the_lane_for_this_task() {
+fn whole_form_is_one_capture_and_private_notes_stay_out_of_the_receipt() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let Some(f) = Fixture::new("") else { return };
+    std::fs::write(
+        f.root.join("board/entities.json"),
+        r#"{"entities":{"p-1":{"id":"p-1","name":"Indigo fins"}}}"#,
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mecha"))
+        .args([
+            "tasks",
+            "add",
+            "--surface",
+            "web",
+            "--json",
+            "--notes-stdin",
+            "--project",
+            "p-1",
+            "--due",
+            "2027-01-03",
+            "--context",
+            "@shed",
+            "--lane",
+            "shared",
+            "--",
+            "Polish brass",
+        ])
+        .current_dir(f.root.join("work"))
+        .env("MECHA_HOME", f.root.join("home"))
+        .env("MECHA_SESSION_KIND", "test")
+        .env_remove(mecha_core::closure::POSTURE_ENV)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"thin sheets\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    ok(&out);
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["lane"], "shared");
+    assert!(!reply.to_string().contains("thin sheets"));
+    let bad = f.command(
+        &[
+            "tasks",
+            "add",
+            "--project",
+            "p-missing",
+            "--lane",
+            "mecha",
+            "--",
+            "Spare wings",
+        ],
+        None,
+    );
+    assert!(!bad.status.success());
+    let board: Value =
+        serde_json::from_slice(&std::fs::read(f.root.join("board/board.json")).unwrap()).unwrap();
+    assert_eq!(board["tasks"].as_array().unwrap().len(), 2);
+    let saved = &board["tasks"][1];
+    assert_eq!(saved["id"], reply["id"]);
+    assert_eq!(saved["name"], "Polish brass");
+    assert_eq!(saved["notes"], "thin sheets\n");
+    assert_eq!(saved["context"], "@shed");
+    assert_eq!(saved["project_id"], "p-1");
+    assert_eq!(saved["due_at"], "2027-01-03");
+    assert_eq!(board["events"][0]["surface"], "web");
+    assert_eq!(board["events"][0]["actor"], "owner");
+    let listed = f.command(&["tasks", "list", "--include-parked", "--json"], None);
+    ok(&listed);
+    let older: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(older["projects_supported"], false);
+    assert_eq!(older["items"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn an_owner_chooses_any_lane_except_on_protected_mail_tasks() {
     let Some(f) = Fixture::new("") else { return };
     let path = f.root.join("board/board.json");
     let old = "Open the crates";
@@ -920,7 +1002,7 @@ fn lane_corrections_allow_only_yours_or_the_lane_for_this_task() {
         std::fs::write(&path, json!({"v":1,"next":2,"tasks":[row]}).to_string()).unwrap();
         for lane in ["shared", "mecha", "yours"] {
             let out = f.command(&["tasks", "lane", "task-1", lane], None);
-            if lane == "yours" || lane == allowed {
+            if mail_name.is_none() || lane == "yours" || lane == allowed {
                 ok(&out);
             } else if mail_name == Some(old) {
                 refused(&out, "Tasks from mail stay yours for now.");

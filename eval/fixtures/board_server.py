@@ -225,6 +225,8 @@ def _task_json(t, today_str):
         "defer_until": t.get("defer_until"),
         "context": t.get("context"),
         "project": t.get("project"),
+        "project_layout": t.get("project_layout"),
+        "notes": t.get("notes"),
         # The parent's node id beside its name, as mecha-graph 0.1.6 renders
         # it: the pointer a consumer cites, where the name is prose.
         "project_id": t.get("project_id"),
@@ -355,6 +357,7 @@ def kg_task_create(store, args):
         "captured_from": captured,
         "shape": args.get("shape"),
         "lane": args.get("lane"),
+        "notes": args.get("notes"),
         "created_at": now(),
     }
     store.board["tasks"].append(task)
@@ -576,6 +579,7 @@ TOOLS = [
                 "name": {"type": "string", "description": "The task, phrased as an action"},
                 "shape": {"type": "string"},
                 "lane": {"type": "string"},
+                "notes": {"type": "string"},
                 "due": {"type": "string", "description": "YYYY-MM-DD, 'today', 'tomorrow', or '+Nd'"},
                 "project": {"type": "string", "description": "Parent project/topic — must resolve to an existing node"},
                 "context": {"type": "string", "description": "GTD context tag, e.g. '@email', '@lab'"},
