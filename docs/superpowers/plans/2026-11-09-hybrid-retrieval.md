@@ -1,5 +1,7 @@
 # Bounded Hybrid Retrieval Implementation Plan
 
+> Historical plan, 2026-12-25. Paths and trial commands below refer to [the tree before the trials were removed](https://github.com/ljchang/mecha/tree/c33405ddc3c00204fe1a399c1d462dcac7de0de7).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** Add a bounded, opt-in semantic/lexical evidence selector and measure it on synthetic data without changing memory authority or durable storage.

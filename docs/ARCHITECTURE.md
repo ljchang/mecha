@@ -12192,8 +12192,7 @@ observational. No model, prompt, ranking or scheduling decision reads it.
   closed list of records that carry no content names this one
   (`tool::spans`, the memory recorders), or an errored turn changes how
   its session is classified. Not written: a chat task turn recorded
-  through `task_record_final`, the memory trial workflows in core, and
-  work with no session.
+  through `task_record_final` and work with no session.
 - **Keep one `Record::Repeat` per silent crossing.** `RunCalls` captures
   the model batch before a harness check or recall can advance it.
   The shared session writer appends crossings after the call rows and
@@ -17023,7 +17022,7 @@ live controls include both a correct and an incorrect incoming weekday.
 
 `memory` is default-off; qualification uses authored data rather than the owner's
 private corpus. The core owns
-capture, retrieval and evaluation. Board work can use the home store.
+capture and retrieval. Board work can use the home store.
 Explicit manifests still select the store for one-shot runs and CLI chat. Commands with explicit local endpoint/model arguments manage their own
 resident-only inference; they bypass generic/default-provider setup and never
 load global configuration for that inference. The explicit `run --memory-context` adapter uses
@@ -17031,8 +17030,8 @@ ordinary run setup and replaces only its already-available `goal_context`.
 The separate `run --episodic-memory` path connects fresh ordinary sessions to
 `memory_session` through an explicit encrypted host manifest; default runs do
 not acquire capture or new output fields.
-See `MECHA-MEMORY-DESIGN.md` for the production design and
-`../prototypes/memory/README.md` for this implemented subset.
+See `MECHA-MEMORY-DESIGN.md` for the design and `scripts/memory-smoke/` for
+the checks against the running CLI and web server.
 
 - **The home store's three paths are fixed in code, never configured**
   (`memory_home`): `<home>/memory/store/`, `key/` and `authority/`, siblings
@@ -17044,8 +17043,9 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   `.mecha` unless the `StorageAccess` it is handed was admitted to exactly
   that directory (`admitting_home_store`), and only `memory_session`'s
   authority builds one, for a request whose database is in this process's
-  own home store. A rule by spelling admitted `mecha memory`'s synthetic
-  fixture surface to the live store too (review of #862).
+  own home store. A rule by spelling once admitted a fixture reader to the live
+  store too (review of #862). The offline backup and restore commands
+  take explicit paths and acquire no home admission.
 - **Board work records one observation per run in the home store.**
   With `memory-prototype` and `[features] memory = true`, attended and
   unattended starts use `SessionMemory::begin_task` after the goal anchor
@@ -17880,10 +17880,6 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   arbitrary earlier prefix is insufficient. Native binding records are written
   during execution, before `record_run` appends the response messages, so semantic
   history boundaries cannot be inferred from physical JSONL order alone.
-  Stored owner DTOs remain independent of the runtime: this memory module is
-  also compiled by the standalone harness, whose crate root has no goal-context
-  subsystem. Native converters are feature-gated, with wire-equivalence checks;
-  adding unconditional runtime imports once broke that separate qualification.
 - **Stored dependency roots and delivered packets have different completeness
   contracts.** A predecessor projection already owns the earlier source closure.
   Chat may retain that canonical root without flattening every ancestor into its
@@ -17901,22 +17897,6 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   callback before parsing or retention. Recovery handles cannot inspect sources
   or learn. Exact quotations establish provenance, not semantic entailment;
   concepts and their echoes cannot supply independent support for themselves.
-- **Operational feedback cannot consult semantic gold.** Native completion
-  receives a separately validated public row/key shape, never `expected_rows`
-  or an artifact verdict. It uses the existing bounded no-follow reader for
-  `workspace/output.json`; unsafe or unavailable reads cannot suggest repairs.
-  A structurally valid wrong answer is ready. A consumed failed recall cannot
-  acquire another allowance or become ready through artifact repair. The
-  task-local report survives later execution/capture errors, and its appended
-  feedback flag does not prove a provider received a subsequent request.
-- **A completed answer is not proof that its recall protocol completed.**
-  Explicit native recall uses a host-owned exact query and an atomic attempted-call
-  budget. Malformed or repeated calls cannot buy more evidence. The optional host
-  report keeps retrieval status separate from artifact correctness; absent recall
-  and lexical fallback cannot qualify as completed dense treatment. Both modes use
-  the same model-visible schema and unchanged evidence packet, preserving native
-  recapture and complete consulted-source authority. Ordinary native sessions do
-  not acquire these controls or extra report fields.
 - **Publication must still satisfy the deadline and current validity.**
   A timeout wrapper alone can prefer a late ready future over an expired timer.
   Controlled recall checks cancellation and an absolute deadline again before
@@ -17949,8 +17929,7 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
 - **One SQLite linkage per build; encryption dependencies follow the memory feature.**
   Ordinary workspace builds use bundled SQLite. Core's `memory-prototype` feature
   selects bundled SQLCipher/vendored OpenSSL and its optional direct key helpers;
-  CLI forwards that feature, and Cargo unifies the shared SQLite linkage. The
-  standalone memory harness always selects SQLCipher. Initial encryption work
+  CLI forwards that feature, and Cargo unifies the shared SQLite linkage. Initial encryption work
   selected the cipher engine unconditionally, imposing its native build costs on
   a default-off prototype; the default runtime/FTS regression now prevents that.
   Qualify both backend configurations when changing the dependency. Existing
@@ -17959,11 +17938,9 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   unconditional authorizer refuses `sqlcipher_export` at preparation.
 - **Decryption authority does not replace source or scope authorization.**
   `StorageAccess` is an opaque host-only capability, separate from `Access`.
-  Every independent memory, interpretation and durable guard reopen carries it;
+  Every independent memory reader carries it.
   source freshness, identity, scopes and security epochs are still checked anew.
   Plaintext fixture wrappers never discover keys or retry without encryption.
-  Native execution and separate concept appraisal take storage as a host argument,
-  not a field in model requests, checkpoints or captured memory.
 - **Inspect the opened key, not just its path or mode.** `KeyFilePolicy` excludes
   task/output roots, including filesystem aliases, and requires owner-private
   directory/file descriptors. On macOS it also refuses extended ACLs and volumes
@@ -18022,60 +17999,6 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   dropping a premise must never silently weaken the claim being evaluated.
   Canonical reader checks and final source authorization remain mandatory. Old
   v7 drafts cannot acquire evaluated status through migration or metadata edits.
-- **Wire convenience must not become evidence authority.** The explicit support
-  wire-v2 catalogs all eligible exact source chunks and binds handles to the
-  opaque prepared context, phase and complete input. The host resolves those
-  handles into unchanged canonical v8 citations; a valid handle only proves
-  quotation membership. Structured output, strict decoding, expanded byte limits
-  and final source checks all remain necessary. One current-criterion assessment
-  gives consistent bearing checks, but each judgment also needs sufficient
-  original premises and the canonical all-premise admission gate. Record the
-  model's separate criterion diagnostic in the host audit, not reader memory.
-  A false Supported check is an evaluator error even when admission blocks it.
-- **Evidence context cannot silently rewrite historical identity.** Explicit
-  wire-v3 carries authenticated capture metadata beside the unchanged legacy
-  source serialization. Its request key and every support-admission recheck bind
-  that sidecar; reconstruct it only from projections already in the authorized
-  closure. A selected capture is not globally newest, and matching text does not
-  identify a shared source. Missing times remain unknown. Original citation slots
-  are evaluated independently of optional diagnostics: a correct replacement
-  quotation cannot rescue false provenance in the generated claim.
-- **Revising a judgment means evaluating all its original premises.** The explicit
-  `situated-factual-support-v2` report records each candidate's own unsupported
-  premise flag, then derives selection without trusting its reason label. The
-  first eligible known bearing wins unless eligible known bearings conflict, in
-  which case the rendered result is Unknown. Legacy reports retain their original
-  first-per-goal semantics. An earlier Unknown once hid a later supported bearing;
-  changing selection must not reinterpret old stored reports or weaken premises.
-- **A derived appraisal is not another independent fact check.** The explicit
-  v4 path first numbers observations, then checks their unchanged original
-  quotations, then appraises only accepted observation IDs. `prepare_appraisal`
-  reauthorizes the complete source closure; its opaque receipt preserves the
-  original proposal and checks. The separate v4 report labels the derived
-  judgment and binds each stage. Final retention replays both stages and checks
-  source authority again. Accepted premise membership is a structural gate,
-  not a proof of joint sufficiency or temporal applicability.
-- **Typed native facts preserve evidence, not semantic authority.**
-  `NativeEvidenceRequest` is derived from authenticated prepared sources and
-  rechecked before dispatch and after inference. Native envelopes are selected by
-  authenticated role and original field; JSON-looking prose remains attributed
-  text. Fact IDs bind complete values, original locators and metadata. A value
-  that exceeds the bounded view becomes an explicit non-citable omission; the
-  omitted source still belongs to the authorization closure. Raw and typed trial
-  arms share that closure, IDs, criterion and response contract. A valid selection
-  proves reference integrity, never premise sufficiency, temporal applicability
-  or world truth. Read-only native appraisals cannot acquire v4 support status.
-- **Checks-first is a distinct response contract, not a repaired verdict.**
-  `finish_native_checked_appraisal` binds a v2 request identity to the original
-  complete source context. Artifact selections must name authenticated observation
-  values with the declared availability; empty complete text differs from missing
-  observation. Comparison and verdict must agree or the host refuses the response.
-  No universal artifact gate applies to execution-only questions. The host cannot
-  establish premise sufficiency or causal identification from these structural
-  checks. A model once explained a mismatch while returning `met`; retaining the
-  raw reply separately from withholding prevents host checks from masquerading as
-  improved model reasoning. Literal-copy controls measure verdict reachability
-  independently of the semantic comparison and never supply its expected labels.
 - **A contextual presentation is not a canonical stored record.** Atomic-v4
   interpretations serialize through the explicit `interpretation_reader_v1`
   presentation only inside ContextPacket. The complete SupportReport and source
@@ -18096,20 +18019,6 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   v8 paths; otherwise deleting a dependency and its descriptor together could
   forge a self-consistent but incomplete packet. Only rich v8 capture raises its
   consulted-reference bound to 64; v6/v7 capture and unrelated limits stay intact.
-- **Successful storage and successful recall are separate facts.** The host-only
-  `stored_interpretation` accessor authenticates the active receipt, context,
-  canonical payload and complete current source closure, with a fresh final
-  reopened check. It does not use the model presentation budget and is not a
-  tool. The atomic trial records the write before attempting stored export and
-  ordinary recall. A later budget exclusion once hid both the retained payload
-  and database audit, making a saved wrong judgment look like unknown retention.
-- **Constrained-output schemas must fit the actual grammar compiler.** The
-  pinned llama.cpp compiler selects `oneOf` alternatives without merging sibling
-  properties. Each alternative must therefore be a complete closed object with
-  all required fields. Partial conditional branches passed a JSON Schema audit
-  and authored HTTP test while making parser-valid replies impossible under the
-  real compiler. Keep an explicit complete-branch regression alongside parser
-  tests; a mocked provider does not exercise grammar compilation.
 - **Default readers must also withhold interpreted descendants.** Merely omitting
   Interpretation from initial search still leaks it through a recaptured episode's
   dependency closure. The explicit contextual reader assigns every returned
@@ -18126,36 +18035,6 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   the 20 KB contextual budget on a second task despite retaining few source facts.
   Deduplication preserves original source bytes and complete lineage; v6 projection
   bytes remain unchanged.
-- **Private needs assessment is not hidden prompt content.** Timestamped readings
-  retain missing/stale and Unread/Deferred/Nothing/Sparse/Observed distinctions,
-  including withdrawal and observed zero. An opaque random context identity binds
-  the host context; never hash low-entropy sensor values into a reader-visible key.
-  Needs-only changes leave the semantic source/criterion input identical. Wire-v2
-  request-binding keys differ when the opaque host context changes; this does not
-  expose sensor values. Current public goals
-  and evidence may change an interpretation; host needs assessment remains separate
-  from semantic support and action permission.
-- **Legacy and v2 share interpretation machinery, not historical identity.**
-  Core interpretation parsing preserves raw claim pointers until the appropriate
-  adapter resolves them; v2 IDs qualify exact source revisions and fields instead
-  of colliding session-local tool IDs. Shared grounding retains the old claim-cap
-  and support-remapping semantics. The legacy graph follow-up keeps its pinned
-  frame/prefix and complete-JSON-at-MaxTokens behavior. The new producer refuses
-  every MaxTokens reply, unexpected stop and mismatched served-model identity;
-  requested model names alone cannot certify the model that produced a record.
-
-- **Host capture has a separate reader boundary.** The opt-in v6 bridge
-  (`memory_experience_bridge::LocalAuthority`) resolves native transcript,
-  confirmed criterion, independent artifact check and existing
-  `appraisal::for_transcript` from explicit inputs. Full host audit data stays
-  outside reader SQLite and outside the task workspace. Only bounded message
-  passages, typed call receipts, the criterion and checked artifact verdict enter
-  `Memory::admit_host_capture`; no full RunStats/Appraisal or sensor rationale.
-  A successful tool call is not a successful task check. Keep those two verdicts
-  separate when extending the projection.
-  The trusted host must match recorded workspace to the actual `ToolCtx` and
-  supply no grants or alternate readers into the authority directory/transcript.
-  The synthetic example does so; metadata alone does not confine arbitrary tools.
 - **External provenance must participate in authorization.** Every bridge
   original and projection carries an external binding; the projection also has
   real dependency edges. `ExternalSourceGuard` checks current source authority
@@ -18191,46 +18070,12 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   same refusal to previously captured traces; an authentic old binding does not
   make incomplete lineage safe. Supporting code-mode capture requires explicit
   nested-call provenance, separately from its already-propagated taint.
-- **Retry capture, never execution.** A host capture identity binds session,
-  prefix, criterion/check and evaluator versions. Exact still-authorized retries
-  reuse the receipt; conflicts refuse. Forgetting a receipt member purges its
-  originals and projection plus dependents, and leaves an opaque suppression
-  identity so a later prefix cannot resurrect it. It does not erase the external
-  JSONL or host audit. v6 is created explicitly in a new file, with no implicit
-  upgrade or downgrade of earlier prototype stores.
-- **The first bridge is deliberately narrow.** Only explicit synthetic Test
-  sessions with one frozen, confirmed criterion are admitted. Changed or ambiguous
-  goal histories refuse capture. A later task uses a fresh session and current
-  criterion; recall does not rewrite the historical assessment or remove taint.
-  The existing Clean-only interpretation policy remains in force. The authored
-  example exercises ordinary `Agent::run_in` tools, not another action executor;
-  its assertions establish integration contracts, not a measured memory benefit.
-
-- **Compare equal task contracts, not selected successful runs.**
-  `memory_bridge_trial::run_trial` uses the ordinary executor with host-only
-  gold, authority and audit files. Both later arms register actual `GoalMemory`;
-  the control has an empty valid store. `bridge_model_trial.py` freezes inputs
-  before inference and retains capture failures, transport failures and unused
-  recall in the planned denominator. A copied source authority retains original
-  immutable evidence paths outside the workspace; never copy prior answer files
-  into that workspace. Correct abstention and completed task artifacts are
-  separate measurements. Both `LocalTrialProvider` and the experimental CLI's
-  `LocalMemoryModel` use shared model holds plus an opt-in no-autoload POST.
-  A prior residency check cannot prevent eviction before the request; the
-  request itself must refuse loading. The ordinary provider default stays
-  unchanged. Authored HTTP fixtures accept the completion URL's query while
-  preserving the recorded request body and frozen scoring contracts.
-
-- **A JSONL record is source evidence, not reconstructed conversation state.**
-  The session adapter preserves exact lines and unknown record types; only
-  original known message text is indexed. Indexing a rewrite as another
-  utterance would turn a model's compaction summary into apparent new evidence.
-- **Line identities require an append-only prefix.** A retry matches existing
-  raw bytes; edits/truncations fail the whole import. Otherwise inserting one
-  line could reassign every later source citation. Source corrections are new
-  records; a rewritten export requires a distinct source identity.
-- **Unknown message time stays unknown.** A session can span days. Using its
-  creation timestamp for every message would create false temporal precision.
+- **Keep erasure compatible with earlier files.** Stores at v3 through v5
+  can still contain read, model and action ledgers. Forgetting one sibling
+  reaches the root and every dependent revision before the transaction
+  clears the ledger pointers. Keep the opaque tombstones and suppression
+  digests so an old source cannot be admitted again. A file that predates
+  a ledger has no such table to query.
 - **Eligibility governs ranking statistics as well as returned rows.** Review
   showed a frozen query switch from beta to alpha after thirty inaccessible
   future beta records changed global BM25 frequencies. The prototype scores
@@ -18239,35 +18084,6 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
 - **Each expanded neighbor is independently authorized.** Proximity to a
   visible anchor cannot grant access to a restricted record. Current source
   restrictions and forgetting override historical snapshots.
-- **Oracle coverage is not a reasoning score.** Evaluation gold IDs are used
-  after baseline recall and cannot inform the retrieval request. The oracle
-  establishes available evidence, while the original `evaluation` module measures no model reasoning.
-- **A comparison cannot grade its own answer.** `model_evaluation` checks
-  fixture-defined choices and source citations deterministically; gold never
-  enters the query planner. The oracle receives supporting records only. All
-  arms share one evidence budget and answering prompt; extra search compute
-  is reported, not hidden as a free improvement.
-- **Synthetic inference has no tool surface or implicit provider.** The
-  comparison uses explicit local-only quarantined calls and the resident
-  router model. Explicit holds coordinate with switches; no production
-  config/store is loaded and a failed call remains a failed row.
-  `OpenAiCompatible::from_local_config` and `router::local_models` opt into
-  numeric loopback HTTP with proxies/redirects disabled: validating only the
-  first URL still allowed a 307 to forward the evidence elsewhere. General
-  provider transport remains unchanged.
-
-- **Evidence-informed search is an information intervention.** The follow-up
-  comparison gives both search conditions the same initial recall, one planning
-  call, <=2 extra searches, filters and anchor-first fusion. Only one planner
-  sees the initial records; input-token costs therefore differ and are recorded.
-  Reusing the initial search avoids a hidden fourth search. Legacy protocol
-  behavior stays separate so the first measurement is not silently redefined.
-- **Citation constraints enumerate visible IDs, not correct IDs.** Follow-up
-  schemas list every returned source ID and public choice; expected support is
-  used only by host grading. Filtering the schema to gold would leak the answer.
-  Empty evidence permits only empty citations; schema membership alone cannot
-  establish semantic support or make source content trusted.
-
 - **A required mention constrains anchors before top-k, not after it.**
   `Memory::recall_mention` shares eligibility, BM25 statistics and neighbor checks
   with ordinary recall. A separate eligible-only unicode61 index avoids stemming
@@ -18275,21 +18091,6 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   Descriptive terms cannot exclude every record mentioning the name. Missing or
   invalid names never silently fall back to broad search. Context neighbors may
   omit the mention, but never their independent authorization check.
-- **A supplied entity binding is additional information.** The mention replay
-  uses explicit manual annotations from saved queries and initial visible text;
-  it measures retrieval given those bindings, not an automatic entity extractor.
-  Already-viewed cases are development data even when their source report used
-  the word holdout. Gold support only grades returned evidence.
-
-- **To measure binding enforcement, share the generated plan.** The automatic
-  binding comparison calls its source-grounded planner once per case, then
-  feeds the identical validated plan to both retrieval arms. Names require a
-  cited initially visible original text field, checked using recall's tokenizer;
-  neither a metadata match nor an invented entity is sufficient. Invalid plans
-  fail both search arms rather than quietly falling back. Planner compute is
-  recorded once, separate from per-arm answers; authored target names are
-  diagnostic labels, never planner inputs.
-
 - **Runtime context is evidence, not a new trusted lesson channel.**
   `Memory::context` reads all stages in one transaction, with host-owned scope,
   snapshot/source/time filters and a serialized packet budget. Relation bundles
@@ -18366,29 +18167,6 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   the older concept path's refusal of externally bound native sources. The explicit
   native rumination siblings additionally recheck their canonical native closure;
   direct native revision cannot discard previously consulted sources or opposition.
-- **A test-session adapter reuses execution and observes its actual output.**
-  `memory_situated_workflow::run_native_session` generalizes the existing situated
-  runner through a bounded host request, while the old fixture adapters preserve
-  their behavior. A synced started record precedes provider discovery; an existing
-  task root refuses execution. Agent::run_in, jailed file tools, guarded GoalMemory,
-  frozen criteria and `capture_with_evidence` supply actual action/outcome evidence.
-  The separate support-comparison fixture can replace an artifact deliberately;
-  it must not serve as proof of a real observed workflow. Execution and capture
-  errors keep their report and make the CLI fail; an independently failed artifact
-  check is a recorded task outcome, not an execution exception. Private needs remain
-  host-only and their opaque context ID does not implement automatic assessment.
-- **A concept-benefit comparison must not give one arm extra source evidence.**
-  `memory_concept_workflow::run_trial` fixes original episodes and current facts
-  within each pair; only the provisional concept differs. A counterexample is
-  supplied to both follow-up arms. All fourteen slots exist before inference,
-  and a durable started checkpoint precedes provider discovery. A failed or
-  indeterminate slot cannot be replayed or removed from the denominator. Phase
-  seals and fresh authorization bracket every call, including failures; no
-  database transaction spans inference. Successful retention is recorded before
-  derived exports. Otherwise a failed export could hide a durable concept, or
-  an extra evidence bundle could masquerade as successful abstraction. The
-  independent finite-world scorer checks choices and premise coverage, not prose
-  entailment. A two-arm follow-up cannot isolate revision's causal contribution.
 - **Concept retrieval carries its evidence with it.** `knowledge_bundle` checks
   the complete closure against current restrictions, historical freshness and
   source/time filters before adding it atomically under the packet budget.
@@ -18400,351 +18178,9 @@ See `MECHA-MEMORY-DESIGN.md` for the production design and
   without the new record variant must reject the file instead of silently
   processing an incomplete store. Ordinary version-1 fixtures remain readable.
 
-- **Plan assessment validates provenance and structure, not model entailment.**
-  `plan_assessment` requires every candidate to receive exactly one prerequisite,
-  factual-support, outcome and concept-applicability judgment. Missing prerequisites stay
-  unknown with information needs; unknown non-outcome or contradicted checks cannot produce a
-  host recommendation. Supported checks cannot simultaneously list unresolved
-  questions. Exact visible quotes and original evidence are required; a provisional
-  concept cannot alone support a fact. All semantic judgments and rankings remain
-  explicitly fallible, private and untrusted, never action authority or clean rules.
-- **Revision is another hypothesis, not evidence of improvement.** `evaluate_plans`
-  preserves an existing recommended candidate; otherwise it permits one revision
-  call and requires another full assessment, preserving the
-  original bounded source packet. Every supplied source is rechecked for current
-  authorization, revision freshness and unchanged scopes after inference and at
-  final return. No read transaction spans a model call. Exported reports are point-
-  in-time artifacts, not revocable receipts or a new persistent learning store.
 - **A run-bound tool should advertise its actual goal, not invite an invented ID.**
   The opt-in `GoalMemory` schema enumerates the one host-confirmed `serves` value
   and explains omission/defaulting. The guard still refuses mismatches, with a
   host-generated repair hint. Two real-model trials previously invented goal IDs
   and failed before retrieval; silently accepting those IDs would hide the error
   and weaken the invocation binding. Ordinary `GoalContext` remains unchanged.
-
-- **Citation fields are a closed vocabulary of the visible packet.** Concept
-  generation enumerates the exact field pointers in its
-  response schemas. Real local-model runs dropped the leading slash when the
-  field was an unconstrained string; validation correctly refused them. Field
-  membership still does not establish source/quote binding: the host separately
-  verifies the source, field and exact quote, and does not silently repair a
-  quote borrowed from another episode.
-
-- **Assessment citations select host passages, never regenerate provenance.**
-  `passage_sources` exposes every original field byte in bounded UTF-8 passages;
-  `finish_plan_assessment` accepts only issued IDs and constructs quotes, source
-  revisions and byte ranges itself. IDs are scoped to the opaque receipt, not a
-  global citation namespace. Adjacent passages remain visible together so a split
-  does not conceal a qualification. The 2026-11-05 model trial produced an exact
-  quote under the wrong source despite enumerated fields; ID selection removes
-  that transcription failure, not the need to judge relevance and entailment.
-
-- **The host decides whether a concept check exists.** `model_dimensions` requests
-  prerequisite, factual-support and outcome checks without a retrieved concept;
-  the host appends a labelled
-  `not_applicable` result. A model cannot invent a concept from the task vocabulary
-  or author host judgments. `citations` admits original episode/situation passages;
-  `concept_citations` admits provisional concept passages. Both categories are
-  checked in code, not just enumerated in schemas. The first calibration otherwise
-  called ordinary words concepts and used concepts as sole factual support.
-- **An adequate candidate is preserved, not automatically rewritten.**
-  `RevisionStatus` distinguishes not requested, kept existing and reassessed.
-  A `consider` candidate suppresses revision even if another candidate is blocked;
-  the final all-source recheck still runs. The first calibration added redundant
-  steps to a permitted plan. Preservation follows a fallible model assessment,
-  never grants execution authority and does not itself prove that the plan is good.
-
-
-- **Requirements are source-linked interpretations; guards belong to a step.**
-  `plan_requirements::validate` rejects missing/foreign step references, invented
-  guard quotes and non-original requirement citations. Unmet unguarded conditions
-  dominate unknowns in `requirement_status`; unknown scope stays unresolved even
-  with a guard. A requirement list is model-authored and may omit a constraint;
-  host aggregation certifies neither completeness nor semantic entailment.
-- **Action validity and outcome uncertainty are different questions.**
-  `Dimension::Outcome` unknown does not by itself withhold consideration of valid
-  next steps, while a contradicted outcome still requests revision. Missing
-  permissions/resources remain prerequisite/factual unknowns, not outcome-only
-  uncertainty. The prior replay rejected a permitted question because an answer
-  was not guaranteed, while endorsing a hypothetical carrier's feasibility.
-
-- **Repair edits existing steps; it does not author new procedures.**
-  `plan_repair::apply` accepts one ordered keep/gate/defer choice per original
-  step. Host-generated gates retain every original requirement ID, condition and
-  scope description; one gate encloses the whole step, including later actions.
-  Unknown scope or excessive rendered size offers defer, never a truncated gate.
-  Requirement IDs are local to the original assessed candidate; `RepairPlan`
-  retains that identity. Reassessment can disagree but cannot rewrite the gate.
-  All-deferred repairs have no recommended revision, even if a model approves them:
-  abstention is not demonstrated goal progress. Requirement semantics remain
-  model-authored, so binding does not prove a condition is appropriate or complete.
-- **Operational identifiers are not task evidence.** Assessment excludes routing
-  goal references; the event describes task meaning. Repair consumes projected
-  original passages, steps, requirements and checks instead of serializing the
-  entire context packet. Storage scopes are access controls, not communication
-  methods; a V4 repair previously invented a channel from `fixture-mail`.
-
-- **Guard coverage is path-local, not inherited from a previous step.**
-  `guard_coverage::check` walks every feasible arm of a fixture-authored typed
-  plan, including unmet/unknown arms and paths not selected by the current
-  observation. Only a met assumption for the exact required condition covers
-  an action. Assumptions leave scope at the end of the branch; an unconditional
-  later action remains uncovered. V5 prose assessment incorrectly preserved
-  such a publication tail. Unknown rule applicability stays unresolved.
-- **A coverage contract is supplied information, not extracted truth.**
-  Action requirements live in `guard_coverage::Contract`, separately from the
-  plan's action references. Empty requirements and explicit non-applicability
-  mean only what this supplied contract states. The pure checker does not verify
-  source entailment, contract completeness, freshness or action permissions.
-  Its conditions are immutable within a plan; no action effects or live refresh
-  occur. Conflicting nested branches are unreachable under that assumption and
-  never counted as successes. Real execution will require a separate observation
-  lifecycle; no current runtime caller can use this report to authorize a tool.
-
-- **Source-linked extraction preserves the plan rather than repairing it.**
-  `plan_extraction::Prepared` owns bounded original evidence/plan passages; the
-  model selects inline host passage IDs for every condition, observation, action,
-  requirement binding and plan node. Action/node links require plan text;
-  requirements and known observations require evidence. Host citations restore
-  original text and hashes, never model-generated quotations or target pointers.
-  Duplicate JSON members fail before conversion can erase earlier content. Membership proves
-  neither entailment nor completeness: dropping an unsafe tail or a prerequisite
-  can produce a covered but false translation. The one-shot synthetic diagnostic
-  grades semantic fidelity separately; no runtime or storage authority is added.
-
-The direct coverage comparison (`Prepared::direct_request`, `finish_direct`)
-shares the same receipt projection with V2 extraction, but its `DirectReport` is
-an untrusted model judgment, not a `CoverageReport`. Preserve that distinction:
-matching a label and binding real citations do not prove source support or guard
-coverage. Both questions use immutable conditions and snapshots are not guards.
-`extraction_comparison.py` freezes the resident server's configured reasoning
-budget/settings, uses no-autoload props, rotates four arms, and records incomplete
-matrices explicitly. It forces `MECHA_LOG=warn`: inherited provider debug logging
-can include a reasoning-only reply even when JSON audit output reports only a
-character count. Never infer that reasoning was honored from the request flag;
-measure the returned channel separately and retain failed calls.
-
-**Synthetic experience observations come from the host, never the model.**
-`memory::experience` is a finite fixture simulator, not an action runtime.
-`World::prepare` seals world/store identity, state revision and the exact source
-revisions supplied to inference. `World::finish` accepts only a method/citations/
-reason response; cost, quality and feasibility are calculated by the fixture.
-`record_trace` saves event, proposal and observation in one transaction and
-inherits dependencies from **all** consulted evidence, including uncited options.
-Freshness and authorization are checked recursively inside that transaction.
-Removing a source therefore invalidates pending and persisted dependent work.
-Keeping model predictions and observed consequences distinct is what prevents
-self-confirmation when an outcome is recalled later. Frozen pre-evaluation
-snapshots prevent one comparison arm from benefiting from another's new results.
-This sealed host path does not qualify arbitrary Evidence records as observations.
-
-**Recall projections do not replace source evidence.** `experience::views` keeps
-original observation bytes/hashes while rendering measurements separately from
-historical feasibility. Scoped views read the original event from SQLite, require
-it to be an observation dependency, and add its reference to the sealed decision
-receipt and stored bindings. The model sees a view; original and view hashes are
-separate. Context changes or restrictions invalidate pending use through the same
-recursive dependency checks. Historical feasibility is not current permission.
-The unseen fixture corrects a source before its snapshot; it does not demonstrate
-online adaptation by a model that previously acted on the superseded value.
-
-
-**Evidence checks advise and withhold; they never consult hidden outcomes.**
-`experience::checks::assess` uses original supplied observations and current state,
-not `World::best` or the simulator effect table. Missing alternatives/citations
-and current infeasibility prevent this fixture's action; suboptimality only requests
-one reconsideration. A feasible suboptimal final proposal can execute and fail the
-score. `finish_with_review` retains proposed and executed choices separately and
-rechecks the sealed source receipt at commit. Host-withheld no-action is never
-counted as model abstention. The checked protocol shares one initial draft across
-policies and freezes recall before either writes outcomes; usage totals deduplicate
-that draft. These finite-fixture checks neither certify free-text explanations nor
-supply a production completeness contract or action authority.
-
-
-**Observation acquisition consumes a separate, one-use allowance.**
-`experience::observations::acquire` accepts only a missing fixture method or
-abstention, rechecks the sealed world/store/state receipt and all source dependencies,
-and consumes the allowance only after the trace commits. Unavailability consumes
-one diagnostic unit, not a task action's energy. A final decision depends on the
-acquisition outcome even when it contains no measurement. Corrections supersede
-old evidence with a host notice; new measurements depend on that fresh notice,
-never on the superseded value. The paired protocol selects explicit per-case
-sources and does not measure search ranking or detect unannounced world changes.
-
-
-**Reconsideration reuses a receipt; it cannot refresh away a changed source.**
-`experience::checks::reconsider` is shared by the checked and observation protocols.
-It returns at most one revised draft plus its before/after checks, never writes an
-outcome, and retains failed attempts in the caller's review record. The observation
-caller holds the original Prepared receipt through the await and rechecks every
-source at final commit. No second acquisition or retry loop is introduced; failed
-revisions stay errors rather than silently falling back to the original proposal.
-
-
-**Durable synthetic reads reserve before dispatch, never after an effect.**
-`memory::durable` owns a v3 operational ledger, while `memory_runtime::acquire`
-uses the existing guarded dispatcher with a host-bound `FsRead` wrapper. A live
-opaque permit may settle once; reopening an unresolved reservation cannot recover
-that permit. It remains indeterminate and spent. Settled observations are reused
-without a second read, with current evidence access and taint restoration.
-A successful read is not a semantic success verdict, and `durable_commit` stores
-an untrusted supplied proposal without granting action authority.
-
-**Lifecycle bookkeeping cannot become a second content store.** Task bindings,
-observations, proposals and decisions are revision-backed and dependency-linked.
-The operational table retains only opaque identities, access digest, phase and
-spent allowances. Forgetting invalidates the lifecycle in the same write
-transaction and suppresses its erased source keys, preventing late settlement or
-same-key recapture. Cancellation retains actual observations but prevents later
-commit; forgetting removes them. Original JSONL and exported reports are outside
-this local erasure boundary. Older stores are not silently migrated, and concept
-retention must never downgrade v3 to v2.
-
-**A stored read binding does not grant a new action surface.** The runtime builds
-one bounded read tool, preserves existing guards, and narrows grants/spill access.
-It checks the current workspace against the host-bound root and refuses live-store
-paths. No tool or path comes from model text. Saved-result reuse does not execute
-hooks or the tool again; its access checks concern the recorded evidence. Unknown
-unsettled provenance restores conservative private/untrusted taint. The adapter
-inherits the existing filesystem implementation's checks; it is not a new
-file-descriptor-based filesystem sandbox.
-
-
-**Persisted cancellation is checked again at the read boundary.** A cancellation
-from another process does not cancel the in-memory RunContext token. The bound
-read therefore checks its opaque dispatch guard after awaited hooks/approval and
-before delegating to FsRead. The guard reopens the bound store and rechecks original
-sources and lifecycle phase in a short read transaction. No transaction spans file
-I/O; cancellation racing after that final safe point can still yield an observation,
-which is retained as cancelled and cannot support a later commit. The byte limit is
-bound on the read wrapper itself because ordinary dispatch resets inherited
-`program_room` when constructing a call context.
-
-Original observation payloads are historical records: a later cancellation does
-not rewrite their embedded cancellation-at-capture field. Use `durable_status` or
-`durable_observation` for current lifecycle state; generic recall is not a current
-cancellation join or action permission check.
-
-
-**Durable model responses settle before evaluation.** Explicit v4 adds
-`memory::durable_decision` with one initial and one optional revision slot per
-successful read. The operational rows store references and spent allowances;
-source-linked revisions hold sealed contracts, exact requests, responses, checks
-and final advisory decisions. `memory_decision_runtime::advance` performs a single
-resumable step; `decide` drives the same five-step maximum. Separating raw response
-settlement from deterministic assessment prevents a crash during checking from
-requiring another model call. A reserved call with no result remains indeterminate,
-never reconstructed as a live permit.
-
-**The final preflight guard follows provider awaits.** `ModelGuard::check` runs
-again in the CLI after resident-model discovery and immediately before inference.
-No transaction spans inference. Cancellation can retain an already-started response,
-but cannot authorize assessment, retry or finalization; changed/forgotten sources
-refuse late content. Operational status remains readable when current source access
-forbids audit content. Source revocation must not reset a spent allowance.
-
-**Checking a synthetic choice does not certify source truth or execute it.**
-`memory::decision` seals a strict host-authored measurement envelope, read hash,
-contract and projection separately. Its arithmetic checker is shared with existing
-experience trials; old prompt/schema bytes are preserved. A format terminator is
-not whole-file completeness, since the guarded read may return a bounded prefix.
-Only a valid draft with reproducible findings permits the second slot. Invalid,
-refused, wrong-model and oversized results terminate without a repair call. The
-stored final decision is always private/untrusted and advisory; the next real
-outcome requires a separate host observation. Generic v3 JSON finish cannot bypass
-v4 evaluation. Earlier stores are never implicitly migrated or downgraded.
-
-**A recommendation and its execution have separate durable authority.** Explicit
-v5 adds `memory::durable_action` and the closed `memory_action_runtime` fixture.
-`authenticated_recommendation` reconstructs the saved request/response/check before
-binding or reserving an action. The host supplies only a closed fixture/version/state;
-model text cannot choose a tool or path. One reservation returns one opaque live
-permit, consumed by execution and settlement. A lost permit is never reconstructed
-from an indeterminate row. This is at-most-once dispatch, not exactly-once effects.
-The execution guard rechecks current sources and cancellation immediately before
-its finite handler, without holding a transaction over the effect.
-
-**Evaluate the actual outcome without rewriting the expectation.** Action outcome
-and deterministic feedback are separate source-linked revisions. Fixture measurements
-come from the host table, while `expected_from_evidence` preserves the original
-source claims. Refused/unknown observations carry no numeric measurements; they do
-not count as measured failures. `StepFeedback` checks resource/quality constraints
-without inventing a GoalRef or reusing model-call count fields. After outcome
-settlement, feedback can resume without another action; cancellation blocks that
-later work while permitting retention of an already-started real handler result.
-Forgetting expands any action sibling to the whole read/model/action closure and
-suppresses capture keys before clearing operational references. Ordinary recall
-returns historical untrusted evidence, never current execution permission or an
-automatically adopted lesson. Production appraisal and external actions remain
-outside this synthetic-only runtime.
-
-**Reappraisal changes current interpretation without replacing the episode.**
-The outcome-recall pair keeps identical original source expectations in both arms;
-only one receives the actual retained action observation returned by bounded recall.
-Exact operational revision/content matching prevents a lookalike Evidence record
-from acquiring host-observation provenance. Missing retrieval is an error, never a
-silent direct-lookup fallback. The explicit same-workload fixture policy lets numeric
-actuals supersede expectations for decision arithmetic while preserving both records.
-This policy is not a universal truth hierarchy or automatic semantic belief adoption.
-Unknown/refused outcomes cannot supply numeric overrides, and historical feedback
-labels never become a current plan's feasibility judgment.
-
-Outcome pairs require an authenticated retained action. Both action binding and
-`retained_outcome` reconstruct `authenticated_recommendation` from sealed evidence
-and require `Recommend`. A partial measurement packet produces `Withheld` for a
-method choice or `Abstain`; neither can reach reappraisal. The structured
-three-method schema relies on this boundary. A future path that permits actions
-from partial evidence must also define how comparison checks represent unknown
-measurements; weakening only the action guard would make the schema contradictory.
-
-**A frozen comparison is not permission to use revoked evidence.** Both arms use
-one frozen snapshot and exact auditable recall/projection; current source access,
-freshness and lifecycle eligibility are rechecked after provider discovery and after
-inference. This includes every retained raw-recall anchor/context hit, even when it
-is unrelated to the selected action; an audit can disclose revoked evidence too.
-Post-inference and final checks reopen the canonical database rather than trusting
-an old connection whose pathname may now name a different store.
-Invalidation stops the pair and returns no newly exposed source-dependent report;
-ordinary model failures remain failed rows. No transaction spans inference and no
-comparison writes a new action or changes source records. Source-supported scoring
-uses visible evidence only; hidden simulator outcomes belong to a separate offline
-score, so a missing measurement cannot masquerade as a reasoning failure.
-
-**Model-authored feasibility checks remain claims.** The opt-in v3 outcome
-response lists effective values, their source and each hard-constraint comparison.
-`PreparedPair::finish` reconstructs the effective table from original projections,
-checks exact values/provenance/Booleans, and independently assesses the choice.
-False checks only withhold; they never repair a raw choice or provide action
-permission. Empty-feasible-set abstention is explicitly requested and measured
-separately from host withholding. Legacy v1 prompt/schema/parser bytes remain
-unchanged through `prepare_pair`; diagnostic options require the new entry point.
-
-**A response bound measures the submitted response.** Diagnostic reasons use
-4,000 decoded Unicode characters, with a separate 65,536-byte JSON envelope bound
-that accommodates escaped surrogate pairs. The independent scorer checks raw
-length separately from nonblank content: trimming first incorrectly accepted a
-4,002-character padded reason during review. Requested reasoning controls and
-returned channel size are separate audit fields; authored HTTP qualification
-checks actual request bodies against the frozen schedule, not just report labels.
-
-**Test decoder order at the serialized boundary.** The first checks-first schema
-changed the `required` array but appended `candidate_checks` after `choice` in
-`properties`; actual constrained responses still chose first. `diagnostic_request`
-now constructs the properties map in generation order. Qualify actual HTTP order
-and retain explicit order arrays/raw requests: recursively sorted audit exports
-erase the very property being tested. Response order does not prove hidden
-reasoning order.
-
-**Host comparison lineage is not a model citation claim.** Opt-in outcome protocol
-v4 records the full supplied packet's revision references and original/projection
-hashes separately from the model's unchanged citation array. Its citation gate
-requires the host-derived effective measurement sources, including ruled-out
-alternatives and abstentions. Superseded expectations and non-numeric actuals stay
-in the packet/audit and all-source guards even when not required for arithmetic.
-`assess_effective_measurement_citations` shares the arithmetic checker without
-forging a model Choice or filtering the request. V1/v3 retain their all-passages
-citation rule. `ComparisonProvenance` records omitted packet IDs and missing active
-IDs independently; it never fills model citations or verifies explanation entailment.
-V4 labels the reason `unverified_model_prose`. Existing advisory findings for
-suboptimal choices and unnecessary abstentions remain separate from hard vetoes.

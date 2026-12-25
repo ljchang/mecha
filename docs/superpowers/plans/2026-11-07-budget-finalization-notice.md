@@ -1,5 +1,7 @@
 # Budget finalization notice implementation plan
 
+> Historical plan, 2026-12-25. Paths and trial commands below refer to [the tree before the trials were removed](https://github.com/ljchang/mecha/tree/c33405ddc3c00204fe1a399c1d462dcac7de0de7).
+
 > **For agentic workers:** Use superpowers:subagent-driven-development. Implementation and review remain separate; parent owns qualification, shared documentation and publication.
 
 **Goal:** Test whether a truthful early turn-budget notice improves completion without blocking useful late evidence.
