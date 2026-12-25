@@ -293,6 +293,11 @@ what it replaces in the same pull request.
 | E | Lessons move into agent memory and are handed over when relevant | The learned-rules files, the always-on rules block, the nightly replay and its ledgers |
 | F | One reading pass | `reflect` as a pass of its own; `mecha`'s own episodes in the graph, once notes cover them |
 
+Step C also takes the gaps PR #1254 left: a chat question with one telling
+word is handed nothing; the hybrid search does not apply the rule to concepts
+(not reachable today); and the nearness cut-off was measured for one
+embedding model only, so another model needs its own.
+
 ### 12.4 What would stop it
 
 - **Notes fail §8.** Then C and E go ahead with passages and lessons, and
