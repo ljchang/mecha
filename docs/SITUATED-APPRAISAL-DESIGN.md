@@ -51,7 +51,11 @@ Three properties follow, and each is a requirement below:
   agent's own memory store, derived from its own experience, never in the
   knowledge graph.
 
-## 2. What exists
+## 2. What existed at design time
+
+> 2026-12-25. The experimental store appraiser and paired comparison
+> described below were retired. The comparison records the original design
+> at `c33405ddc`.
 
 Two appraisers, built at different times, that share one reply parser and
 nothing else:

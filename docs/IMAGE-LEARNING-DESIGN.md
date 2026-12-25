@@ -902,8 +902,7 @@ Each step is useful on its own, and each has a gate before the next.
       and `--alias`, and above all the **pooling**. `--pooling last` is
       right for harrier, and carried over unchecked it fails open: plausible
       vectors, worse retrieval, nothing reporting it. The user docs give
-      each model's flags. The socket and service units name harrier too, and
-      `memory_hybrid_workflow_tests.rs` pins the alias;
+      each model's flags. The socket and service units name harrier too.
     - recalibrated thresholds, and a re-encode of everything, which took
       9–10 minutes at 0.6B (`LLAMA-SERVER.md` §Embeddings).
 

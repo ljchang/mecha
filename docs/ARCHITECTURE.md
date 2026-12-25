@@ -17469,18 +17469,16 @@ the checks against the running CLI and web server.
   calls. `host_capture::validate` and `validate_ordinary` are shared, so a
   chat turn's capture moved in all four dimensions too (passages 16 to 256,
   receipts 32 to 256, payload 32 KiB to 1 MiB, dependencies 64 to
-  `MAX_CONSULTED`), and the trial paths' admission got the payload
-  ceiling. The closed chat profiles' walk still stops at 128 messages and
-  32 calls and stores whole passages only, and the trial bridge keeps its
-  sixteen-passage check. `recording::fit` measures what the rest of the
+  `MAX_CONSULTED`). The closed chat profiles' walk still stops at 128
+  messages and 32 calls and stores whole passages only. `recording::fit` measures what the rest of the
   capture serializes to (identity, criterion or chat context, scopes,
   dependencies) rather than reserving a constant, so a store with a
   maximal manifest cannot pass the start and lose a long run at the end. **These bounds are larger than dense recall's
   corpus.** `hybrid` embeds the whole eligible store per invocation and
   refuses past 256 records or 256 KiB (`HybridFallback::CorpusBounds`),
   falling back to lexical ranking; one large run now exceeds that, where
-  it used to take about sixteen. Only the trial workflow and the native
-  recall route (`goal_memory_recall`) have a dense half; an ordinary
+  it used to take about sixteen. The native recall route
+  (`goal_memory_recall`) supports dense retrieval. An ordinary
   session's `goal_context` ranks lexically whatever the store's size. A
   `CorpusBounds` fallback is therefore a property of that design, not a
   symptom of a damaged store, and lifting it means a stored index rather
@@ -18110,8 +18108,7 @@ the checks against the running CLI and web server.
   initial bounded packet. The host derives byte offsets and the mention before
   required-mention recall. This avoids accepting a plausible but absent phrase
   such as `Ilex pipeline` from `Ilex or Quill pipeline`; invalid selections fail,
-  never silently broaden. Older experiments remain frozen under their original
-  name-validation protocol.
+  never silently broaden.
 - **The runtime reader is a run-local opt-in.** Its CLI flags require a confirmed
   goal, explicit account/domain/scopes and synthetic-data acknowledgement. It
   cannot re-enable a withheld tool. `RegistryMut` rebuilds code mode after the
@@ -18121,8 +18118,8 @@ the checks against the running CLI and web server.
   the model or promote source-derived claims into learned rules.
 
 - **A concept is a provisional hypothesis, not a trusted lesson.**
-  `prepare_concept` exposes original fields from 2–8 explicit source revisions;
-  `retain_concept` verifies exact quotes and at least two independent supporting
+  Concept preparation exposes original fields from 2–8 explicit source revisions.
+  Retention verifies exact quotes and at least two independent supporting
   episodes. Every consulted input remains a dependency, including uncited inputs
   and counterexamples. After inference, source freshness and unchanged scopes
   are rechecked atomically. Otherwise omitting a citation could launder private
