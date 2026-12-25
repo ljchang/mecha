@@ -817,6 +817,9 @@ fn serve_at(
     }
     let key = Key::read(&key_file).map_err(|e| e.to_string())?;
     let store = Store::open(&dir, key).map_err(|e| e.to_string())?;
+    // Read before the store is the service's, for the sweep below.
+    #[cfg(target_os = "macos")]
+    let enrolled = store.sites();
     let service = Service::new(store, owner)?.vendors(vendors.0, vendors.1);
     // A browser that cannot be kept is said when it is asked about and in
     // the log. The vault's other work goes on without it.
@@ -834,9 +837,50 @@ fn serve_at(
         })
     }));
     #[cfg(target_os = "macos")]
+    let mut forgetter: Option<mecha_vault::page::live::Forgetter> = None;
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let forgetter: Option<mecha_vault::page::live::Forgetter> = None;
+    #[cfg(target_os = "linux")]
+    let forgetter: Option<mecha_vault::page::live::Forgetter> = Some(Arc::new(|name| {
+        Box::pin(async move {
+            let id = mecha_vault::site::SiteId::parse(&name)?;
+            mecha_vault::site::linux::forget(&id).await
+        })
+    }));
+    #[cfg(target_os = "macos")]
     let (service, keeping) = match site {
         None => (service, None),
         Some((from, state)) => {
+            let sites = state.join(mecha_vault::site::keep::SITES);
+            // Before anything can open a site: what is left of those
+            // removed by a build that kept it, or when it could not be
+            // deleted. A list that cannot be read removes nothing.
+            match &enrolled {
+                Ok(listed) => {
+                    let names: Vec<_> = listed.iter().map(|s| s.name.clone()).collect();
+                    let went = mecha_vault::site::mac::forget_all_but(&sites, &names);
+                    for (name, done) in went.unwrap_or_else(|e| {
+                        eprintln!("mecha-vault: the sites' folder cannot be read: {e:#}");
+                        Vec::new()
+                    }) {
+                        let is = "is no longer a site; what its browser kept";
+                        match done {
+                            Ok(()) => eprintln!("mecha-vault: {name} {is} was deleted"),
+                            Err(e) => {
+                                eprintln!("mecha-vault: {name} {is} could not be deleted: {e:#}")
+                            }
+                        }
+                    }
+                }
+                Err(e) => eprintln!("mecha-vault: the sites cannot be read: {e}"),
+            }
+            forgetter = Some(Arc::new(move |name| {
+                let sites = sites.clone();
+                Box::pin(async move {
+                    let id = mecha_vault::site::SiteId::parse(&name)?;
+                    mecha_vault::site::mac::forget(&sites, &id)
+                })
+            }));
             let known = mecha_vault::site::keep::Known::default();
             let found = mecha_vault::site::keep::browsers(&from, &state, vendors.1);
             if let Err(e) = &found {
@@ -867,6 +911,10 @@ fn serve_at(
         None => None,
         Some(origin) => {
             let door = mecha_vault::page::Door::at(&origin).map_err(|e| e.to_string())?;
+            let door = match forgetter {
+                Some(forgetter) => door.forgetting(forgetter),
+                None => door,
+            };
             Some(Arc::new(match opener {
                 Some(opener) => door.opening(opener),
                 None => door,

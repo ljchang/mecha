@@ -222,6 +222,7 @@ pub struct Door {
     now: fn() -> Instant,
     live: live::Lives,
     opener: Option<live::Opener>,
+    forgetter: Option<live::Forgetter>,
     /// Whether it has its port, so that no one is sent to a page that is
     /// not there.
     listening: std::sync::atomic::AtomicBool,
@@ -298,6 +299,7 @@ impl Door {
             now: Instant::now,
             live: live::Lives::default(),
             opener: None,
+            forgetter: None,
             listening: false.into(),
         })
     }
@@ -305,6 +307,12 @@ impl Door {
     /// How a site's browser is started here. Without it none is opened.
     pub fn opening(mut self, opener: live::Opener) -> Door {
         self.opener = Some(opener);
+        self
+    }
+
+    /// How what a site's browser kept is deleted here.
+    pub fn forgetting(mut self, forgetter: live::Forgetter) -> Door {
+        self.forgetter = Some(forgetter);
         self
     }
 
@@ -447,8 +455,71 @@ impl Door {
         }
     }
 
-    fn finish(&self, service: &Service, answer: Finish) -> Result<Value, Refused> {
+    async fn finish(&self, service: &Service, answer: Finish) -> Result<Value, Refused> {
         let asked = self.answered(&answer.challenge)?;
+        let (mut dropped, mut new) = (None, None);
+        match &asked.asking {
+            Asking::Act(Act::DropSite { name, .. }) => dropped = Some(name.clone()),
+            Asking::Setup(setup, _) if setup.was_site.is_none() => {
+                new = Some(setup.site.name.clone());
+            }
+            _ => {}
+        }
+        // A site that is new starts with nothing, also when one of its name
+        // was removed and its profile could not be deleted then. Asked of
+        // the list, since what is on it is not to be touched.
+        if let Some(name) = new {
+            // The passkey first: nothing is deleted on a request nobody
+            // signed. It is looked up again below, with the act.
+            let listed = service.with_store(|store, _, _| {
+                self.signed(store, &answer, &asked)?;
+                Ok::<_, Refused>(store.sites()?)
+            })?;
+            if !listed.iter().any(|s| s.name == name) {
+                if let Err(why) = self.forget_site(service, name.clone()).await {
+                    let why = format!(
+                        "an earlier site was named {name}, and what its browser kept could not be deleted: {why}"
+                    );
+                    return Err(Refused::new(409, why));
+                }
+            }
+        }
+        let mut said = self.finish_asked(service, answer, asked)?;
+        if let Some(name) = dropped {
+            if let Err(why) = self.forget_site(service, name).await {
+                eprintln!("mecha-vault: a removed site's browser data was not deleted: {why}");
+                said["left"] = why.into();
+            }
+        }
+        Ok(said)
+    }
+
+    fn signed(&self, store: &Store, answer: &Finish, asked: &Asked) -> Result<(), Refused> {
+        let keys: Vec<_> = store.passkeys()?.into_iter().map(|k| k.key).collect();
+        proven(&answer.signed, &self.page, &asked.challenge, &keys)
+            .map(|_| ())
+            .map_err(|why| Refused::new(403, why.to_string()))
+    }
+
+    async fn forget_site(&self, service: &Service, name: String) -> Result<(), String> {
+        let Some(forgetter) = self.forgetter.clone() else {
+            return Ok(());
+        };
+        // In a task of its own: a page closed meanwhile stops nothing.
+        let (lives, signings) = (self.live.clone(), service.signings.clone());
+        let gone = tokio::spawn(async move { lives.forget(name, forgetter, signings).await });
+        match gone.await {
+            Ok(done) => done.map_err(|e| format!("{e:#}")),
+            Err(_) => Err("deleting it stopped".into()),
+        }
+    }
+
+    fn finish_asked(
+        &self,
+        service: &Service,
+        answer: Finish,
+        asked: Asked,
+    ) -> Result<Value, Refused> {
         if let Asking::Enrol { .. } = asked.asking {
             return Err(Refused::new(403, "that challenge was for an enrolment"));
         }
@@ -456,9 +527,7 @@ impl Door {
         // The key is looked up and the act done under one hold of the
         // store, so a passkey forgotten meanwhile does nothing more.
         service.with_store(|store, definitions, now| {
-            let keys: Vec<_> = store.passkeys()?.into_iter().map(|k| k.key).collect();
-            proven(&answer.signed, &self.page, &asked.challenge, &keys)
-                .map_err(|why| refused(why.to_string()))?;
+            self.signed(store, &answer, &asked)?;
             match asked.asking {
                 Asking::Act(act) => {
                     self.done(act, store, definitions, now, service.signings.clone())
@@ -821,7 +890,7 @@ impl Door {
                 let digest = act.digest()?;
                 self.ask(Asking::Act(act), &digest)?
             }
-            "/api/finish" => self.finish(service, read(&body)?)?,
+            "/api/finish" => self.finish(service, read(&body)?).await?,
             "/api/setup" => {
                 let typed = !body.is_empty();
                 let secret = typed.then(|| value_of(body)).transpose();

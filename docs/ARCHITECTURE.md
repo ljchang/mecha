@@ -4911,6 +4911,14 @@ the vault then runs from boot.
   own disk. The tabs are not (`--no-startup-window`): with the first option
   alone the old ones came back on top of the page the view had opened, and
   loaded before a tab's rules were in place.
+- **Removing a site signs the vault out of it** (`Lives::forget`,
+  `site::mac::forget`, `site::linux::forget`). The site leaves the list, its
+  browser is closed, and then its profile is deleted. A profile that could
+  not be deleted is named in the answer, never passed over, and a new site
+  of that name is not set up until it is gone. A Mac's vault
+  also deletes, as it starts, the disk of every site that is not on the list
+  (`site::mac::forget_all_but`), and none when the list cannot be read; on Linux
+  the profiles are another user's and nothing sweeps them.
 - **It closes the browser and does not kill it**, since the profile is
   written then: at the account's name, at fifteen minutes, or after ninety
   seconds with nobody looking. The name counts only on the very page the

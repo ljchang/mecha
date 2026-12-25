@@ -64,6 +64,9 @@ pub enum Reach {
     Public(Arc<Mutex<Seen>>),
 }
 
+/// Whose profile a look at an address is given: no site's, and it keeps
+/// nothing (`Place::private`).
+pub(crate) const LOOKING: &str = "looking-";
 /// The most hosts written down of one look.
 const MOST_SEEN: usize = 200;
 
@@ -106,7 +109,7 @@ impl Visit {
         };
         let visit = Visit {
             // No site has it: a site's name does not end in a dash.
-            id: "looking-".into(),
+            id: LOOKING.into(),
             reach: Reach::Public(seen.clone()),
             place,
         };

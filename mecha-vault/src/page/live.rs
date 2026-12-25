@@ -41,6 +41,12 @@ type Opening = Pin<Box<dyn Future<Output = anyhow::Result<View>> + Send>>;
 /// Starts a site's browser, as this system does it.
 pub type Opener = Arc<dyn Fn(Visit) -> Opening + Send + Sync>;
 
+type Forgetting = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
+/// Deletes what a site's browser kept, given the site's name.
+pub type Forgetter = Arc<dyn Fn(String) -> Forgetting + Send + Sync>;
+/// How long a browser that was closed has to let its profile go.
+const LETS_GO: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+
 enum State {
     Starting,
     Open(Arc<View>),
@@ -110,6 +116,12 @@ impl Lives {
             // browser holds at a time.
             if let Some(State::Open(view)) = before.map(|l| l.state) {
                 let _ = view.end().await;
+            }
+            let ours = |l: &Live| l.token == given && matches!(l.state, State::Starting);
+            if !lives.held().as_ref().is_some_and(ours) {
+                // Over before it began: the site may have been removed, and
+                // a browser would make it a profile again.
+                return;
             }
             signings.give_way(&site.name).await;
             match opener(Visit::of(&site)).await {
@@ -229,6 +241,38 @@ impl Lives {
             .await
             .map_err(|_| Refused::new(500, "the site did not close"))?;
         Ok(json!({ "state": "closed", "why": why }))
+    }
+
+    /// Deletes what the browser of a site that is not on the list had kept,
+    /// once nothing has it open. Nothing opens one that is not on it.
+    pub(super) async fn forget(
+        &self,
+        name: String,
+        forgetter: Forgetter,
+        signings: crate::signing::Signings,
+    ) -> anyhow::Result<()> {
+        let _turn = self.starting.clone().lock_owned().await;
+        let view = {
+            let mut held = self.held();
+            let live = held.as_mut().filter(|l| l.site.name == name);
+            live.map(|l| {
+                let why = State::Closed("The site was removed.".into());
+                std::mem::replace(&mut l.state, why)
+            })
+        };
+        if let Some(State::Open(view)) = view {
+            let _ = view.end().await;
+        }
+        signings.give_way(&name).await;
+        let until = Instant::now() + LETS_GO;
+        loop {
+            match forgetter(name.clone()).await {
+                Err(e) if e.is::<crate::site::Busy>() && Instant::now() < until => {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                done => return done,
+            }
+        }
     }
 
     /// Ends whatever view there is, whoever has it.

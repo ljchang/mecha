@@ -267,6 +267,25 @@ async fn a_sign_in_that_would_end_with_the_browser_is_kept_and_its_tabs_are_not(
 }
 
 #[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forgotten_site_starts_signed_out() {
+    let walls = Walls::new();
+    let (at, asked) = site().await;
+    let url = format!("http://bank.example:{}/", at.port());
+    for (forget, before) in [(false, "null"), (true, "signed in"), (false, "null")] {
+        asked.lock().unwrap().clear();
+        let browser = walls.open("one", at).await.unwrap();
+        assert_eq!(text_of(&browser, &url).await, format!("before: {before}"));
+        let sent = asked.lock().unwrap()[0].contains("session=kept");
+        assert_eq!(sent, before == "signed in");
+        browser.end().await.unwrap();
+        if forget {
+            super::mac::forget(&walls.0.sites, &SiteId::parse("one").unwrap()).unwrap();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn alive(pid: u32) -> bool {
     // SAFETY: signal 0 only asks.
     unsafe { libc::kill(pid as i32, 0) == 0 }

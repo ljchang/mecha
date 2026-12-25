@@ -1226,6 +1226,114 @@ async fn a_browser_closes_whole_though_nobody_waits_for_it() {
     assert!(closed(), "it was let go of half way");
 }
 
+/// Removing a site signs the vault out of it: its browser is closed first,
+/// and what could not be deleted is said, never passed over.
+#[tokio::test]
+async fn a_removed_site_is_forgotten_after_its_browser_has_closed() {
+    for stays in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let script = crate::site::view::tests::Script {
+            closes_in: Duration::from_millis(300),
+            ..Default::default()
+        };
+        let asked: Arc<Mutex<Vec<(String, bool)>>> = Arc::default();
+        let (closed, log) = (script.closed.clone(), asked.clone());
+        let forgetter: live::Forgetter = Arc::new(move |name| {
+            let closed = closed.load(std::sync::atomic::Ordering::SeqCst);
+            log.lock().unwrap().push((name, closed));
+            let tries = log.lock().unwrap().len();
+            Box::pin(async move {
+                // Busy at first, as a disk is that is just let go.
+                match !stays && tries > 1 {
+                    true => Ok(()),
+                    false => Err(crate::site::Busy.into()),
+                }
+            })
+        });
+        let site = site_with(tmp.path(), |door| {
+            door.opener = Some(scripted(&script));
+            door.forgetter = Some(forgetter);
+        })
+        .await;
+        let phone = device(b"phone");
+        site.enrol(&phone).await;
+        let token = site.open(&phone).await;
+        let acme = crate::enrolled::tests::acme();
+        let shown = json!(acme.digest());
+        site.service
+            .with_store(|s, _, _| s.enrol_site(acme.clone(), None))
+            .unwrap();
+        let view = json!({ "act": "view", "name": "acme", "shown": shown });
+        let (_, said) = site.act(&phone, &token, view).await;
+        let view = said["view"].as_str().unwrap().to_string();
+        assert_eq!(looked(&site, &view).await.1["state"], "open");
+
+        let drop = json!({ "act": "drop_site", "name": "acme", "shown": shown, "password": null });
+        let (status, said) = site.act(&phone, &token, drop).await;
+        assert_eq!((status, &said["done"]), (200, &json!("dropped")), "{said}");
+        assert_eq!(said["left"].is_string(), stays, "{said}");
+        assert_eq!(site.listing(&token).await["sites"], json!([]));
+        let asked = asked.lock().unwrap().clone();
+        assert!(asked.len() > 1, "it was not tried again");
+        assert!(asked.iter().all(|a| *a == ("acme".to_string(), true)));
+        assert_eq!(looked(&site, &view).await.1["state"], "closed");
+    }
+}
+
+/// Setting up a site whose name an earlier one had takes over nothing of
+/// it, and changing a site deletes nothing.
+#[tokio::test]
+async fn a_new_site_starts_with_nothing_of_an_earlier_one_of_its_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let fails = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (log, failing) = (asked.clone(), fails.clone());
+    let forgetter: live::Forgetter = Arc::new(move |name| {
+        log.lock().unwrap().push(name);
+        let fails = failing.load(std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            anyhow::ensure!(!fails, "the disk is on fire");
+            Ok(())
+        })
+    });
+    let site = site_with(tmp.path(), |door| door.forgetter = Some(forgetter)).await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let new = acme_with("me@example.org", (Value::Null, Value::Null));
+    // Signed by a passkey the vault does not know, it deletes nothing.
+    let stranger = device(b"another");
+    let (status, _) = site.set_up(&stranger, &token, &new, CANARY).await;
+    assert_eq!(status, 403);
+    assert_eq!(asked.lock().unwrap().len(), 0, "deleted unsigned");
+    let (status, said) = site.set_up(&phone, &token, &new, CANARY).await;
+    assert_eq!(status, 409, "{said}");
+    assert!(said.to_string().contains("on fire"), "{said}");
+    let now = site.listing(&token).await;
+    assert_eq!((&now["sites"], &now["entries"]), (&json!([]), &json!([])));
+    assert_eq!(asked.lock().unwrap().len(), 1, "tried again for nothing");
+
+    fails.store(false, std::sync::atomic::Ordering::SeqCst);
+    let (status, said) = site.set_up(&phone, &token, &new, CANARY).await;
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(*asked.lock().unwrap(), ["acme", "acme"]);
+    let now = site.listing(&token).await;
+    let was = (
+        now["sites"][0]["shown"].clone(),
+        now["entries"][0]["shown"].clone(),
+    );
+    let changed = acme_with("other@example.org", was);
+    let (status, said) = site.set_up(&phone, &token, &changed, CANARY).await;
+    assert_eq!(status, 200, "{said}");
+    // Nor by claiming that a site on the list is new.
+    assert_eq!(site.set_up(&phone, &token, &new, CANARY).await.0, 409);
+    assert_eq!(
+        asked.lock().unwrap().len(),
+        2,
+        "a listed site was signed out"
+    );
+}
+
 /// Whoever asks is sent to a page that is there, or told there is none.
 #[tokio::test]
 async fn the_pages_address_is_given_only_once_it_listens() {
