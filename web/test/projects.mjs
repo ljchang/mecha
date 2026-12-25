@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { revealTask, fitSheet, taskSummary, pendingRows, dateChoice, sections, dropIndex, taskChanges, readFolds, writeFolds, projectChoices, taskForm } from '../src/lib/projects.js';
+import { heldProjects, revealTask, fitSheet, taskSummary, pendingRows, dateChoice, sections, dropIndex, taskChanges, readFolds, writeFolds, projectChoices, taskForm } from '../src/lib/projects.js';
 
 // Two cards with one id break the list as soon as they meet in a section.
 const demo = (await import('../src/demo/fixtures.js')).tasks.items.map(t => t.id);
@@ -45,6 +45,15 @@ assert.deepEqual(revealTask(items[3], projects, {}, now), { someday: true });
 assert.equal(view({ folds: { quiet: true } })[4].label, 'Paper');
 assert.equal(view({ now: now - 1 })[2].label, 'Paper');
 assert.deepEqual(rows({ board: true }), ['b', 'a', 'c', 'e']);
+// Position 1 in one project says nothing about position 2 in another.
+const dated = [{ id: 'late', status: 'next', position: 1, due_at: '2027-02-01' }, { id: 'soon', status: 'next', position: 2, due_at: '2027-01-01' }];
+assert.deepEqual(sections(projects, dated, { board: true, now }).flatMap(g => g.rows.map(t => t.id)), ['soon', 'late']);
+assert.equal(heldProjects(projects, null, true).projects, projects);
+assert.match(heldProjects(projects, null, true).warning, /last list/);
+assert.equal(heldProjects(null, null, true).projects, null);
+// A graph that cannot do projects, or an empty list, replaces the old one.
+assert.deepEqual(heldProjects(projects, null, false), { projects: null });
+assert.deepEqual(heldProjects(projects, [], false), { projects: [] });
 assert.equal(dropIndex(1, 3, false), 2);
 assert.equal(dropIndex(3, 1, true), 2);
 assert.equal(dropIndex(1, 1, true), null);

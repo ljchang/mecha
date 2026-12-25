@@ -44,6 +44,15 @@ export function dropIndex(from, over, after) {
   return from < 0 || over < 0 || from === to ? null : to;
 }
 
+// One failed read is not a graph without projects. Dropping the list would
+// swap the page out, and lose a lane chosen in an open form.
+export function heldProjects(last, list, failed) {
+  if (!failed) return { projects: list };
+  return last
+    ? { projects: last, warning: 'Projects could not be refreshed. Showing the last list.' }
+    : { projects: null, warning: 'Projects are unavailable. Check that mecha-graph is installed and up to date.' };
+}
+
 function quiet(p, now) {
   const stamp = p.last_activity_at || p.listed_at;
   const utc = /^\d{4}-\d\d-\d\d /.test(stamp) ? stamp.replace(' ', 'T') + 'Z' : stamp;
@@ -99,7 +108,8 @@ export function sections(projects, items, { folds = {}, whose = 'both', board = 
   }
   const archived = projects.filter(p => p.status === 'archived');
   if (board) {
-    for (const c of boardColumns(cards, 'mine')) {
+    // A hand order counts within one project, so it cannot order a status.
+    for (const c of boardColumns(cards, 'due')) {
       groups.push({ ...c, key: c.status, open: true, count: c.total });
     }
   } else {

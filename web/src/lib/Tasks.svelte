@@ -5,7 +5,7 @@
   import TaskForm from './TaskForm.svelte';
   import ProjectName from './ProjectName.svelte';
   import AskRow from './AskRow.svelte';
-  import { checklist, revealTask, sections, readFolds, writeFolds, pendingRows, taskChanges } from './projects.js';
+  import { checklist, revealTask, sections, readFolds, writeFolds, pendingRows, taskChanges, heldProjects } from './projects.js';
   import { features } from './features.svelte.js';
   import { featureOff, opens } from './features.js';
   import { isActionable, isJob, placeMove } from './home-view.js';
@@ -156,7 +156,7 @@
         throw new Error(featureOff(res.status, text) ? 'The task board is off.' : text);
       }
       const next = await res.json();
-      let list = null, warning = '';
+      let list = null, warning = '', failed = false;
       if (withProjects) {
         if (next.projects_supported === false) warning = 'Update mecha-graph to use projects.';
         else {
@@ -166,15 +166,15 @@
             list = await response.json();
             if (!Array.isArray(list)) throw new Error();
           } catch {
-            list = null;
-            warning = 'Projects are unavailable. Check that mecha-graph is installed and up to date.';
+            failed = true;
           }
         }
       }
       // A poll started before a note or flag save may still hold its old value.
       if (poll && (ordering || before !== generation)) return;
-      projects = list;
-      projectWarning = warning;
+      const listed = heldProjects(projects, list, failed);
+      projects = listed.projects;
+      projectWarning = listed.warning ?? warning;
       data = next;
       error = null;
     } catch (e) {
