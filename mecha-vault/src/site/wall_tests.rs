@@ -213,18 +213,30 @@ async fn a_session_is_kept_for_its_site_and_no_other() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_that_would_end_with_the_browser_is_kept_and_its_tabs_are_not() {
     use super::view::{Place, View};
+    // Names no other test has: on Linux the tests share their sites' disks.
     let walls = Walls::new();
     let (at, asked) = site().await;
     let url = format!("http://bank.example:{}/", at.port());
     let visit = |id: &'static str| {
-        let (walls, place) = (&walls, Place::served(&url, "me@example.org"));
+        let (walls, url) = (&walls, &url);
+        let place = Place::served(url, "me@example.org");
         async move {
             let browser = walls.open(id, at).await.unwrap();
             let cdp = browser.cdp.clone();
             let view = View::of(browser, place).await.unwrap();
+            let targets = || async {
+                let all = cdp.call(None, "Target.getTargets", json!({})).await;
+                all.unwrap()["targetInfos"].as_array().unwrap().clone()
+            };
+            let mut tries = 0;
+            while !targets().await.iter().any(|t| t["url"] == json!(url)) {
+                tries += 1;
+                assert!(tries < 100, "{id}: the site was never on show");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            // Long enough for a tab that should not be there to come.
             tokio::time::sleep(Duration::from_secs(1)).await;
-            let all = cdp.call(None, "Target.getTargets", json!({})).await;
-            let all = all.unwrap()["targetInfos"].as_array().unwrap().clone();
+            let all = targets().await;
             let pages = all.into_iter().filter(|t| t["type"] == "page");
             (view, cdp, pages.collect::<Vec<_>>())
         }
@@ -233,7 +245,7 @@ async fn a_sign_in_that_would_end_with_the_browser_is_kept_and_its_tabs_are_not(
         let on = pages.iter().filter(|t| t["url"] == json!(url));
         on.map(|t| t["targetId"].clone()).collect::<Vec<_>>()
     };
-    let (view, cdp, first) = visit("one").await;
+    let (view, cdp, first) = visit("kept-one").await;
     let to = json!({"targetId": on_site(&first)[0], "flatten": true});
     let on = cdp.call(None, "Target.attachToTarget", to).await.unwrap();
     let sets = json!({"expression": "document.cookie = 'brief=yes'"});
@@ -242,7 +254,7 @@ async fn a_sign_in_that_would_end_with_the_browser_is_kept_and_its_tabs_are_not(
     view.end().await.unwrap();
 
     for which in ["second", "third"] {
-        for (id, kept) in [("one", true), ("two", false)] {
+        for (id, kept) in [("kept-one", true), ("kept-two", false)] {
             asked.lock().unwrap().clear();
             let (view, _, pages) = visit(id).await;
             assert_eq!(pages.len(), first.len(), "{which}, {id}: {pages:?}");
