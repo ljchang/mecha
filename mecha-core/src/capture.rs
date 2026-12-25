@@ -27,6 +27,83 @@ use crate::mail_triage::{Proposed, REQUEST_TYPES};
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 
+// The graph's CLI and raw MCP accept arbitrary text and actor claims.
+// Only an owner-checked write through mecha can vouch for these exact bytes.
+fn digest(text: &str) -> String {
+    crate::document::sha256_hex(text.as_bytes())
+}
+
+fn receipt(home: &std::path::Path, task: &str) -> std::path::PathBuf {
+    home.join("task-notes").join(digest(task))
+}
+
+pub fn confirm_notes(home: &std::path::Path, task: &str, notes: &str) -> std::io::Result<()> {
+    crate::create_private_dir(&home.join("task-notes"))?;
+    let path = receipt(home, task);
+    let tmp = path.with_extension(uuid::Uuid::new_v4().to_string());
+    std::fs::write(&tmp, digest(notes))?;
+    std::fs::rename(tmp, path)
+}
+
+pub fn confirmed_notes(home: &std::path::Path, task: &str, notes: &str) -> bool {
+    std::fs::read_to_string(receipt(home, task)).is_ok_and(|saved| saved == digest(notes))
+}
+
+pub(crate) const NOTES_STEM: &str = "The owner's own notes about this task";
+
+/// A question can belong to a workflow with no graph. Only fetch the
+/// board for notes if the owner saved some or we need to withdraw a copy.
+pub fn needs_notes_check(
+    home: &std::path::Path,
+    task: &str,
+    history: &[crate::message::Message],
+) -> std::io::Result<bool> {
+    Ok(receipt(home, task).try_exists()? || previous_notes(history).is_some())
+}
+
+fn previous_notes(history: &[crate::message::Message]) -> Option<&str> {
+    use crate::message::{Block, Role};
+    let last = history.len().saturating_sub(1);
+    history
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, m)| m.role == Role::User)
+        .flat_map(|(i, m)| m.content.iter().rev().map(move |b| (i, b)))
+        .find_map(|(i, block)| match block {
+            Block::Text { text } if i != last || !crate::agent::is_continuing_seed(text) => {
+                text.lines().rev().find(|line| line.starts_with(NOTES_STEM))
+            }
+            _ => None,
+        })
+}
+
+/// Compare with the last copy still visible to this run. A compaction or
+/// a retry replacing an unanswered seed may have removed that copy.
+pub fn notes_for_run(
+    home: &std::path::Path,
+    task: &str,
+    notes: &str,
+    history: &[crate::message::Message],
+) -> String {
+    let previous = previous_notes(history);
+    let current = if !notes.trim().is_empty() && confirmed_notes(home, task, notes) {
+        let mut chars = notes.chars();
+        let shown: String = chars.by_ref().take(4000).collect();
+        let cut = if chars.next().is_some() { " [cut]" } else { "" };
+        format!("{NOTES_STEM} (replace earlier notes): {shown:?}{cut}")
+    } else if previous.is_some() {
+        format!("{NOTES_STEM} are no longer available. Disregard earlier notes.")
+    } else {
+        return String::new();
+    };
+    if previous == Some(&current) {
+        String::new()
+    } else {
+        format!("\n\n{current}\n")
+    }
+}
+
 /// A thread's arrival day in the provider's offset. Never take a prefix
 /// of an unparseable stamp, even if it happens to start with a date.
 pub fn mail_day(stamp: &str) -> Option<NaiveDate> {
@@ -674,6 +751,52 @@ mod tests {
 
     fn due(input: &str) -> Option<String> {
         find_when(input).map(|w| w.due)
+    }
+
+    #[test]
+    fn notes_for_runs_require_the_owners_save_and_follow_the_visible_conversation() {
+        use crate::{agent::Taint, message::Message};
+        let home = crate::testdir::TestDir::new("notes");
+        let notes = "Use amber glass\nSave as a file.";
+        let read = |text: &str, history: &[Message]| notes_for_run(&home, "lamp", text, history);
+        assert!(read(notes, &[]).is_empty());
+        assert!(!needs_notes_check(&home, "lamp", &[]).unwrap());
+        confirm_notes(&home, "lamp", notes).unwrap();
+        assert!(needs_notes_check(&home, "lamp", &[]).unwrap());
+        assert!(!confirmed_notes(&home, "other", notes));
+        let first = read(notes, &[]);
+        assert!(first.contains("owner's own notes") && first.contains("amber glass"));
+        for stem in [
+            crate::agent::HANDOVER_STEM,
+            crate::agent::PICK_UP_STEM,
+            crate::wait::WAKE_STEM,
+        ] {
+            let mut pending = vec![Message::user(format!("{stem}{first}"))];
+            assert_eq!(read(notes, &pending), first, "retry replaces that seed");
+            pending.push(Message::assistant(vec![crate::message::Block::text(
+                "Done.",
+            )]));
+            assert!(read(notes, &pending).is_empty());
+        }
+        let mut history = vec![Message::user(first)];
+        let mut taint = Taint::default();
+        taint.arm_for_content(&history);
+        assert!(taint.private && !taint.untrusted);
+        assert!(read(notes, &history).is_empty());
+        assert!(!read("outside words", &history).contains("outside words"));
+        let long = "λ".repeat(4001);
+        confirm_notes(&home, "lamp", &long).unwrap();
+        let edit = read(&long, &history);
+        assert_eq!(edit.matches('λ').count(), 4000);
+        assert!(edit.contains("[cut]"));
+        history.push(Message::user(edit));
+        assert!(read(&long, &history).is_empty());
+        confirm_notes(&home, "lamp", "").unwrap();
+        let cleared = read("", &history);
+        assert!(cleared.contains("Disregard"));
+        history.push(Message::user(cleared));
+        assert!(read("", &history).is_empty());
+        assert!(read(&long, &[]).is_empty());
     }
 
     /// **The name is never rewritten**, which is the half of B2 that decides

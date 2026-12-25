@@ -3,7 +3,7 @@
   import Dictate from './Dictate.svelte';
   import { chatHref, resumesInChat, openTaskPlan } from './question-resume.js';
 
-  let { q, actions, more = 0, onRun = false, onCard = false, openCard, planShown = false } = $props();
+  let { q, actions, more = 0, onRun = false, onCard = false, openCard } = $props();
   const replies = $derived(actions.state);
   const resuming = $derived(q.id in replies.resuming);
   const dismissing = $derived(q.id in replies.dismissing);
@@ -12,7 +12,7 @@
   // A wait's question takes one of its own answers and no other words.
   const canReply = $derived(q.kind === 'wait' ? false : !plan || onCard);
   const answer = $derived(replies.answers[q.id] ?? '');
-  const canSubmit = $derived(!busy && answer.trim() && (!plan || planShown || answer !== 'Approve'));
+  const canSubmit = $derived(!busy && answer.trim() && (!plan || answer !== 'Approve'));
 </script>
 
 {#if q.tainted && !(plan && q.plan?.steps?.length)}
@@ -25,7 +25,7 @@
     <span>This run read third-party content. Someone else may have suggested this question.</span>
   </div>
 {/if}
-<div class="question">{q.question}</div>
+{#if !(plan && onCard && q.plan?.steps?.length)}<div class="question">{q.question}</div>{/if}
 {#if more > 1}
   <div class="note">{more} questions on this {onRun ? 'run' : 'task'}. Answering one resumes the run. You can dismiss the others.</div>
 {/if}
@@ -49,8 +49,8 @@
 {#if canReply}
   <div class="words">
     <input
-      aria-label={plan ? 'Change the plan or answer its questions' : 'Answer in your own words'}
-      placeholder={plan ? 'Change the plan or answer its questions' : 'or answer in your own words'}
+      aria-label={plan ? 'Change the plan' : 'Answer in your own words'}
+      placeholder={plan ? 'Change the plan' : 'or answer in your own words'}
       bind:value={replies.answers[q.id]}
       disabled={busy}
       onkeydown={(e) => { if (canSubmit && e.key === 'Enter' && !e.isComposing && !e.repeat) actions.answer(q); }}
@@ -63,7 +63,7 @@
 {/if}
 <div class="buttons">
   {#if canReply}
-    <button class="answer" disabled={!canSubmit} onclick={() => actions.answer(q)}>answer &amp; resume</button>
+    <button class="answer" disabled={!canSubmit} onclick={() => actions.answer(q)}>{plan ? 'Send changes and start' : 'answer & resume'}</button>
   {/if}
   {#if !onRun && q.session}
     <button onclick={() => (location.hash = chatHref(q.session))}>open the conversation</button>
@@ -85,7 +85,7 @@
   .buttons { border-top: 1px solid var(--accent-900); padding-top: 10px; }
   .words { display: flex; gap: 8px; }
   input { flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius); color: var(--text); font-family: var(--sans); font-size: 15px; padding: 12px 14px; min-height: 44px; }
-  button { font-family: var(--mono); font-size: 11px; color: var(--text-muted); background: none; border: 1px solid transparent; border-radius: var(--radius-chip); padding: 6px 8px; min-height: 40px; cursor: pointer; overflow-wrap: anywhere; }
+  button { font-family: var(--mono); font-size: 11px; color: var(--text-muted); background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 6px 8px; min-height: 44px; cursor: pointer; overflow-wrap: anywhere; }
   button:hover, button:focus-visible { color: var(--text); border-color: var(--accent-700); }
   .answer { color: var(--accent-400); border-color: var(--accent-400); }
   .option { color: var(--accent-400); border-color: var(--accent-700); }

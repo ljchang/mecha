@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Task runs and new task chats now receive notes you saved through mecha.
+  You can answer a plan's questions as you approve it and leave individual
+  choices to mecha. Code results for datetime programs name UTC, and date
+  waits show their time zone on the task card.
+
 - **Lessons about related tools now add up.** `mecha learn` can learn
   from one correction each on a mail search, a thread and a reply.
   A tool with enough examples still gets its own batch, and calendar

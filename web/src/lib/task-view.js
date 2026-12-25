@@ -224,10 +224,27 @@ export function planGate(t, revealed, plan) {
   return wordsGate(badge, same ? revealed : null, { stored, live: running(t) });
 }
 
-// One conversation can ask twice. Revealing one proposal never reveals another.
-export function proposalGate(q, revealed) {
+export function needsNotesReview(t) {
+  return !!t.notes && t.notes_confirmed === false;
+}
+
+// Only the loaded proposal can be approved. The warning stays above it.
+export function proposalGate(q) {
   const badge = q.tainted === false ? null : q.tainted === true ? 'outside' : 'unknown';
-  return wordsGate(badge, q.id && revealed?.id === q.id ? revealed : null);
+  const { steps, questions } = q.plan ?? {};
+  const line = text => typeof text === 'string' && !!text.trim() && [...text].length <= 400;
+  const show = !!q.id && q.kind === 'plan' && Array.isArray(steps) && steps.length > 0
+    && steps.length <= 12 && steps.every(step => line(step?.text))
+    && Array.isArray(questions) && questions.length <= 5 && questions.every(line);
+  return { ...wordsGate(badge), show };
+}
+
+export function planAnswers(q, drafts) {
+  return q.plan.questions.map((_, index) => drafts[q.id]?.[index] ?? '');
+}
+
+export function approvalLabel(answers) {
+  return answers.some(text => !text.trim()) ? 'Approve, mecha decides the rest' : 'Approve plan';
 }
 
 const shortDay = (iso) => {
@@ -250,7 +267,10 @@ export function waitOf(t, reveal) {
   const people = w.kind === 'reply' && w.people;
   const draft = reply && typeof w.what === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(w.what)
     ? (pending ? `#drafts/${w.what}` : `/api/outbox/${w.what}`) : null;
-  const target = w.kind === 'date' ? shortDay(w.what)
+  const target = w.kind === 'date'
+    ? (typeof w.what === 'string' && Number.isFinite(Date.parse(w.what))
+      ? new Date(w.what).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+      : 'an unknown date')
     : w.kind === 'task' ? `“${w.what_name || w.what}” to be done`
     : pending ? `you to send the mail to ${w.from}`
     : reply ? `a reply from ${w.from}`
@@ -260,7 +280,7 @@ export function waitOf(t, reveal) {
     line: people || (reply && !pending && w.release_problem ? `Cannot watch for a reply from ${w.from}` : `Waiting for ${target}`),
     check, hidden, draft, pending,
     program: check && typeof w.program === 'string' && w.program.trim() ? w.program : null,
-    when: people || pending || w.release_problem ? null : `since ${shortDay(w.since)} · ${w.state === 'expired' ? 'asked you' : `asks you ${shortDay(w.deadline)}`}`,
+    when: w.kind === 'date' || people || pending || w.release_problem ? null : `since ${shortDay(w.since)} · ${w.state === 'expired' ? 'asked you' : `asks you ${shortDay(w.deadline)}`}`,
     trouble: w.release_problem || (w.checked?.result === 'cannot_check' ? `mecha could not check this at ${shortDay(w.checked.at)}.` : null),
     then: typeof w.then === 'string' && w.then.trim() ? w.then : null,
     badge,

@@ -1517,6 +1517,40 @@ async fn a_method_taken_as_a_value_is_named() {
     assert!(!d.content.contains("method as a value"), "{}", d.content);
 }
 
+#[cfg(feature = "monty")]
+#[tokio::test]
+async fn the_program_clock_names_utc_on_both_sides_of_the_autumn_change() {
+    let program = "from datetime import datetime, timedelta, timezone\nprint(datetime.now())\nprint(datetime.now(timezone.utc) + timedelta(minutes=6))";
+    assert!(describe(&Admission::default()).contains("use UTC"));
+    assert!(label_clock(program, "05:30".into()).contains("UTC"));
+    let Some((w, conf)) = worker().await else {
+        return;
+    };
+    for hour in ["05", "06"] {
+        let mut interp = crate::interpreter::monty::Monty::new(&w, &conf, Backstops::default(), 1)
+            .await
+            .unwrap();
+        let at = format!("2026-11-01T{hour}:30:00Z")
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap();
+        interp.fix_instant(at.timestamp());
+        let agent = with_code(vec![], Arc::new(interp));
+        let (out, _) = run(&agent, program).await;
+        assert!(
+            !out.is_error && out.content.contains("UTC"),
+            "{}",
+            out.content
+        );
+        assert!(
+            out.content.contains(&format!(
+                "2026-11-01 {hour}:30:00\n2026-11-01 {hour}:36:00+00:00"
+            )),
+            "{}",
+            out.content
+        );
+    }
+}
+
 /// A failed import says that nothing can be installed and where a file's
 /// contents come from instead: a run asked for `openpyxl`, `pandas` and
 /// `zipfile` in turn before it stopped (2026-12-11). The exception stays
@@ -1928,7 +1962,7 @@ async fn a_program_that_reaches_for_files_is_told_what_it_was_given() {
     assert!(d.is_error, "{}", d.content);
     assert!(
         d.content.contains(
-            "a program has no files, environment, network or clock; read a file with \
+            "a program has no files, environment, network or sleep; read a file with \
              fs_read(path=...), which returns its text as a str, and list a directory with \
              fs_list(path=...); reach data through"
         ),

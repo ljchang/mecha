@@ -204,22 +204,57 @@ impl Question {
         self.resume_blocks(answer).concat()
     }
 
-    /// The exact owner's answer has its own block. For approval the
-    /// visible text is entirely harness prose, as before.
+    /// The exact owner's answer has its own block. Approval has a separate
+    /// audit record, so its visible block can include the plan decisions.
     #[cfg(feature = "memory-prototype")]
     pub fn resume_text(&self, answer: &str) -> Vec<String> {
         self.resume_blocks(answer)
     }
 
-    pub(crate) fn resume_blocks(&self, answer: &str) -> Vec<String> {
+    /// Keep the second block exactly the owner's answer when the task
+    /// brings an updated brief or notes back with the question.
+    pub fn resume_with_context(&self, answer: &str, context: &str) -> Vec<String> {
+        let mut blocks = self.resume_blocks(answer);
+        if let Some(first) = blocks.first_mut() {
+            first.insert_str(0, context);
+        }
+        blocks
+    }
+
+    pub fn resume_blocks(&self, answer: &str) -> Vec<String> {
         match self.kind {
-            QuestionKind::Plan => ProposedPlan::response_blocks(answer),
+            QuestionKind::Plan => self.plan.as_ref().map_or_else(
+                || vec!["The plan is unavailable. Stop and ask the owner.".into()],
+                |plan| plan.response_blocks(answer),
+            ),
             QuestionKind::Wait => vec![],
             QuestionKind::Ask => vec![
                 format!("You asked: {}\n\nThe owner answers: ", self.question.trim()),
                 answer.into(),
             ],
         }
+    }
+
+    /// Positions refer to the immutable questions of this proposal. A bare
+    /// approval leaves every question to mecha, including on older clients.
+    pub fn check_plan_answers(&self, answer: &str, answers: Option<&[String]>) -> Result<()> {
+        if self.kind != QuestionKind::Plan || answer != APPROVE {
+            anyhow::ensure!(
+                answers.is_none(),
+                "Only a plan approval takes plan answers."
+            );
+            return Ok(());
+        }
+        let plan = self.plan.as_ref().context("The plan is missing.")?;
+        plan.check_lines().map_err(anyhow::Error::msg)?;
+        if let Some(values) = answers {
+            anyhow::ensure!(values.len() == plan.questions.len(), "Give one answer per plan question, in order. Use an empty string to let mecha decide.");
+            anyhow::ensure!(
+                values.iter().all(|v| v.chars().count() <= 1000),
+                "Each plan answer can have up to 1000 characters."
+            );
+        }
+        Ok(())
     }
 
     pub fn is_open(&self) -> bool {
@@ -618,9 +653,23 @@ impl QuestionStore {
         answer: &str,
         first: impl FnOnce(&Question) -> Result<()>,
     ) -> Result<Question> {
+        self.answer_with_plan(id, answer, None, first)
+    }
+
+    pub fn answer_with_plan(
+        &self,
+        id: &str,
+        answer: &str,
+        answers: Option<Vec<String>>,
+        first: impl FnOnce(&Question) -> Result<()>,
+    ) -> Result<Question> {
         let _lock = self.lock()?;
         let mut q = self.find(id)?;
         q.ensure_answerable()?;
+        q.check_plan_answers(answer, answers.as_deref())?;
+        if let Some(plan) = &mut q.plan {
+            plan.owner_answers = answers;
+        }
         first(&q)?;
         q.status = ANSWERED.into();
         q.answered_at = Some(chrono::Utc::now().to_rfc3339());
@@ -1016,6 +1065,52 @@ mod tests {
         assert_eq!(q.task_id.as_deref(), Some("task-9"));
         assert_eq!(s.open_items().unwrap().len(), 1);
         assert_eq!(s.get(&q.id).unwrap().options.len(), 2);
+    }
+
+    #[test]
+    fn plan_answers_are_checked_before_claim_and_saved_with_exact_approval() {
+        let (_dir, store) = store("plan-answers");
+        let mut q = store
+            .park(
+                "Check lamps?",
+                vec![],
+                "lamps",
+                None,
+                None,
+                Taint::default(),
+                None,
+            )
+            .unwrap();
+        let answers = vec!["Amber".to_string(), "  ".to_string()];
+        assert!(q.check_plan_answers(APPROVE, Some(&answers)).is_err());
+        q.kind = QuestionKind::Plan;
+        q.plan = Some(serde_json::from_str(r#"{"steps":[{"text":"Sort lamps","by":"mecha"}],"questions":["Which colour?","Which size?"]}"#).unwrap());
+        store.put(&q).unwrap();
+        for (word, bad) in [
+            ("Approve ", answers.clone()),
+            (APPROVE, vec![]),
+            (APPROVE, vec!["x".repeat(1001), String::new()]),
+        ] {
+            assert!(store
+                .answer_with_plan(&q.id, word, Some(bad), |_| panic!("claimed"))
+                .is_err());
+            assert!(store.get(&q.id).unwrap().is_open());
+        }
+        let mut frozen = vec![];
+        store
+            .answer_with_plan(&q.id, APPROVE, Some(answers), |locked| {
+                frozen = locked.resume_blocks(APPROVE);
+                Ok(())
+            })
+            .unwrap();
+        let saved = store.get(&q.id).unwrap();
+        assert_eq!(saved.answer.as_deref(), Some(APPROVE));
+        assert_eq!(saved.resume_blocks(APPROVE), frozen);
+        assert_eq!(frozen.len(), 1);
+        let text = &frozen[0];
+        assert!(text.contains("approved the plan") && text.contains("without proposing another"));
+        assert!(text.contains("Which colour?") && text.contains("Amber"));
+        assert!(text.contains("Which size?") && text.contains("Decide it yourself"));
     }
 
     #[test]

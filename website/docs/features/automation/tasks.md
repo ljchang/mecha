@@ -123,6 +123,13 @@ and names `mecha tasks set` as the command to use. A model can still change
 due dates, contexts, the parent project (`project`) and who the task is
 waiting on (`waiting_on`). Only you can move a task into or out of `working`,
 edit its notes or change its `now` flag. A run can read all three.
+
+mecha reads your saved notes when it takes the task or opens a new task
+chat. Saving notes starts no work. The next start, wake or answer picks
+up changes. The opening includes up to 4,000 characters and marks a cut.
+Review and save older notes or notes entered directly in the graph on
+the task card to include them in the opening.
+
 The wrapper is applied before subagents are built, so a run cannot get
 around it by delegating to a subagent. Delegated runs lose access to
 `kg_task_update` entirely, and
@@ -341,11 +348,18 @@ as an email may have influenced what mecha wrote.
 
 A task run can use `propose_plan` up to twice in one conversation.
 Open **What mecha wrote** on the task card to see **Plan to approve**.
-Each step says **mecha** or **you**. If you see a warning, choose
-**Show plan** to read the steps and questions before approving.
-Choose **Approve plan** to let mecha do its steps, or type changes
-and answers in **Change the plan or answer its questions**. Either
-answer resumes the run. Sending the draft still needs your review.
+Each step says **mecha** or **you**. Read any warning above the steps,
+then answer each question in its own box. **Approve plan** sends the
+answers and starts the work. Leave a box blank and the button says
+**Approve, mecha decides the rest**. To change it, write under
+**Change the plan** and choose **Send changes and start**. mecha follows
+what you wrote without asking again. Sending a draft
+still needs your review.
+
+In the terminal, use `--plan-answer` once per question in order. For
+example, `mecha questions answer ab12cd34 --plan-answer="Amber" --plan-answer="" Approve`
+answers the first question and leaves the second to mecha. Each answer
+can have up to 1,000 characters. A bare `Approve` leaves every choice to mecha.
 
 A delegated run has an `ask_user` tool. It does not wait for your answer.
 Instead, it saves the question to `~/.mecha/questions/` and ends the run. The

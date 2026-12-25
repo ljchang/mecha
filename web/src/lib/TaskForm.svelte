@@ -143,6 +143,7 @@
           {/each}
         </div>
       {/if}
+      <span>Notes · mecha reads these when it takes the task.</span>
       <textarea rows="3" aria-label="Notes" placeholder="Notes" bind:value={notes}></textarea>
     </div>
     {#if error}<div role="alert">{error}</div>{/if}

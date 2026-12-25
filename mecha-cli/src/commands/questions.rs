@@ -54,6 +54,9 @@ pub enum Cmd {
         /// by asking for one.
         #[arg(long)]
         unattended: bool,
+        /// With Approve, repeat once per plan question in order. An empty value lets mecha decide.
+        #[arg(long = "plan-answer", value_name = "TEXT")]
+        plan_answers: Option<Vec<String>>,
         /// Your answer. Trailing words are joined, so it needs no quoting.
         #[arg(required = true, num_args = 1..)]
         answer: Vec<String>,
@@ -79,7 +82,17 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             question,
             unattended,
             answer,
-        } => answer_and_resume(global, &question, &answer.join(" "), unattended).await,
+            plan_answers,
+        } => {
+            answer_and_resume(
+                global,
+                &question,
+                &answer.join(" "),
+                unattended,
+                plan_answers,
+            )
+            .await
+        }
         Cmd::Dismiss { question } => {
             let q = store()?.dismiss(&question)?;
             println!(
@@ -281,6 +294,7 @@ async fn answer_and_resume(
     id: &str,
     answer: &str,
     unattended: bool,
+    plan_answers: Option<Vec<String>>,
 ) -> Result<()> {
     // An answer is the owner's words to a waiting run. A model that could
     // type it would be answering its own question in the owner's name, and
@@ -292,6 +306,7 @@ async fn answer_and_resume(
     let store = store()?;
     let q = store.find(id)?;
     q.ensure_answerable()?;
+    q.check_plan_answers(answer, plan_answers.as_deref())?;
     if q.kind == QuestionKind::Wait {
         mecha_core::workflow::WorkflowStore::default_store()?.answer_wait(
             &store,
@@ -448,25 +463,29 @@ async fn answer_and_resume(
     }
 
     let (meta, mut prior) = (asked.meta, asked.convo);
-    let work_store = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
-    let work_item = if let Some(id) = q.task_id.as_deref() {
-        match work_store.for_run(id, true, Some(&meta.id)) {
-            Ok(item) => item,
-            Err(error) => {
-                let row = super::tasks::find_task_in(
-                    prepared.agent.registry(),
-                    &prepared.agent.context().tools,
-                    id,
-                )
-                .await?;
-                if row["captured_from"]["kind"] == "mail" {
-                    return Err(error);
+    let home = mecha_core::work::mecha_home()?;
+    let work_store = mecha_core::work_brief::Store::in_home(&home);
+    let (task, work_item) = if let Some(id) = q.task_id.as_deref() {
+        let item = work_store.for_run(id, true, Some(&meta.id));
+        if item.is_err() || mecha_core::capture::needs_notes_check(&home, id, &prior.messages)? {
+            let row = super::tasks::find_task_in(
+                prepared.agent.registry(),
+                &prepared.agent.context().tools,
+                id,
+            )
+            .await?;
+            let item = match item {
+                Err(_) if row["captured_from"]["kind"] != "mail" => {
+                    work_store.for_run(id, false, Some(&meta.id))?
                 }
-                work_store.for_run(id, false, Some(&meta.id))?
-            }
+                other => other?,
+            };
+            (Some(row), item)
+        } else {
+            (None, item?)
         }
     } else {
-        None
+        (None, None)
     };
     if let Some(item) = &work_item {
         anyhow::ensure!(
@@ -489,7 +508,11 @@ async fn answer_and_resume(
     prepared.restore_loaded_skills(&prior.messages);
 
     let session = Session { meta, path };
-
+    let mut context = work_item
+        .as_ref()
+        .map(|item| item.opening())
+        .transpose()?
+        .unwrap_or_default();
     // The same surface the asking run had: it still may not close its own
     // task (D6), and it may still need to ask again — a task can take more
     // than one round trip, and the second question is as legitimate as the
@@ -541,13 +564,25 @@ async fn answer_and_resume(
     let run_markers = super::tasks::markers()?;
     #[cfg(feature = "memory-prototype")]
     let mut memory = super::tasks::TaskMemory::default();
-    let recorded_q = questions.answer_with(&q.id, answer, |_locked| {
+    let recorded_q = questions.answer_with_plan(&q.id, answer, plan_answers, |_locked| {
+        // A plan can quote questions composed after reading outside text.
+        // The park can have reached disk before the transcript checkpoint.
+        prior.taint.merge(_locked.taint);
+        if let Some(row) = &task {
+            context.push_str(&super::tasks::task_notes(row, &mut prior, &session)?);
+        }
+        if !context.is_empty() {
+            context.push('\n');
+        }
+
         #[cfg(feature = "memory-prototype")]
         if q.task_id.is_some() {
             memory = super::tasks::begin_task_memory(
                 &mut prepared,
                 &session,
-                mecha_core::memory_session::TaskOpening::owner_answer(_locked, answer),
+                mecha_core::memory_session::TaskOpening::owner_answer_with_context(
+                    _locked, answer, &context,
+                ),
                 prior.goal_anchor.as_ref(),
             );
         }
@@ -625,7 +660,7 @@ async fn answer_and_resume(
     }
 
     let mut convo = prior;
-    let text = recorded_q.resume_text(answer);
+    let text = recorded_q.resume_with_context(answer, &context);
     // **Folded, not pushed.** The asking run was stopped by a cancel, and a
     // cancel keeps the partial turn — so depending on where it landed, the
     // recorded transcript may end on the *user* message carrying the tool
@@ -643,18 +678,15 @@ async fn answer_and_resume(
     // mechanism compaction relies on, used here for the same reason: the file
     // must not be able to disagree with the conversation.
     let recorded = convo.messages.clone();
-    if let Some(item) = &work_item {
-        mecha_core::agent::append_user_text(&mut convo.messages, item.opening()?);
-    }
     // Only a recording task needs separate native blocks. In particular
     // the feature-off transcript keeps its original single block.
     #[cfg(feature = "memory-prototype")]
     let split = memory.recording.is_some();
     #[cfg(not(feature = "memory-prototype"))]
-    mecha_core::agent::append_user_text(&mut convo.messages, text);
+    mecha_core::agent::append_user_text(&mut convo.messages, text.concat());
     #[cfg(feature = "memory-prototype")]
     if split && recorded_q.kind == QuestionKind::Plan && answer == mecha_core::tool::plan::APPROVE {
-        // The model sees only the established approval sentence.
+        // Record only the exact approval. The decisions travel with the plan.
         if let Err(error) = session.append(&Record::TaskApproval {
             block: mecha_core::message::Block::text(answer),
         }) {
@@ -912,9 +944,15 @@ mod tests {
             )
             .unwrap();
         for unattended in [false, true] {
-            let err = answer_and_resume(&GlobalOpts::default(), &q.id, "the small one", unattended)
-                .await
-                .unwrap_err();
+            let err = answer_and_resume(
+                &GlobalOpts::default(),
+                &q.id,
+                "the small one",
+                unattended,
+                None,
+            )
+            .await
+            .unwrap_err();
             let said = format!("{err:#}");
             assert!(said.contains("answer it in the web app"), "{said}");
             let after = store.get(&q.id).unwrap();
@@ -960,7 +998,7 @@ mod tests {
                 "[Keep waiting | Go on without it | Stop]"
             };
             assert!(list_line(&q).ends_with(options));
-            answer_and_resume(&GlobalOpts::default(), &q.id, choice, true)
+            answer_and_resume(&GlobalOpts::default(), &q.id, choice, true, None)
                 .await
                 .unwrap();
             assert!(questions.open_items().unwrap().is_empty());

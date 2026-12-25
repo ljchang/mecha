@@ -51,8 +51,12 @@ impl TaskOpening {
 
     /// Only for the host's owner-authenticated answer path.
     pub fn owner_answer(question: &Question, answer: &str) -> Self {
+        Self::owner_answer_with_context(question, answer, "")
+    }
+
+    pub fn owner_answer_with_context(question: &Question, answer: &str, context: &str) -> Self {
         Self {
-            blocks: question.resume_text(answer),
+            blocks: question.resume_with_context(answer, context),
             answer: Some(answer.into()),
             plan: question.kind == QuestionKind::Plan,
             delivery_seed: None,
@@ -690,6 +694,9 @@ mod tests {
             None,
         )?;
         q.kind = QuestionKind::Plan;
+        q.plan = Some(serde_json::from_str(
+            r#"{"steps":[{"text":"Sort crates","by":"mecha"}],"questions":["Which colour?"],"owner_answers":["Blue"]}"#,
+        )?);
         let answer = crate::tool::plan::APPROVE;
         let run =
             b.memory

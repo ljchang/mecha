@@ -22,7 +22,7 @@
 //!   as `OsCall`s. An unknown import is answered `NotHandled`, so it stays
 //!   monty's own `ModuleNotFoundError` and `except ImportError:` catches it.
 //!   Every other one is a `PermissionError` that says a program has no files,
-//!   environment, network or clock and names the functions it was given
+//!   environment, network or sleep and names the functions it was given
 //!   (`os_refusal`): monty's bare `Permission denied: '/notes'` read as a
 //!   sandbox fault (#791).
 //!   The one exception is a text read of a file by a program given `fs_read`
@@ -420,6 +420,14 @@ pub struct Monty {
 }
 
 impl Monty {
+    #[cfg(test)]
+    pub(crate) fn fix_instant(&mut self, unix_seconds: i64) {
+        self.repl.os_policy.datetime = monty_types::DateTimeSource::Fixed {
+            unix_seconds,
+            microsecond: 0,
+        };
+    }
+
     /// A pool of up to `max_workers` confined workers. Nothing is spawned
     /// until the first program (or [`Interpreter::preflight`]) needs one.
     pub async fn new(
@@ -460,6 +468,9 @@ impl Monty {
         let repl = ReplConfig {
             limits: Some(limits),
             os_policy: OsPolicy {
+                // Keep Python's naive arithmetic and UTC day boundaries.
+                // The code tool labels this zone on the way out.
+                timezone: monty_types::SandboxTimeZone::utc(),
                 // A sleep goes to the host, which refuses it like any OsCall.
                 sleep: SleepMode::CallHost,
                 ..OsPolicy::default()
@@ -1181,7 +1192,7 @@ fn given_functions(externals: &BTreeSet<String>) -> String {
 }
 
 /// What a program that reached for the operating system is told: it has no
-/// files, environment, network or clock, and the functions it was given are
+/// files, environment, network or sleep, and the functions it was given are
 /// the way to its data. Their names are the program's own externals, so the
 /// backend names no tool. The file functions lead, when the program has
 /// them: listed alphabetically they came after `docs__*`, `document_read` and
@@ -1196,7 +1207,7 @@ fn os_refusal(externals: &BTreeSet<String>) -> String {
         _ => "",
     };
     format!(
-        "a program has no files, environment, network or clock; {files}reach data through \
+        "a program has no files, environment, network or sleep; {files}reach data through \
          the functions it was given: {}",
         given_functions(externals)
     )

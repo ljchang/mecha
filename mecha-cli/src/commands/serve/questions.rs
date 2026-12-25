@@ -191,6 +191,7 @@ pub async fn list(State(state): St) -> Response {
 pub struct AnswerBody {
     pub question: String,
     pub answer: String,
+    pub plan_answers: Option<Vec<String>>,
 }
 
 /// POST /api/questions/answer — answer, and resume the run that asked.
@@ -248,6 +249,9 @@ pub async fn answer(State(state): St, Json(body): Json<AnswerBody>) -> Response 
                 if let Err(why) = q.ensure_answerable() {
                     return (StatusCode::CONFLICT, format!("{why}\n")).into_response();
                 }
+                if let Err(why) = q.check_plan_answers(&body.answer, body.plan_answers.as_deref()) {
+                    return (StatusCode::BAD_REQUEST, format!("{why}\n")).into_response();
+                }
                 if q.kind == QuestionKind::Wait {
                     return verb(&state, &["questions", "answer", &q.id, "--", answer]).await;
                 }
@@ -267,7 +271,15 @@ pub async fn answer(State(state): St, Json(body): Json<AnswerBody>) -> Response 
                         Ok(chat) => Arc::clone(chat),
                         Err(resp) => return resp,
                     };
-                    return match super::chat::answer_in_chat(&chat, &store, &q.id, answer).await {
+                    return match super::chat::answer_in_chat(
+                        &chat,
+                        &store,
+                        &q.id,
+                        answer,
+                        body.plan_answers,
+                    )
+                    .await
+                    {
                         Ok(key) => Json(serde_json::json!({
                             "resumed": "chat",
                             "key": key,
@@ -291,18 +303,23 @@ pub async fn answer(State(state): St, Json(body): Json<AnswerBody>) -> Response 
         }
     }
 
-    let argv: Vec<String> = vec![
+    let mut argv: Vec<String> = vec![
         "questions".into(),
         "answer".into(),
         id.into(),
         "--unattended".into(),
+    ];
+    for text in body.plan_answers.into_iter().flatten() {
+        argv.push(format!("--plan-answer={text}"));
+    }
+    argv.extend([
         // `--` before the answer: it is the owner's prose, and prose can start
         // with a dash. Without it clap reads their first word as a flag it
         // does not have and refuses the resume — the same guard `/api/notes`
         // carries, for the same reason.
         "--".into(),
         answer.into(),
-    ];
+    ]);
     super::mail::spawn_detached_note(
         &argv,
         "resuming — the board says who has it, and the conversation is on the card",

@@ -5057,12 +5057,18 @@ The `Interpreter`/`Program` traits keep the backend swappable; `monty.rs`
   `fs_read` (R12) and a listing through `fs_list` (R13), each an ordinary
   host call through the gate, and only for a tool that answers in the
   shape the shim needs (`FileTools`; `CODE-MODE-DESIGN.md` §11). Every
-  other `OsCall` (environment, clock, a write, a file call without that
+  other `OsCall` (environment, sleep, a write, a file call without that
   tool) is a `PermissionError` naming the functions the program was given
   (`os_refusal`). A `FunctionCall` under any other name is refused in the
   program. Monty 1.7
   has `eval` and `exec`, so a registered name is reachable from a built
   string: reach is the registered set, never the source's free names.
+- **Monty reads the clock inside the worker.** Its `OsPolicy` uses system
+  time with UTC pinned explicitly. Setting an IANA zone would still leave
+  `datetime.now()` without an offset. Giving it an aware value would break
+  subtraction from naive datetimes. The tool describes the UTC default and
+  labels results for programs mentioning `datetime`. Otherwise a run can
+  read UTC as local and set a six-minute wait five hours late.
 - **The worker pool is a third process class, confined like an MCP
   server.** `monty-pool` clears the environment, and the launcher clears it
   again. On Linux it runs the pinned worker under bwrap with every
@@ -7314,12 +7320,12 @@ when the graph's rows carry no `shape` field at all.
 selects `working` in the TUI. Space cycles through `next`, `inbox`,
 `scheduled` and `waiting` so it still works on older graphs. It reopens
 a closed task to `inbox` and moves a `working` task to `next`.
-`now` is a separate flag. A task's `notes` are the owner's text and
-start nothing. They are distinct from the instruction on `tasks work
---note` and stay out of the seed, notifications and closure record,
-including errors. A run can read the board. `tasks::task_outcome` removes
-`notes` throughout the update echo before the web board or Slack sees it.
-Slack reads `task.status` and `task.name` from that same reply.
+`now` is a separate flag. Saving task notes starts nothing. A run can
+read the board. Only notes the owner saved through mecha enter the seed.
+They stay out of notifications, closure records and write errors.
+`tasks::task_outcome` removes `notes` throughout the update echo before
+the web board or Slack sees it. Slack reads `task.status` and
+`task.name` from that same reply.
 For older graphs the CLI listing supplies `notes: null` and
 `now: false`, so the web board sees
 the same shape. `tasks::check_fields` checks the update schema before
@@ -7365,7 +7371,7 @@ joins on the listed id and keeps the graph's order, including empty projects.
 
 **One form submission creates at most one task.** `tasks add` sends the
 initial parent, date, context, notes and lane in the same `kg_task_create`.
-Notes travel on stdin and stay out of the receipt and start instruction.
+Notes travel on stdin and stay out of the receipt and the child's arguments.
 After creation the web handler calls `task_work` for mecha or Together.
 A refusal is part of a successful capture response so the form closes and
 the owner sees why the task did not start. Editing a lane never starts work.
@@ -7448,9 +7454,26 @@ An edit form offers due, defer, project and context and *not* the name, because
 `kg_task_update` has no rename — a box that silently discarded what was typed
 in it would be worse than not offering one.
 
+**Treat notes as the owner's private text only after verifying the write.**
+The owner used Notes for constraints such as saving a file. Omitting them
+led the run to ask again and then guess. The graph's CLI and raw MCP accept
+notes and caller-supplied actor labels. Neither proves authorship. After a
+confirmed owner add or edit, `capture::confirm_notes` saves a digest under
+the task id's digest in the private home. Mail capture and mail rules
+supply no notes. A missing or mismatched receipt keeps the text out of
+the seed until the owner reviews and saves it through mecha.
+
+`tasks::task_notes` checkpoints private taint before the text enters
+a fresh task chat, delegation, hand-over, pick-up, wake or question
+resume. `Taint::arm_for_content` also recognises the heading. The last
+visible copy controls delivery. Quote up to 4,000 characters, mark a cut,
+supersede a changed copy and withdraw a cleared one. A compaction or a
+retry replacing an unanswered seed can remove the last copy, so inspect
+the actual history. The separate `--note` still belongs to one run.
+
 **A delegated run's seed points at context; it never pastes it.** The prompt
 is built by code from the board record (D4) — name, project, context, dates,
-`defer_until`, the owner's instruction for this run — plus `captured_from`, the
+`defer_until`, verified notes and the owner's instruction for this run — plus `captured_from`, the
 pointer saying what asked for the task. What the run may look up is *named*: the mail-thread
 reader when the capture is mail, and whichever of `kg_search` / `kg_entity` /
 `kg_related` / `kg_timeline` this surface holds. Three rules on it, each a bug
@@ -7801,12 +7824,16 @@ a parked run. An unknown `By` displays as `unassigned`, while
 `ProposedPlan::parse` checks tool input strictly. `mecha questions show`
 prints the steps and open questions after warning about untrusted or
 unknown sources. On the web, Needs you and the open task card show them in
-**What mecha wrote**. `proposalGate` requires a
-tap after a warning if outside content was present or the source is
-unknown. Revealing one question never reveals the next. The owner
-must see the plan before approving it. A comment answers the same
-question, and `Question::resume_text` treats only the exact answer
-`Approve` as approval. This authorizes no send. The card reads step
+**What mecha wrote**. The outside-content warning precedes the steps
+and questions on opening. `proposalGate` requires a loaded proposal.
+Approving without the answers made a run guess at three decisions.
+Keep `Approve` exact. Save `owner_answers` separately on the stored plan,
+in question order, under the same lock as the answer. Only approval takes
+the array. Check its length and the 1,000-character limit per answer
+before claiming the run. A blank or a bare approval explicitly leaves
+that choice to mecha. The change box's words are
+followed as written, with no second plan to approve.
+This authorizes no send. The card reads step
 progress separately through `/api/tasks/plan` (see Board steps below).
 
 **Dismissal is a decision about one question** (D11 in
@@ -7852,7 +7879,9 @@ which — none is the harness ending the work.
 
 **Only a delegated board task can set a wait.** `tasks::register_questions`
 adds `WaitFor` to task runs and their question resumes. A date uses an
-RFC 3339 timestamp. A task uses a different task id. `Workflow::set_wait`
+RFC 3339 timestamp. Keep its offset in `what` for the record and task
+card, even across a repeated hour. The scheduler compares instants in UTC.
+A task uses a different task id. `Workflow::set_wait`
 checks the runner and session under the workflow lock. `ParkingAsker`
 serializes this decision with asking a question and signals
 `CancelReason::Waiting` only after a successful write. Otherwise the
@@ -16609,16 +16638,21 @@ not be split into the two causes (`docs/IDLE-CACHE-DESIGN.md` §3–§4).
 
 ## Timezones
 
-**The clock is asked per request and the reading is never stored.** `Clock`
+**A task that can call `wait_for` gets the time at the request tail.**
+The date alone did not tell a run when to start counting a short delay.
+`Agent::request_notes_for` asks the agent clock for the current instant
+with the configured zone and offset (UTC if unset). Keep that changing
+line out of the daily head and transcript. A successful wait ends the run
+before it can correct a bad time.
+
+**The calendar is asked per request and the reading stays out of history.** `Clock`
 is a trait object on the `Agent` (`clock.rs`), and `date_context::render`'s
 reading is a note (`Agent::calendar_note`) that `wire` attaches to the
 **first** message of every request (`message::attach_head_notes`,
 `agent::RequestNotes::head`), so each request carries exactly the current
-date and the history carries none. It is ~0.5 KB and identical bytes for
-every request on one local day, so on the first message it sits inside the
-cached prefix: within a day each request is a byte prefix of the next and no
-tool round re-reads it, on llama-server as on Anthropic; the date changing is
-one re-read a day. At the *tail* of each request, where #577 first put it, it
+date and the history carries none. Its ~0.5 KB stays in the cached
+prefix until the local day or UTC offset changes, on llama-server
+as on Anthropic. At the *tail* of each request, where #577 first put it, it
 broke llama-server's prefix before the previous step, and each tool round
 re-read that step with it — measured +0.23–0.34 s per tool round at the
 median, +0.67–0.98 s at the 90th percentile — so the owner ruled it onto the
@@ -17183,8 +17217,10 @@ the checks against the running CLI and web server.
   `TaskOpening::owner_answer` freezes that answer and the surrounding
   blocks. Only the exact answer block is local. The question echo is
   outside and plan boilerplate is omitted. Exact `Approve` has its own
-  audit-only `Record::TaskApproval` text block because the sentence sent
-  to the model contains no such word. The recorder declines answers over
+  audit-only `Record::TaskApproval` text block because the decision and the
+  instructions sent to the model are different. Keep the approved plan's
+  answers in its first block so none can stand in for the decision.
+  The recorder declines answers over
   `MAX_PASSAGE_BYTES` because an excerpt would lose the exact answer.
   Once the steering pump stops, `delivered_steers` excludes blank lines
   and instructions still in the queue. `Walk::expect_steers` lets the

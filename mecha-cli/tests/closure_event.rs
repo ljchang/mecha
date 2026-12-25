@@ -958,6 +958,13 @@ fn whole_form_is_one_capture_and_private_notes_stay_out_of_the_receipt() {
     assert_eq!(saved["id"], reply["id"]);
     assert_eq!(saved["name"], "Polish brass");
     assert_eq!(saved["notes"], "thin sheets\n");
+    let home = f.root.join("home");
+    let id = saved["id"].as_str().unwrap();
+    assert!(mecha_core::capture::confirmed_notes(
+        &home,
+        id,
+        "thin sheets\n"
+    ));
     assert_eq!(saved["context"], "@shed");
     assert_eq!(saved["project_id"], "p-1");
     assert_eq!(saved["due_at"], "2027-01-03");
@@ -1311,6 +1318,7 @@ MECHA_TEST_TASK_FIELDS_PEER = "1"
     ok(&listed);
     let board: Value = serde_json::from_slice(&listed.stdout).unwrap();
     assert_eq!(board["items"][0]["notes"], "private marker");
+    assert_eq!(board["items"][0]["notes_confirmed"], false);
     assert_eq!(board["items"][0]["now"], true);
 
     let edit = f.command_with(
@@ -1329,6 +1337,12 @@ MECHA_TEST_TASK_FIELDS_PEER = "1"
         &[("MECHA_LOG", "debug")],
     );
     ok(&edit);
+    let home = f.root.join("home");
+    assert!(mecha_core::capture::confirmed_notes(
+        &home,
+        "task-1",
+        "--private marker\n"
+    ));
     assert!(!String::from_utf8_lossy(&edit.stderr).contains("private marker"));
     assert!(!String::from_utf8_lossy(&edit.stdout).contains("private marker"));
     assert!(records(&f.root).is_empty());
@@ -1340,6 +1354,11 @@ MECHA_TEST_TASK_FIELDS_PEER = "1"
         None,
     );
     ok(&close);
+    assert!(!mecha_core::capture::confirmed_notes(
+        &home,
+        "task-1",
+        "--private marker\n"
+    ));
     let ledger = std::fs::read_to_string(f.root.join("home/closures/closures.jsonl")).unwrap();
     assert!(ledger.contains("working"));
     assert!(!ledger.contains("private marker"));

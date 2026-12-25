@@ -2885,7 +2885,7 @@ pub(super) async fn open_task_conversation(
 
     let key = task_key(task_id);
     let workspace = mecha_core::work::ensure(task_id)?;
-    let seed = crate::commands::tasks::discuss_prompt(
+    let mut seed = crate::commands::tasks::discuss_prompt(
         &task,
         board["today"].as_str().unwrap_or_default(),
         &crate::commands::tasks::Reach::of(chat.follower.current().agent.registry()),
@@ -2930,6 +2930,13 @@ pub(super) async fn open_task_conversation(
             .conversation
             .as_ref()
             .is_some_and(|c| c.messages.is_empty());
+        if let Some(convo) = ws.conversation.as_mut().filter(|_| fresh) {
+            seed.push_str(&crate::commands::tasks::task_notes(
+                &task,
+                convo,
+                ws.session.kept().context("Task conversation missing.")?,
+            )?);
+        }
         (ws.session.id().to_string(), fresh)
     };
 
@@ -7591,6 +7598,7 @@ pub(super) async fn answer_in_chat(
     store: &mecha_core::questions::QuestionStore,
     id: &str,
     answer: &str,
+    plan_answers: Option<Vec<String>>,
 ) -> Result<String, (StatusCode, String)> {
     let asked = store
         .find(id)
@@ -7710,17 +7718,19 @@ pub(super) async fn answer_in_chat(
     }
     let mut refused: Option<(StatusCode, String)> = None;
     let mut began = false;
-    let answered = store.answer_with(&asked.id, answer, |_| {
+    let answered = store.answer_with_plan(&asked.id, answer, plan_answers, |q| {
+        let plan = (q.kind == mecha_core::questions::QuestionKind::Plan)
+            .then(|| q.resume_blocks(answer).concat());
         match begin_turn(
             chat,
             &bound,
             &mut held,
             &mut sessions,
             &key,
-            answer,
+            plan.as_deref().unwrap_or(answer),
             TurnOpts {
                 // The owner's own words, typed on their authenticated page.
-                owner_input: true,
+                owner_input: plan.is_none(),
                 request_id: None,
                 spoken: false,
                 approve_all: false,
@@ -13248,7 +13258,7 @@ mod wake_tests {
             Arc::default(),
         );
         let (_, qid) = asked_in_a_chat_as(&chat, &home.dir, false, None);
-        let key = answer_in_chat(&chat, &question_store(), &qid, "the small one")
+        let key = answer_in_chat(&chat, &question_store(), &qid, "the small one", None)
             .await
             .unwrap();
         settled(&chat, &key).await;
@@ -13289,7 +13299,7 @@ mod wake_tests {
             if let Some(s) = named {
                 triggers.name_session("morning", s).unwrap();
             }
-            let err = answer_in_chat(&chat, &question_store(), &qid, "the small one")
+            let err = answer_in_chat(&chat, &question_store(), &qid, "the small one", None)
                 .await
                 .unwrap_err();
             assert_eq!(err.0, StatusCode::CONFLICT, "{named:?}: {}", err.1);
@@ -13303,7 +13313,7 @@ mod wake_tests {
         }
 
         triggers.clear_running("morning");
-        let key = answer_in_chat(&chat, &question_store(), &qid, "the small one")
+        let key = answer_in_chat(&chat, &question_store(), &qid, "the small one", None)
             .await
             .unwrap();
         settled(&chat, &key).await;
@@ -13377,7 +13387,7 @@ mod wake_tests {
             .name_session("morning", "20261121T080000-laterfire")
             .unwrap();
         assert_ne!(session, "20261121T080000-laterfire", "the premise");
-        let key = answer_in_chat(&chat, &question_store(), &qid, "the small one")
+        let key = answer_in_chat(&chat, &question_store(), &qid, "the small one", None)
             .await
             .unwrap();
         settled(&chat, &key).await;
@@ -13433,7 +13443,7 @@ mod wake_tests {
         mecha_core::archive::archive(chat.sessions_dir(), &session, chrono::Utc::now()).unwrap();
         question_store().abandon(&qid).unwrap();
 
-        let err = answer_in_chat(&chat, &question_store(), &qid, "the small one")
+        let err = answer_in_chat(&chat, &question_store(), &qid, "the small one", None)
             .await
             .unwrap_err();
         assert_eq!(err.0, StatusCode::CONFLICT, "{}", err.1);
@@ -13477,6 +13487,7 @@ mod wake_tests {
                     axum::Json(super::super::questions::AnswerBody {
                         question,
                         answer: "the small one on the third floor".into(),
+                        plan_answers: None,
                     }),
                 )
                 .await
@@ -13574,7 +13585,7 @@ mod wake_tests {
             *ws.mode.lock().unwrap() = PermissionMode::Ask;
             key
         };
-        let got = answer_in_chat(&chat, &question_store(), &qid, "yes, note it")
+        let got = answer_in_chat(&chat, &question_store(), &qid, "yes, note it", None)
             .await
             .unwrap();
         assert_eq!(got, key, "the chat already open is the one answered");
@@ -13636,7 +13647,7 @@ mod wake_tests {
                 None,
             )
             .unwrap();
-        let err = answer_in_chat(&chat, &store, &q.id, "the shared one")
+        let err = answer_in_chat(&chat, &store, &q.id, "the shared one", None)
             .await
             .unwrap_err();
         assert_eq!(err.0, StatusCode::CONFLICT, "{err:?}");

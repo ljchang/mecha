@@ -276,14 +276,14 @@
     try {
       await writeTask(id, fields);
       generation++;
-      // A correction can change both fields and the offer in one write.
-      if ('shape' in fields || 'lane' in fields) {
+      if ('notes' in fields && notes[id] === fields.notes) delete notes[id];
+      // Re-read the offer or the confirmation of the owner's exact notes.
+      if ('shape' in fields || 'lane' in fields || 'notes' in fields) {
         await load();
         return;
       }
       const row = data.items.find((t) => t.id === id);
       if (row) Object.assign(row, fields);
-      if ('notes' in fields && notes[id] === fields.notes) delete notes[id];
     } catch (e) {
       problems[id] = String(e?.message ?? e);
     } finally {

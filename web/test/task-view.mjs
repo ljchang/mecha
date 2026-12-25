@@ -147,7 +147,7 @@ test('the whole task form keeps the footer outside its scroller and preserves an
     row: { ...old, name: 'Fold fins', project: 'Blue kite', project_id: 'p1', project_listed: false, notes: 'thin paper' },
     projects: [], items: demoTasks.items,
   } }).body;
-  for (const label of ['Edit task', 'Fold fins', 'Who does it', 'Together', 'Next week', 'No project · Blue kite', 'Tag', 'thin paper']) {
+  for (const label of ['Edit task', 'Fold fins', 'Who does it', 'Together', 'Next week', 'No project · Blue kite', 'Tag', 'thin paper', 'mecha reads these when it takes the task']) {
     assert.ok(html.includes(label), label);
   }
   assert.match(html, /<textarea[^>]*>thin paper<\/textarea>\s*<\/div>.*<footer[^>]*>.*Cancel.*Save.*<\/footer>/s);
@@ -278,26 +278,34 @@ const proposal = {
   plan: { steps: [{ text: 'Count crates', by: 'mecha' }, { text: 'Check lamps', by: 'owner' }],
     questions: ['Which gaskets?'] },
 };
-test('only the same question under the same warning stays revealed', () => {
-  const outside = { ...proposal, tainted: true };
-  const reveal = { id: outside.id, badge: 'outside' };
+test('a proposal needs its steps and questions before approval, even when clean', () => {
   assert.equal(proposalGate(proposal).show, true);
-  assert.equal(proposalGate(outside).show, false);
-  assert.equal(proposalGate(outside, reveal).show, true);
-  assert.equal(proposalGate({ ...outside, id: 'lamps' }, reveal).show, false);
-  for (const tainted of [undefined, null, 'false']) {
-    const gate = proposalGate({ ...outside, tainted }, reveal);
-    assert.equal(gate.badge, 'unknown');
-    assert.equal(gate.show, false);
+  for (const plan of [null, { steps: [] }, { steps: proposal.plan.steps }, { ...proposal.plan, questions: [null] },
+    { ...proposal.plan, questions: Array(6).fill("Which lamp?") }, { ...proposal.plan, questions: ["x".repeat(401)] }]) {
+    assert.equal(proposalGate({ ...proposal, plan }).show, false);
   }
+  for (const tainted of [true, null, undefined]) {
+    const gate = proposalGate({ ...proposal, tainted });
+    assert.ok(gate.show && gate.warning);
+  }
+});
+
+test('date waits name the hour and zone across the clock change', () => {
+  const lines = ['2026-11-01T01:30:00-04:00', '2026-11-01T01:30:00-05:00'].map(what => {
+    const shown = waitOf({ wait: { ...wait, kind: 'date', what } });
+    assert.equal(shown.when, null);
+    assert.match(shown.line, /\d:30\D* \S+$/);
+    return shown.line;
+  });
+  assert.notEqual(lines[0], lines[1]);
 });
 
 test('the open card alone shows a clean proposal and accepts changes', () => {
   const html = draw(parked, { questions: [proposal] });
-  assert.match(html, /What mecha wrote[\s\S]*Plan to approve[\s\S]*<ol[\s\S]*mecha[\s\S]*Count crates[\s\S]*you[\s\S]*Check lamps[\s\S]*mecha could not answer:[\s\S]*Which gaskets\?/);
+  assert.match(html, /What mecha wrote[\s\S]*Plan to approve[\s\S]*<ol[\s\S]*mecha[\s\S]*Count crates[\s\S]*you[\s\S]*Check lamps[\s\S]*Which gaskets\?/);
   assert.doesNotMatch(html.split('What mecha wrote')[0], /Count crates|Check lamps|Which gaskets/);
-  assert.match(html, /<button(?![^>]*disabled)[^>]*>Approve plan<\/button>/);
-  assert.match(html, /Change the plan or answer its questions/);
+  assert.match(html, /<button(?![^>]*disabled)[^>]*>Approve, mecha decides the rest<\/button>/);
+  assert.match(html, /Change the plan/);
   assert.doesNotMatch(html, />Approve<|Show plan/);
   for (const review of [true, false]) {
     const face = draw(parked, { questions: [proposal], open: false, review });
@@ -317,8 +325,8 @@ test('the task and Autopilot share the warning, draft link and proposal review c
   for (const html of [asks.map(row).join(''), draw(parked, { asks, questions: [asks.at(-1).question] })]) {
     assert.match(html, /outside the conversation[\s\S]*#drafts\/box%201/);
     assert.equal(html.match(/Review proposal/g)?.length, 3);
-    assert.match(html, /Show plan/);
-    assert.doesNotMatch(html, /Count crates|Check lamps|Which gaskets|>Accept</);
+    assert.match(html, /outside content[\s\S]*Count crates[\s\S]*Which gaskets/);
+    assert.doesNotMatch(html, /Show plan|>Accept</);
   }
 });
 
@@ -342,7 +350,7 @@ test('a plan without steps keeps the question warning and offers no approval', (
 });
 
 test('an unfamiliar assignee makes no claim about who will do the step', () => {
-  const q = { ...proposal, plan: { steps: [{ by: 'packer', text: 'Count crates' }] } };
+  const q = { ...proposal, plan: { questions: [], steps: [{ by: 'packer', text: 'Count crates' }] } };
   assert.match(draw(parked, { questions: [q] }), /unassigned<\/strong> · <bdi[^>]*>Count crates/);
 });
 
@@ -378,24 +386,28 @@ test('Needs you opens that proposal on the task card without copying it to the r
   }
 });
 
-test('a tainted or unknown proposal stays hidden even beside clean recorded steps', () => {
+test('the warning precedes a loaded plan and each answer stays with its question', () => {
   for (const tainted of [true, undefined, null]) {
-    const html = draw({ ...parked, run: clean.run }, { questions: [{ ...proposal, tainted }], plan });
-    assert.match(html, /Show plan/);
-    assert.match(html, /<button[^>]*disabled[^>]*>Approve plan<\/button>/);
-    assert.doesNotMatch(html, /Count crates|Check lamps|Which gaskets|>Approve</);
-    assert.match(html, /Pack the crates/);
+    const q = { ...proposal, tainted, plan: { ...proposal.plan, questions: ['Which gaskets?', 'Which lamps?'] } };
+    const actions = { state: questionState() };
+    actions.state.planAnswers[q.id] = ['Small', '  '];
+    const card = () => draw(parked, { questions: [q], actions });
+    assert.match(card(), /(?:outside content|cannot tell)[\s\S]*Count crates[\s\S]*Which gaskets[\s\S]*<textarea[\s\S]*Small[\s\S]*Which lamps[\s\S]*<textarea[\s\S]*Approve, mecha decides the rest/);
+    actions.state.planAnswers[q.id][1] = 'Amber';
+    assert.match(card(), />Approve plan</);
+    actions.state.sending[q.id] = true;
+    assert.match(card(), /<button[^>]*disabled[^>]*>Approve plan</);
   }
 });
 
-test('a comment can request changes while hidden but cannot approve a hidden plan', () => {
+test('the change box cannot approve a plan', () => {
   for (const tainted of [false, true, undefined]) {
     for (const text of ['Approve', 'Approve ', 'Check the crates first']) {
       const actions = { state: questionState() };
       actions.state.answers[proposal.id] = text;
       const html = draw(parked, { actions, questions: [{ ...proposal, tainted }] });
-      const disabled = /<button[^>]*disabled[^>]*>answer &amp; resume<\/button>/.test(html);
-      assert.equal(disabled, tainted !== false && text === 'Approve');
+      const disabled = /<button[^>]*disabled[^>]*>Send changes and start<\/button>/.test(html);
+      assert.equal(disabled, text === 'Approve');
     }
   }
 });
@@ -748,6 +760,9 @@ test('an unsaved draft outranks a poll and never fills the instruction box', () 
   assert.match(html, /aria-label="Notes"[^>]*>edited words<\/textarea>/);
   assert.match(html, /aria-label="Comment"[^>]*><\/textarea>/);
   assert.doesNotMatch(html, /stored words/);
+  assert.match(html, /mecha reads these when it takes the task[\s\S]*Saving starts no work/);
+  const unverified = draw({ ...old, notes: 'earlier words', notes_confirmed: false });
+  assert.match(unverified, /Review and save these notes[\s\S]*<button(?![^>]*disabled)[^>]*>Save<\/button>/);
   assert.match(draw({ ...old, notes: 'saved words' }), />saved words<\/textarea>/);
 });
 
@@ -786,7 +801,10 @@ try {
   const reply = async (text) => {
     const state = questionState();
     const actions = questionActions(state, { load() {}, report(e) { if (e) throw e; } });
-    if (text === 'Approve') await actions.answer(proposal, text);
+    if (text === 'Approve') {
+      state.planAnswers[proposal.id] = ['Blue'];
+      await actions.approve(proposal);
+    }
     else {
       state.answers[proposal.id] = text;
       await actions.answer(proposal);
@@ -795,7 +813,7 @@ try {
   for (const answer of ['Approve', 'Count lamps first', ' Approve ']) await reply(answer);
   test('plan approval and typed changes use the same route and preserve the exact answer', () => {
     assert.deepEqual(calls.slice(-3), ['Approve', 'Count lamps first', ' Approve '].map((answer) =>
-      ['/api/questions/answer', { question: proposal.id, answer }]));
+      ['/api/questions/answer', { question: proposal.id, answer, ...(answer === 'Approve' ? { plan_answers: ['Blue'] } : {}) }]));
   });
   globalThis.fetch = async () => new Response('Nothing to change.', { status: 400 });
   await assert.rejects(writeTask('a', { now: true }), /Nothing to change\./);

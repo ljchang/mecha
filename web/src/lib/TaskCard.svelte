@@ -4,7 +4,7 @@
   import { AGENT } from './background.js';
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
-  import { closed, columnOf, commentAction, planGate, planReveal, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, waitOf, sentDraftText, SHAPES } from './task-view.js';
+  import { closed, needsNotesReview, columnOf, commentAction, planGate, planReveal, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, waitOf, sentDraftText, SHAPES } from './task-view.js';
   import { checklist, taskSummary } from './projects.js';
   import CommentBox from './CommentBox.svelte';
   import AskRow from './AskRow.svelte';
@@ -15,6 +15,7 @@
     busy, starting, plan, questions, asks, refresh, uncertain = false, actions, review, preferredQuestion = null, stopMecha, askMecha, runInBackground,
     source, toggleSource, draft, editNote, comment, editComment, send, save, saving, problem, feedback } = $props();
   const note = $derived(draft ?? t.notes ?? '');
+  const reviewNotes = $derived(needsNotesReview(t));
   const live = $derived(running(t));
   const heading = $derived(taskTitle(t));
   const list = $derived(checklist(t));
@@ -308,11 +309,13 @@
           <button class="statusbtn" aria-pressed={t.now === true} disabled={saving}
             onclick={() => save(t.id, { now: !t.now })}>{t.now ? '✓ Now' : 'Mark now'}</button>
         </div>
-        <textarea rows="3" aria-label="Notes" placeholder="For you only" value={note}
+        <textarea rows="3" aria-label="Notes" placeholder="Notes" value={note}
           oninput={(e) => editNote(e.currentTarget.value)}></textarea>
         <div class="actions">
-          <span>Saving starts no work.</span>
-          <button class="statusbtn" disabled={saving || note === (t.notes ?? '')}
+          <span>mecha reads these when it takes the task. Saving starts no work.
+            {#if reviewNotes}Review and save these notes to share them with mecha.{/if}
+          </span>
+          <button class="statusbtn" disabled={saving || (note === (t.notes ?? '') && !reviewNotes)}
             onclick={() => save(t.id, { notes: note })}>Save</button>
         </div>
       </section>

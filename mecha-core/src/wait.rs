@@ -331,19 +331,20 @@ impl Wait {
             .transpose()?;
         let at = (kind == Kind::Date)
             .then(|| {
-                what.parse::<DateTime<Utc>>().with_context(|| {
-                    format!(
-                        "`at` must be only a time, like {}. It was {:?}.",
-                        (now + Duration::hours(1)).format("%Y-%m-%dT%H:%M:%SZ"),
-                        what.chars().take(80).collect::<String>()
-                    )
-                })
+                what.parse::<DateTime<chrono::FixedOffset>>()
+                    .with_context(|| {
+                        format!(
+                            "`at` must be only a time, like {}. It was {:?}.",
+                            (now + Duration::hours(1)).format("%Y-%m-%dT%H:%M:%SZ"),
+                            what.chars().take(80).collect::<String>()
+                        )
+                    })
             })
             .transpose()?;
         // A date is its own deadline.
         // Named for the field that was given: a date is refused as `at`.
         let limit = if deadline.is_some() { "deadline" } else { "at" };
-        let deadline = match (&reply, deadline.or(at)) {
+        let deadline = match (&reply, deadline.or_else(|| at.map(|time| time.to_utc()))) {
             // Older readers require a deadline. They read the kind as
             // unknown and must not ask while the draft is pending.
             (Some(_), _) => "9999-12-31T00:00:00Z".parse()?,
@@ -1689,6 +1690,24 @@ mod tests {
 
     fn input(now: DateTime<Utc>) -> Value {
         json!({"kind":"task","task":"task-lantern","then":"Count the crates.","deadline":now + Duration::days(2)})
+    }
+
+    #[test]
+    fn date_wait_preserves_the_supplied_offset_for_review() {
+        let now = "2026-11-01T05:00:00Z".parse().unwrap();
+        for at in ["2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00"] {
+            let wait = Wait::parse(
+                json!({"kind":"date","at":at,"then":"Check the lamp."}),
+                "task-lamp",
+                "lamps",
+                Taint::default(),
+                now,
+            )
+            .unwrap();
+            assert_eq!(wait.what, at);
+            assert!(wait.line().contains(at));
+            assert_eq!(wait.deadline, at.parse::<DateTime<Utc>>().unwrap());
+        }
     }
 
     fn board(status: &str) -> Value {

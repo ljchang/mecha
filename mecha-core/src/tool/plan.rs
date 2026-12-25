@@ -20,6 +20,9 @@ pub struct ProposedPlan {
     pub steps: Vec<Step>,
     #[serde(default)]
     pub questions: Vec<String>,
+    /// Written only by the owner answer path. The tool parser rejects this key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_answers: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -64,19 +67,24 @@ impl ProposedPlan {
             }
         }
         let plan: Self = serde_json::from_value(input).map_err(|_| SHAPE)?;
-        if !(1..=12).contains(&plan.steps.len()) || plan.questions.len() > 5 {
+        plan.check_lines()?;
+        Ok(plan)
+    }
+
+    pub(crate) fn check_lines(&self) -> Result<(), &'static str> {
+        if !(1..=12).contains(&self.steps.len()) || self.questions.len() > 5 {
             return Err("Give 1 to 12 steps and at most 5 questions.");
         }
-        if plan
+        if self
             .steps
             .iter()
             .map(|s| &s.text)
-            .chain(&plan.questions)
+            .chain(&self.questions)
             .any(|s| s.trim().is_empty() || s.chars().count() > LINE_CHARS)
         {
             return Err("Give each step and question 1 to 400 characters of nonblank text.");
         }
-        Ok(plan)
+        Ok(())
     }
 
     /// The only words a listing, notification or review row receives.
@@ -112,20 +120,31 @@ impl ProposedPlan {
         text
     }
 
-    pub fn response(answer: &str) -> String {
-        Self::response_blocks(answer).concat()
-    }
-
-    pub(crate) fn response_blocks(answer: &str) -> Vec<String> {
-        if answer == APPROVE {
-            vec!["The owner approved the plan. Do your steps now.".into()]
-        } else {
-            vec![
+    pub(crate) fn response_blocks(&self, answer: &str) -> Vec<String> {
+        if answer != APPROVE {
+            return vec![
                 "The owner answered the plan with:\n".into(),
                 answer.into(),
                 "\nFollow it. Do not propose another plan unless they ask for one.".into(),
-            ]
+            ];
         }
+        // Keep approval in one block. TaskApproval records the exact decision
+        // separately, and the memory recorder treats block two as a change.
+        use std::fmt::Write;
+        let mut text = String::from("The owner approved the plan. Do your steps now.");
+        if !self.questions.is_empty() {
+            text.push_str(" Use these decisions without proposing another plan.");
+            for (i, question) in self.questions.iter().enumerate() {
+                let _ = write!(text, "\nQuestion {} {question:?} — ", i + 1);
+                match self.owner_answers.as_ref().and_then(|a| a.get(i)) {
+                    Some(a) if !a.trim().is_empty() => {
+                        let _ = write!(text, "the owner answered {a:?}.");
+                    }
+                    _ => text.push_str("the owner left this to you. Decide it yourself."),
+                }
+            }
+        }
+        vec![text]
     }
 }
 
@@ -201,7 +220,9 @@ impl Tool for ProposePlan {
             return Ok(ToolOutput::err("You have proposed two plans this session. Proceed or ask one question with `ask_user`."));
         }
         Ok(match self.asker.ask_plan(ctx, &plan).await {
-            Ok(Some(Reply::Answered(answer))) => ToolOutput::ok(ProposedPlan::response(&answer)),
+            Ok(Some(Reply::Answered(answer))) => {
+                ToolOutput::ok(plan.response_blocks(&answer).concat())
+            }
             Ok(Some(Reply::Parked(note))) => ToolOutput::ok(note),
             Ok(None) => {
                 ToolOutput::err("The owner did not answer. Stop and leave the plan unapproved.")
@@ -263,6 +284,7 @@ mod tests {
             json!({"steps":[],"questions":[]}),
             json!({"steps":[step]}),
             json!({"steps":[step],"questions":[],"extra":true}),
+            json!({"steps":[step],"questions":["Which lamps?"],"owner_answers":["Amber"]}),
             json!({"steps":[["Count lamps","owner"]],"questions":[]}),
             json!({"steps":[{"text":"Count lamps","by":"owner","extra":true}],"questions":[]}),
             json!({"steps":[{"text":"Count lamps","by":"you"}],"questions":[]}),
@@ -297,10 +319,9 @@ mod tests {
         assert_eq!(class_of(&tool, false), EffectClass::StoreWrite);
         let result = tool.call(proposal(), &ctx).await.unwrap();
         assert!(!result.is_error && !result.external);
-        assert_eq!(
-            result.content,
-            "The owner approved the plan. Do your steps now."
-        );
+        assert!(result.content.contains("The owner approved the plan."));
+        assert!(result.content.contains("Which lamps?"));
+        assert!(result.content.contains("Decide it yourself."));
     }
 
     #[tokio::test]
@@ -359,10 +380,11 @@ mod tests {
         assert_eq!(serde_json::to_value(&q.plan).unwrap(), proposal());
         let saved = store.answer(&q.id, "Approve").unwrap();
         assert!(saved.answered_at.is_some());
-        assert_eq!(
-            saved.resume_blocks(saved.answer.as_deref().unwrap()),
-            ["The owner approved the plan. Do your steps now."]
-        );
+        let text = saved
+            .resume_blocks(saved.answer.as_deref().unwrap())
+            .concat();
+        assert!(text.contains("The owner approved the plan."));
+        assert!(text.contains("Which lamps?") && text.contains("Decide it yourself."));
         for change in ["approve", "Approve ", "Use the gasket list"] {
             assert_eq!(
                 q.resume_blocks(change),
