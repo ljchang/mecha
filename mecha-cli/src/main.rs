@@ -494,10 +494,6 @@ pub enum Command {
     /// capture a note — through the same `kg_*` tool surface the model uses.
     Kg(commands::kg::Args),
 
-    /// Experimental memory store: synthetic fixtures only, explicit database.
-    #[cfg(feature = "memory-prototype")]
-    Memory(commands::memory::Args),
-
     /// Initialize or recover a memory store: the mecha home's, or a manifest's.
     #[cfg(feature = "memory-prototype")]
     MemorySession(commands::memory_session::Args),
@@ -653,7 +649,7 @@ impl Command {
             #[cfg(feature = "memory-prototype")]
             // Memory commands with explicit local endpoint/model arguments manage
             // resident-only inference themselves, outside generic provider setup.
-            Command::Memory(_) | Command::MemorySession(_) => false,
+            Command::MemorySession(_) => false,
             Command::Run(_)
             | Command::Batch(_)
             | Command::Eval(_)
@@ -805,7 +801,7 @@ impl Command {
             #[cfg(feature = "memory-prototype")]
             // Memory commands with explicit local endpoint/model arguments manage
             // resident-only inference themselves, outside generic provider setup.
-            Command::Memory(_) | Command::MemorySession(_) => false,
+            Command::MemorySession(_) => false,
             Command::Run(_)
             | Command::Chat(_)
             | Command::Tui(_)
@@ -1178,8 +1174,6 @@ async fn dispatch() -> Result<()> {
         Command::Sites(args) => commands::sites::run(&cli.global, args).await,
         Command::Polls(args) => commands::polls::run(&cli.global, args).await,
         Command::Kg(args) => commands::kg::run(&cli.global, args).await,
-        #[cfg(feature = "memory-prototype")]
-        Command::Memory(args) => commands::memory::execute(args).await,
         #[cfg(feature = "memory-prototype")]
         Command::MemorySession(args) => commands::memory_session::execute(args).await,
         Command::Gossip(args) => commands::gossip::run(&cli.global, &args).await,
