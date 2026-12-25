@@ -218,6 +218,18 @@ impl Reply {
     pub(super) fn rejected(&self) -> bool {
         self.release == Release::Rejected
     }
+    /// The day as the owner's calendar has it, which is where the deadline
+    /// is counted too.
+    pub(super) fn weekday(&self, at: DateTime<Utc>) -> String {
+        match self
+            .zone
+            .as_ref()
+            .and_then(|z| z.parse::<chrono_tz::Tz>().ok())
+        {
+            Some(zone) => at.with_timezone(&zone).format("%a").to_string(),
+            None => at.format("%a").to_string(),
+        }
+    }
     pub fn problem(&self) -> Option<&'static str> {
         match self.release {
             Release::Pending | Release::Sent => None,
@@ -1744,6 +1756,33 @@ mod tests {
         assert!(c.questions.open_items().unwrap().is_empty());
         assert_eq!(clocks(&c), before);
         assert!(c.scan(&[0], false).is_some());
+    }
+
+    /// An ordinary wait on one reply, whose draft has gone from the outbox.
+    #[test]
+    fn a_missing_original_draft_does_not_silence_the_deadline() {
+        let mut c = Case::new("mail_send");
+        c.park();
+        c.send(Some(TARGET));
+        c.pass();
+        std::fs::remove_file(c.out.root().join(format!("{}.json", c.id))).unwrap();
+        c.now += Duration::days(10);
+        assert!(c.pass().is_none());
+        assert!(c.ask().question.contains("What should happen next?"));
+    }
+
+    #[test]
+    fn a_waiting_line_names_the_owners_day() {
+        let c = group(1);
+        c.store
+            .update(TASK, |w| {
+                let wait = w.wait.as_mut().unwrap();
+                wait.outreach[0].reply.zone = Some("America/New_York".into());
+                wait.since = "2026-12-24T02:00:00Z".parse().unwrap();
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(c.saved().line(), "Waiting for Ana since Wed");
     }
 
     #[test]

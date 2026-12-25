@@ -1156,7 +1156,11 @@ impl WorkflowStore {
                 wait.wakes = 0;
             }
 
-            wait.legacy_request(task, now)?;
+            // A draft that cannot be read leaves the wait as it was saved: the
+            // deadline question must still reach the owner.
+            if let Err(err) = wait.legacy_request(task, now) {
+                tracing::warn!("the original request could not be read: {err:#}");
+            }
             // A held or not-yet-due program supplied no new evidence.
             if wait.planned() {
                 let pending: BTreeSet<_> = wait

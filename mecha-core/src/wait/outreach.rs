@@ -49,7 +49,7 @@ fn names(list: &[&str]) -> String {
 
 pub(crate) fn people_line<'a>(
     rows: impl Iterator<Item = (&'a str, bool)>,
-    since: Option<DateTime<Utc>>,
+    since: Option<String>,
 ) -> String {
     let mut done = vec![];
     let mut waiting = vec![];
@@ -69,8 +69,8 @@ pub(crate) fn people_line<'a>(
             line.push(' ');
         }
         line.push_str(&format!("Waiting for {}", names(&waiting)));
-        if let Some(at) = since.filter(|_| done.is_empty()) {
-            line.push_str(&format!(" since {}", at.format("%a")));
+        if let Some(day) = since.filter(|_| done.is_empty()) {
+            line.push_str(&format!(" since {day}"));
         } else {
             line.push('.');
         }
@@ -96,7 +96,7 @@ impl Wait {
                     .iter()
                     .filter(|e| e.poll())
                     .map(|e| (e.name.as_str(), e.reply.answer.is_some())),
-                Some(self.since),
+                self.outreach.first().map(|e| e.reply.weekday(self.since)),
             );
             for e in self
                 .outreach
