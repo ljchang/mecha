@@ -116,7 +116,6 @@ impl StorageAccess {
     /// Crate-visible on purpose: the set of callers that can mint an
     /// admission is the boundary, and the CLI's fixture commands already hold
     /// an owner-keyed access they must not be able to admit (review of #862).
-    /// Unused in the standalone qualification crate, which has no home.
     #[allow(dead_code)]
     pub(crate) fn admitting_home_store(mut self, directory: &Path) -> Result<Self> {
         ensure!(

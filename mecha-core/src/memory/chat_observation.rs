@@ -43,7 +43,7 @@ pub enum ChatOwnerSource {
 }
 
 /// Reader-safe owner evidence. Field order and source spelling match the native
-/// OwnerInput wire format, while the standalone memory harness owns no runtime.
+/// OwnerInput wire format.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChatOwnerInput {

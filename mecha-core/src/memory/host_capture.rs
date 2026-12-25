@@ -841,6 +841,7 @@ fn hash<T: Serialize>(value: &T) -> Result<String> {
 }
 
 impl Memory {
+    #[cfg(test)]
     pub(crate) fn require_host_capture_version(&self, rich: bool) -> Result<()> {
         let version: i64 = self
             .conn
@@ -855,6 +856,7 @@ impl Memory {
         );
         Ok(())
     }
+    #[cfg(test)]
     pub fn create_host_capture(path: &Path, domain: &str) -> Result<Self> {
         Self::create_schema(path, domain, "CREATE TABLE external_binding(revision TEXT PRIMARY KEY REFERENCES revision(id),authority TEXT NOT NULL,locator TEXT NOT NULL,binding_revision TEXT NOT NULL);
           CREATE TABLE host_capture_receipt(identity_hash TEXT PRIMARY KEY,payload_hash TEXT,receipt_id TEXT,projection_object TEXT,projection_revision TEXT,originals TEXT,state TEXT NOT NULL CHECK(state IN ('active','forgotten')),lineage_version INTEGER NOT NULL CHECK(lineage_version=2));
@@ -958,6 +960,7 @@ impl Memory {
         admit(self, input.into_host(), access, Admission::Ordinary)
     }
 
+    #[cfg(test)]
     pub(crate) fn admit_host_capture(
         &mut self,
         input: HostCapture,
@@ -965,6 +968,7 @@ impl Memory {
     ) -> Result<CaptureReceipt> {
         admit(self, input, access, Admission::Legacy)
     }
+    #[cfg(test)]
     pub(crate) fn admit_host_capture_with_evidence(
         &mut self,
         input: HostCapture,

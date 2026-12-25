@@ -1,6 +1,4 @@
 //! Internal task-chat storage primitives. Runtime feedback is opaque, never trusted on load.
-// These host doors are consumed by the task-chat adapter; the standalone harness has no host.
-#![cfg_attr(not(feature = "memory-prototype"), allow(dead_code))]
 use super::{sql::*, *};
 use anyhow::{bail, ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
