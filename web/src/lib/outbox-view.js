@@ -480,24 +480,67 @@ export function rowSummary(detail) {
   return { who: answered && thread.verified ? answered.name || answered.address : '', subject };
 }
 
-/**
- * A `docs_replace` as the edit it is — `{ find, replace, matchCase, url }` —
- * or null. `url` opens the document, and only for an id shaped like a Drive
- * id, so a model-written value cannot become a link anywhere but Google Docs.
- */
+// Keep equal words and whitespace once. Strip common ends first, then
+// align the middle by longest common subsequence. Bound the table for
+// large pastes. Even the fallback reconstructs both inputs exactly.
+function changedWords(before, after) {
+  const whole = [{ before, after }];
+  if (before === after || Math.max(before.length, after.length) < 48) return whole;
+  const a = before.match(/[\p{L}\p{N}\p{M}]+|\s+|./gu) ?? [];
+  const b = after.match(/[\p{L}\p{N}\p{M}]+|\s+|./gu) ?? [];
+  let start = 0, end = 0;
+  const min = Math.min(a.length, b.length);
+  while (start < min && a[start] === b[start]) start++;
+  while (start + end < min && a.at(-1-end) === b.at(-1-end)) end++;
+  const m = a.length - end, n = b.length - end;
+  const out = [];
+  if (start) out.push({ same: a.slice(0, start).join('') });
+  let i = start, j = start;
+  if ((m-start+1) * (n-start+1) <= 100000) {
+    const rows = Array.from({length: m-start+1}, () => new Uint32Array(n-start+1));
+    for (let x = m-1; x >= start; x--) {
+      const row = rows[x-start], next = rows[x-start+1];
+      for (let y = n-1; y >= start; y--) {
+        const k = y-start;
+        row[k] = a[x] === b[y] ? 1+next[k+1] : Math.max(row[k+1], next[k]);
+      }
+    }
+    // Align on words, not just a run of spaces between unrelated texts.
+    while (i < m && j < n) {
+      const x = i, y = j;
+      while (i < m && j < n && a[i] !== b[j]) {
+        if (rows[i-start+1][j-start] >= rows[i-start][j-start+1]) i++;
+        else j++;
+      }
+      if (i === m || j === n) { i = m; j = n; }
+      if (x !== i || y !== j) out.push({before:a.slice(x,i).join(''),after:b.slice(y,j).join('')});
+      const same = i;
+      while (i < m && j < n && a[i] === b[j]) { i++; j++; }
+      if (same !== i) out.push({same:a.slice(same,i).join('')});
+    }
+  }
+  if (i < m || j < n) out.push({before:a.slice(i,m).join(''),after:b.slice(j,n).join('')});
+  if (end) out.push({same:a.slice(m).join('')});
+  const shared = out.reduce((sum, part) => sum + (part.same?.trim().length ?? 0), 0);
+  return shared * 2 >= Math.max(before.length, after.length) ? out : whole;
+}
+
 export function docEdit(tool, args) {
-  if (toolSuffix(tool) !== 'docs_replace' || typeof args?.find !== 'string') return null;
+  const verb = toolSuffix(tool);
+  if (!args || !['docs_replace','docs_append','sheets_write'].includes(verb)) return null;
   const id = typeof args.file_id === 'string' && /^[A-Za-z0-9_-]{20,}$/.test(args.file_id) ? args.file_id : null;
-  return {
-    find: args.find,
-    replace: typeof args.replace === 'string' ? args.replace : '',
-    matchCase: args.match_case === true,
-    url: id ? `https://docs.google.com/document/d/${id}/edit` : null,
-  };
+  const path = verb === 'sheets_write' ? 'spreadsheets' : 'document';
+  const url = id ? `https://docs.google.com/${path}/d/${id}/edit` : null;
+  if (verb === 'docs_append') return typeof args.text === 'string' ? { url, text: args.text } : null;
+  if (verb === 'sheets_write') return Array.isArray(args.values) && args.values.every(Array.isArray)
+    ? { url, range: args.range, values: args.values } : null;
+  if (typeof args.find !== 'string') return null;
+  const replace = typeof args.replace === 'string' ? args.replace : '';
+  return { url, find: args.find, replace, matchCase: args.match_case !== false, changes: changedWords(args.find, replace) };
 }
 
 /** The keys a doc-edit card renders itself. */
-export const DOC_EDIT_KEYS = ['find', 'replace', 'match_case', 'file_id'];
+export const DOC_EDIT_KEYS = ['find', 'replace', 'match_case', 'file_id', 'text', 'range', 'values'];
 
 /**
  * One-press reasons for a reject. A reason is still recorded — the learning

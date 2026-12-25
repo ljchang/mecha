@@ -15,6 +15,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// The raw conversation needs the bearer key to resume. Search, displays
+/// and exports must never pass it to another conversation. Match the token
+/// itself so this also covers quoted results, JSON arguments and rewrites.
+pub fn redact_edit_keys(text: &str) -> std::borrow::Cow<'_, str> {
+    static KEY: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"mecha_edit_[0-9a-f]{32}").unwrap());
+    KEY.replace_all(text, "[private key hidden]")
+}
+
 /// Retain a fully decoded discriminator when later payload parsing fails.
 /// A torn discriminator itself is not recognized. No raw substring can
 /// mistake quoted content for authority or miss JSON Unicode escapes.
@@ -3289,6 +3298,7 @@ impl Session {
     /// a killed process. Unlike [`crate::session::Session::load`], this function
     /// does not establish that the transcript is safe to resume or replay.
     pub fn messages_ever(transcript: &str) -> Vec<Message> {
+        let transcript = redact_edit_keys(transcript);
         let mut seen = HashSet::new();
         let mut all = Vec::new();
         // The role of the last message on file, for an extension: its blocks

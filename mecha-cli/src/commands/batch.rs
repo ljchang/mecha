@@ -70,7 +70,7 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     let results = mecha_core::batch::run(&prepared.agent, items, args.concurrency, |result| {
         done += 1;
         if let Ok(line) = serde_json::to_string(result) {
-            let _ = writeln!(sink, "{line}");
+            let _ = writeln!(sink, "{}", mecha_core::session::redact_edit_keys(&line));
             let _ = sink.flush();
         }
         let status = if result.ok { "ok " } else { "err" };

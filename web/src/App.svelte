@@ -30,6 +30,8 @@
   const views = ['home', 'chat', 'mail', 'drafts', 'calendar', 'review', 'tasks', 'autopilot', 'graph', 'personas', 'library', 'factory', 'settings', 'hud'];
   let bell = $state();
   let listing = $state(null);
+  let origin = $state(null);
+  let from = $state(null);
   let path = $state(location.hash.slice(1));
   // The Jobs sub-tab's hashes (`#jobs`, `#tasks/background`, …) land in
   // Autopilot, by the same rewrite that moves Drafts.
@@ -81,6 +83,7 @@
     // `review.rs` catches the home page's table; this catches every other
     // caller, and says so where someone can see it.
     if (!views.includes(v)) console.error(`navigate(): no view named "${v}" (from "${to}")`);
+    if (!replace && path !== to) from = path || 'home';
     path = to;
     const url = `${location.pathname}${location.search}${to === 'home' ? '' : `#${to}`}`;
     const depth = history.state?.mechaDepth ?? 0;
@@ -156,7 +159,9 @@
 
   $effect(() => {
     const onNav = () => {
-      path = location.hash.slice(1);
+      const next = location.hash.slice(1);
+      if (next !== path) from = path || 'home';
+      path = next;
     };
     window.addEventListener('popstate', onNav);
     window.addEventListener('hashchange', onNav);
@@ -195,7 +200,7 @@
     {#if view === 'chat'}
       <Chat resume={route.sub} />
     {:else if isDrafts(view, route.sub)}
-      <Outbox wanted={route.draft} inbox={view === 'mail' ? () => navigate('mail') : null} />
+      <Outbox bind:origin {from} wanted={route.draft} inbox={view === 'mail' ? () => navigate('mail') : null} />
     {:else if view === 'mail'}
       <!-- #mail/rules is one responsive page for both builds; the pane's
            feature (PANE_FEATURE) sends a link home while it refuses. -->
@@ -248,7 +253,7 @@
   <!-- The bell: in the shell, so it is there and listening on every page. -->
   <Notifications bind:this={bell} bind:listing {navigate} />
 
-  <Nav {view} {navigate} />
+  <Nav view={route.draft && origin || view} {navigate} />
 </div>
 
 <style>

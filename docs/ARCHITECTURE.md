@@ -7237,6 +7237,24 @@ guard that replaced the outbox's review. It derives which tools claim the
 quadrant, and judges each one's schema against a per-tool allowlist of
 content fields. **Do not "fix" a create verb back to `openWorldHint: true`**
 without the owner, because that would reopen the friction the ruling closed.
+
+**Private revisions (owner ruling, 2026-12-25).** Keep the three file-id edits
+routed unconditionally. Only `docs_create` issues an edit key, 128 random bits
+from the OS. The account's `edit-keys.json` retains the last 512 hashes with
+file id and time. A lock across atomic replacement keeps concurrent creators
+from dropping one another's keys. The original session holds the bearer key
+for resume. MCP has no authenticated conversation id, so a copied key would
+also work with that account. Keep keys out of search, review and exports.
+
+`docs_revise` belongs with private writes because it accepts no destination
+and checks the key's single target before each write. With `drive.file`,
+`files.get` must confirm ownership, no sharing and no trash,
+`permissions.list` must return just that owner's permission including the
+published view, and `revisions.list` must report every returned revision
+unpublished. Any ambiguity, including pagination, costs a review. These
+reads are separate snapshots. Sharing or publication can change between
+the checks and the Docs update. Never retry that write under an old check.
+
 `docs_trash` is
 neither — it reaches nobody, so staging it would make review circular, and it
 is not read-only, or an unattended read-only run could empty a folder at 7am.
@@ -10111,8 +10129,11 @@ it, and four decisions carry it:
   `tool_use` inputs in the same session. `thread_id == thread_id` finds the
   read. The exclusion is what makes it a filter at all: `account == account`
   would have matched every mail call in the session. Provider ids are
-  high-entropy because they have to be, and no tool name is special-cased
-  anywhere, so a Slack thread or a quoted document joins on the same rule.
+  high-entropy because they have to be. A Slack thread or a quoted document
+  joins on the same rule. For document edits a matching creation receipt
+  supplies the name only. Exclude it before limiting the reads so real
+  third-party text retains its place. A read or listing can also supply the
+  name when the file id matches.
 - **The walk stops at the staging call**, found by the item's recorded
   `call_id` (an exact `(name, args_before)` match only for a draft staged
   before that field existed). Without it the `mail_reply` joins to itself on its own `thread_id` and

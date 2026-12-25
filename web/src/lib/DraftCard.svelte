@@ -19,7 +19,9 @@
   import FileViewer from './FileViewer.svelte';
   import ReplyRecipients from './ReplyRecipients.svelte';
   import { pickRefusal, read as readFile } from './compose-files.js';
-  import { fillRequest, draftCard, discardRequest, editRequest, attachRequest, reconcileRequest } from './draft-card.js';
+  import { readAsks } from './asks.js';
+  import { openTaskCard } from './question-resume.js';
+  import { reviewTask, fillRequest, draftCard, discardRequest, editRequest, attachRequest, reconcileRequest } from './draft-card.js';
   import {
     eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone, ago, localZone, unreadableAccounts,
     unreadableNote, threadOf, toolSuffix, heldFiles, msgWhen, REJECT_REASONS,
@@ -47,6 +49,7 @@
   const wide = $derived(desk?.wide);
   const id = untrack(() => detail.id);
   let alive = true;
+  let task = $state(null);
   let busy = $state(false);
   let failure = $state(null);
   let notice = $state('');
@@ -73,7 +76,7 @@
     await reload();
   }
   const {
-    blanks, extras, missing, unattached, warning, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
+    blanks, extras, missing, unattached, warning, warningText, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
     answered, otherSources, fromThread, replyingTo, isForward, forwarded, carried, title, invited, doc,
     unshown, exact, approveLabel, canEdit, canDiscard, send, sendRefusal, canAttach, unpinned, checkThread,
   } = $derived(draftCard(detail, heldNow, accepted));
@@ -149,6 +152,9 @@
   // provider round-trip (review of #275).
   const LIVE_SETTLE_MS = 300;
   onMount(() => {
+    if (doc) readAsks().then(list => {
+      if (alive) task = reviewTask(list.items, id);
+    }).catch(() => { /* A missing board cannot establish a task link. */ });
     const settleTimer = setTimeout(() => checkLive(detail), LIVE_SETTLE_MS);
     // The open draft's "no new messages" is a claim about now; keep it one.
     // `shouldReread` (outbox-view.js) sets the cadence: a good read every two
@@ -449,14 +455,15 @@
   </div>
 {/snippet}
 
-<section class="pane" class:wide class:inline={!desk} aria-label="Draft">
+<section class="pane" class:document={!!doc} class:wide class:inline={!desk} aria-label="Draft">
   <div class="scroll">
     {#if warning}
       <!-- One line: nearly every draft carries it, and a banner on every
            draft is one nobody reads. What it asks is specific. -->
       <div class="taint">
         {@render hazardGlyph(13)}
-        <span><strong>Written after reading outside content.</strong> Check the recipients, links and times are yours.</span>
+        {#if doc}<span>{warningText}</span>
+        {:else}<span><strong>Written after reading outside content.</strong> Check the recipients, links and times are yours.</span>{/if}
       </div>
     {/if}
 
@@ -481,18 +488,22 @@
       {/each}
     {/if}
     <div class="dtop">
-      {#if desk && !wide}
+      {#if desk && (!wide || desk.origin)}
         <button class="backbtn" onclick={desk.back} aria-label="back">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
       {/if}
-      <span class="kpill k-{kind}">{@render kindGlyph(kind, 13)}{detail.label}</span>
+      {#if !doc}<span class="kpill k-{kind}">{@render kindGlyph(kind, 13)}{detail.label}</span>{/if}
       <span class="grow"></span>
-      <span class="muted mono">staged {ago(detail.created_at)}{detail.edited ? ` · ${editedLabel(detail.edited, detail.edited_by)}` : ''}</span>
+      <span class="muted mono">{doc ? 'Drafted' : 'staged'} {ago(detail.created_at)}{detail.edited ? ` · ${editedLabel(detail.edited, detail.edited_by)}` : ''}</span>
     </div>
     <!-- The page's heading only where the card is the page. In a chat
          or on a mail thread it sits under one. -->
     {#if title}<svelte:element this={desk ? 'h1' : 'h2'} class="title">{title}</svelte:element>{/if}
+
+    {#if doc && task}
+      <button class="tasklink" onclick={() => openTaskCard(task.task)}><bdi>{task.name}</bdi></button>
+    {/if}
 
     <!-- The bar carries an action's error; where there is no bar, here. -->
     {#if error && (stale || detail.delivery_uncertain || mode === 'event' || mode === 'prose')}<div class="warnline">{@render hazardGlyph()}<span>{error}</span></div>{/if}
@@ -797,9 +808,20 @@
       {/if}
       {#if doc}
         <div class="card pad col">
-          <div class="kicker">every “{doc.find}” in the document{doc.matchCase ? ', matching case' : ''}, becomes</div>
-          <div class="diff"><del>{doc.find}</del><span class="arrow">→</span><ins>{doc.replace || '(nothing — deleted)'}</ins></div>
-          {#if doc.url}<a class="openlink" href={doc.url} target="_blank" rel="noopener noreferrer">open the document ↗</a>{/if}
+          {#if doc.changes}
+            <!-- Keep whitespace inside the diff exactly as supplied. -->
+            <div class="diff">{#each doc.changes as part}{#if part.same != null}{part.same}{:else}{#if part.before}<del>{part.before}</del>{/if}{part.before && part.after ? ' ' : ''}{#if part.after}<ins>{part.after}</ins>{/if}{/if}{/each}</div>
+            <div>Changes every match in the document. {doc.matchCase ? 'Matches case.' : 'Ignores case.'}</div>
+          {:else if doc.values}
+            <div>Writes cells starting at <bdi>{doc.range}</bdi>.</div>
+            <div class="cells"><table><tbody>
+              {#each doc.values as row}<tr>{#each row as value}<td>{value}</td>{/each}</tr>{/each}
+            </tbody></table></div>
+          {:else}
+            <div>Adds this text at the end of the document.</div>
+            {#if mode !== 'prose'}<div class="diff"><ins>{doc.text}</ins></div>{/if}
+          {/if}
+          {#if doc.url}<a class="openlink" href={doc.url} target="_blank" rel="noopener noreferrer">Open the document ↗</a>{/if}
         </div>
       {/if}
       {#if detail.headers?.length}
@@ -809,7 +831,7 @@
       {/if}
       {#if mode === 'prose'}
         {@render editor()}
-      {:else if detail.body}
+      {:else if detail.body && doc?.text == null}
         <div class="card pad"><MailBody text={detail.body} revealLinks /></div>
       {/if}
     {/if}
@@ -827,8 +849,12 @@
       <div class="sources">
         <button class="disclose" onclick={() => (showSources = !showSources)} aria-expanded={showSources}>
           <span class="chev" class:open={showSources}>▸</span>
-          {readThread ? 'Other things it read' : 'What this answers'}
-          <span class="muted mono">{otherSources.length === 1 ? (readThread ? '1 read' : 'the read it made') : `${otherSources.length} reads`} · their words, not your draft</span>
+          {doc ? 'What mecha read' : readThread ? 'Other things it read' : 'What this answers'}
+          {#if doc}
+            <span class="muted">In their own words</span>
+          {:else}
+            <span class="muted mono">{otherSources.length === 1 ? (readThread ? '1 read' : 'the read it made') : `${otherSources.length} reads`} · their words, not your draft</span>
+          {/if}
         </button>
         {#if showSources}
           {#each otherSources as source}
@@ -849,8 +875,8 @@
       <div class="serves">serves <span class="mono">{detail.serves.ref}</span>{detail.serves.text ? ` — ${detail.serves.text}` : ''}</div>
     {/if}
     <div class="provenance">
-      <button class="linkish" onclick={() => (showArgs = !showArgs)}>{showArgs ? 'hide' : 'show'} the exact arguments</button>
-      <span>· {detail.tool}{detail.session_id ? ` · session ${detail.session_id}` : ''}</span>
+      <button class="linkish" aria-expanded={showArgs} onclick={() => (showArgs = !showArgs)}>{showArgs ? 'hide' : 'show'} the exact arguments</button>
+      {#if !doc}<span>· {detail.tool}{detail.session_id ? ` · session ${detail.session_id}` : ''}</span>{/if}
     </div>
     {#if showArgs}<pre class="argdump">{exact}</pre>{/if}
   </div>
@@ -880,7 +906,7 @@
         <button class="btn primary big" disabled={busy || stale || !send} onclick={() => approve()}>
           {busy ? 'working…' : approveLabel}{#if wide}<kbd>↵</kbd>{/if}
         </button>
-        <button class="btn" disabled={busy || !canEdit} onclick={startEdit}>Edit{#if wide}<kbd>e</kbd>{/if}</button>
+        {#if !doc || canEdit}<button class="btn" disabled={busy || !canEdit} onclick={startEdit}>Edit{#if wide}<kbd>e</kbd>{/if}</button>{/if}
         <button class="btn" disabled={busy} onclick={startReject}>Discard…{#if wide}<kbd>a</kbd>{/if}</button>
       {/if}
     </div>
@@ -1025,11 +1051,23 @@
   .reasons { display: flex; gap: 8px; flex-wrap: wrap; }
   .reason { flex: 1; min-width: 150px; }
   .rejectrow { width: 100%; display: flex; gap: 8px; flex-wrap: wrap; }
-  .diff { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; font-size: 15px; }
+  .document .backbtn { min-width: 44px; min-height: 44px; }
+  .document .btn, .document .disclose, .document .linkish { min-height: 44px; border-radius: var(--radius); }
+  .document .linkish { font: inherit; font-size: 14px; }
+  .document .bar > .btn:not(.big) { flex: 0 0 auto; }
+  .document .bar > .btn { white-space: nowrap; padding: 0 10px; min-width: 44px; }
+  .document .btnrow { gap: 5px; }
+  .document .btnrow .btn { padding: 0 8px; }
+  .document .bar { max-height: 55%; overflow-y: auto; }
+  .diff, .tasklink { max-width: 100%; overflow-wrap: anywhere; }
+  .diff, .cells { white-space: pre-wrap; line-height: 1.55; font-size: 16px; }
+  .cells { overflow: auto; }
+  .cells td { border: 1px solid var(--text-muted); padding: 6px; min-width: 4em; }
+  .tasklink, .openlink { display: inline-flex; align-items: center; min-height: 44px; align-self: start; font-size: 15px; color: var(--accent-400); }
+  .tasklink { background: none; padding: 0; border: none; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
   .diff del { color: #d4526e; text-decoration: line-through; overflow-wrap: anywhere; }
   .diff ins { color: #7fc4b8; text-decoration: none; overflow-wrap: anywhere; }
-  .arrow { color: var(--text-muted); }
-  .openlink { font-size: 12px; color: var(--accent-400); }
+
   .rejectrow input { flex: 1; min-width: 220px; }
   .pad.btnrow { padding: 10px 16px 14px; }
 

@@ -14,8 +14,8 @@
 //! - **Edits** carry `openWorldHint`, and this is the leg people miss:
 //!   **writing into a document a third party can read is exfiltration.** It
 //!   looks like a local edit and it is a publish, with far more bandwidth
-//!   than `http_fetch`'s query string. So every write *into an existing
-//!   file* belongs in `[outbox] tools` and stages rather than executing.
+//!   than `http_fetch`'s query string. So every edit by
+//!   file id belongs in `[outbox] tools` and stages rather than executing.
 //! - **Creating a new file is not a send.** `docs_create`, `sheets_create`
 //!   and `slides_create` make a file in the owner's Drive that nobody else can
 //!   read — there is no sharing verb below — and their schemas take no
@@ -24,6 +24,8 @@
 //!   stage; `mcp::assert_private_writes` is the guard that replaced the
 //!   outbox's review (`docs/PROVENANCE-DESIGN.md` §2). Only the edit verbs,
 //!   which take a `file_id`, still stage.
+//! - **`docs_revise`** can only use a key minted by creation in this
+//!   account. It takes no destination and verifies privacy again at write time.
 //! - **`docs_trash` is neither.** It moves the user's own file to their own
 //!   trash and reaches nobody, so `openWorldHint` would be wrong — it would
 //!   route trashing through the outbox and make review circular. But
@@ -90,7 +92,7 @@ pub fn tool_definitions() -> Vec<Value> {
         },
         {
             "name": "docs_create",
-            "description": "Create a new Google Doc with a title, and optionally an initial body. Returns its file id. Anything mecha creates is reachable from then on with no further permission step.",
+            "description": "Create a new Google Doc with a title, and optionally an initial body. Returns its file id and a private edit_key. Fix a mistake in the document just made with docs_revise. Never repeat the key outside that tool.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -98,6 +100,24 @@ pub fn tool_definitions() -> Vec<Value> {
                     "body": {"type": "string"}
                 },
                 "required": ["title"]
+            },
+            "annotations": {"openWorldHint": false, "readOnlyHint": false}
+        },
+        {
+            // No top-level oneOf: Anthropic refuses the whole request over one.
+            // `Revision` enforces the two alternatives.
+            "name": "docs_revise",
+            "description": "Edit only a private Doc just made in this conversation. Use its edit_key from docs_create. Supply either text to append, or find and replace to change every exact match (case sensitive by default). Never supply a file id.",
+            "inputSchema": {
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                    "edit_key": {"type": "string"},
+                    "text": {"type": "string", "minLength": 1},
+                    "find": {"type": "string", "minLength": 1},
+                    "replace": {"type": "string"},
+                    "match_case": {"type": "boolean"}
+                },
+                "required": ["edit_key"]
             },
             "annotations": {"openWorldHint": false, "readOnlyHint": false}
         },
@@ -116,7 +136,7 @@ pub fn tool_definitions() -> Vec<Value> {
         },
         {
             "name": "docs_replace",
-            "description": "Replace every occurrence of some text in a Google Doc. This is the surgical edit: quote enough of the surrounding wording in `find` to be unambiguous. Reports how many occurrences changed, and zero means the anchor text was not found and nothing was edited.",
+            "description": "For a mistake in the document just made, use docs_revise. Otherwise replace every occurrence of some text in a Google Doc after owner review. This is the surgical edit: quote enough of the surrounding wording in `find` to be unambiguous. Reports how many occurrences changed, and zero means the anchor text was not found and nothing was edited.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -242,6 +262,67 @@ pub(crate) mod answer {
     }
 }
 
+// The server checks the closed alternatives even for clients that bypass
+// schema validation. No serde error (which can contain input) goes on the wire.
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Revision<'a> {
+    Append {
+        edit_key: &'a str,
+        text: &'a str,
+    },
+    Replace {
+        edit_key: &'a str,
+        find: &'a str,
+        replace: &'a str,
+        #[serde(default = "case_sensitive")]
+        match_case: bool,
+    },
+}
+
+fn case_sensitive() -> bool {
+    true
+}
+
+async fn revise(client: &DocsClient, args: &Value) -> Result<String, &'static str> {
+    use serde::Deserialize;
+    let invalid = "Supply an edit key and either text or find and replace";
+    let revision = Revision::deserialize(args).map_err(|_| invalid)?;
+    let key = match revision {
+        Revision::Append { edit_key, text } if !text.is_empty() => edit_key,
+        Revision::Replace { edit_key, find, .. } if !find.is_empty() => edit_key,
+        _ => return Err(invalid),
+    };
+    let id = client
+        .edit_target(key)
+        .ok_or("Unknown or unavailable edit key")?;
+    client.check_private(&id).await?;
+    // Drive and Docs offer no atomic check-and-write. Sharing or publication
+    // can change in this gap. Send once, without a retry on a stale check.
+    let failed = "The edit could not be confirmed. Read the document before trying again";
+    match revision {
+        Revision::Append { text, .. } => {
+            client.append(&id, text, true).await.map_err(|_| failed)?;
+            Ok(answer::appended(text))
+        }
+        Revision::Replace {
+            find,
+            replace,
+            match_case,
+            ..
+        } => {
+            let n = client
+                .replace(&id, find, replace, match_case, true)
+                .await
+                .map_err(|_| failed)?;
+            if n == 0 {
+                return Err("No exact match was found");
+            }
+            Ok(answer::replaced(find, n))
+        }
+    }
+}
+
 async fn dispatch(
     client: &DocsClient,
     name: &str,
@@ -291,21 +372,31 @@ async fn dispatch(
                     // A create followed by a failed body write leaves an empty
                     // document, which is recoverable and visible. Reporting the
                     // id regardless is what makes it recoverable.
-                    if let Some(body) = args["body"].as_str().filter(|b| !b.is_empty()) {
-                        match client.append_text(&id, body).await {
-                            Ok(()) => Ok(answer::created(title, &id, true)),
-                            Err(e) => Ok(format!(
-                                "created {title:?} [{id}], but writing the body failed: {e}"
-                            )),
-                        }
-                    } else {
-                        Ok(answer::created(title, &id, false))
-                    }
+                    let created =
+                        if let Some(body) = args["body"].as_str().filter(|b| !b.is_empty()) {
+                            match client.append_text(&id, body).await {
+                                Ok(()) => answer::created(title, &id, true),
+                                Err(_) => {
+                                    format!("created {title:?} [{id}], but writing the body failed")
+                                }
+                            }
+                        } else {
+                            answer::created(title, &id, false)
+                        };
+                    Ok(match client.issue_key(&id) {
+                        Ok(key) => format!("{created}\nedit_key: {key}"),
+                        Err(_) => format!("{created}\nPrivate edits unavailable. Use docs_replace or docs_append for owner review."),
+                    })
                 }
                 Err(e) => Err(e),
             },
             Err(e) => Err(e),
         },
+        "docs_revise" => revise(client, args).await.map_err(|why| {
+            MailError::NotSent(format!(
+                "{why}. Use docs_replace or docs_append, which wait for the owner."
+            ))
+        }),
         "docs_append" => match (arg(args, "file_id"), arg(args, "text")) {
             (Ok(id), Ok(text)) => client
                 .append_text(id, text)
@@ -376,8 +467,15 @@ pub async fn call_tool(client: &DocsClient, name: &str, args: &Value) -> Option<
     // Expected failures come back as `is_error` results rather than protocol
     // errors, so the model can recover — the crate-wide convention.
     match dispatch(client, name, args).await? {
-        Ok(text) => Some((text, false)),
-        Err(e) => Some((e.to_string(), true)),
+        Ok(text) if name == "docs_create" => Some((text, false)),
+        Ok(text) => Some((
+            mecha_core::session::redact_edit_keys(&text).into_owned(),
+            false,
+        )),
+        Err(e) => Some((
+            mecha_core::session::redact_edit_keys(&e.to_string()).into_owned(),
+            true,
+        )),
     }
 }
 
@@ -419,7 +517,12 @@ mod tests {
         crate::mcp::assert_enable_stages_every_send(&tool_definitions(), "docs");
         crate::mcp::assert_private_writes(
             &tool_definitions(),
-            &["docs_create", "sheets_create", "slides_create"],
+            &[
+                "docs_create",
+                "docs_revise",
+                "sheets_create",
+                "slides_create",
+            ],
         );
     }
 
@@ -447,6 +550,7 @@ mod tests {
                 "docs_list",
                 "docs_read",
                 "docs_replace",
+                "docs_revise",
                 "docs_trash",
                 "sheets_create",
                 "sheets_read",
@@ -485,8 +589,8 @@ mod tests {
         assert!(description.contains("no permanent-delete"));
     }
 
-    /// Every edit verb is named in the deployment's `[outbox] tools`, so
-    /// that list is what a config has to cover; the three create verbs are
+    /// Every file-id edit verb is named in the deployment's `[outbox] tools`, so
+    /// that list is what a config has to cover; creation and revision are
     /// private writes and execute (`docs/PROVENANCE-DESIGN.md` §2). A write
     /// added with no annotation at all would execute unstaged unread, which
     /// is the silently-degrading shape.
@@ -592,6 +696,7 @@ mod tests {
             "docs_list",
             "docs_read",
             "docs_create",
+            "docs_revise",
             "docs_append",
             "docs_replace",
             "docs_trash",
@@ -645,10 +750,14 @@ mod tests {
         let answers: Vec<&str> = replies.iter().map(text).collect();
         assert_eq!(answers[0], answer::listed(std::iter::empty()));
         assert_eq!(
-            answers[1],
+            answers[1].lines().next().unwrap(),
             answer::created("Plain \"notes\"", "doc-0001", false)
         );
-        assert_eq!(answers[2], answer::created("Minutes", "doc-0002", true));
+        assert!(answers[2].contains("\nedit_key: mecha_edit_"));
+        assert_eq!(
+            answers[2].lines().next().unwrap(),
+            answer::created("Minutes", "doc-0002", true)
+        );
         assert_eq!(answers[3], answer::appended("Décisions."));
         assert_eq!(answers[4], answer::replaced("Agenda", 1));
         assert_eq!(answers[5], answer::replaced("absent", 0));
@@ -664,5 +773,236 @@ mod tests {
         );
         assert_eq!(answers[7], answer::trashed("doc-0001"));
         assert_eq!(answers[9], answer::read("Solo", "One line."));
+    }
+
+    fn fake(dir: &std::path::Path) -> DocsClient {
+        let creds = serde_json::from_value(json!({"client_id":"fixture","access_token":"fixture","refresh_token":"unused","expires_at":i64::MAX})).unwrap();
+        let mut client = DocsClient::new(TokenManager::with_credentials(
+            dir.join("oauth.json"),
+            creds,
+        ));
+        client.fake = Some(Default::default());
+        client
+    }
+
+    const DOC: &str = "doc-fixture-1234567890";
+    async fn create(client: &DocsClient) -> String {
+        let (answer, err) = call_tool(client, "docs_create", &json!({"title":"Lunar notes"}))
+            .await
+            .unwrap();
+        assert!(!err && answer.contains(DOC));
+        answer
+            .split_once("\nedit_key: ")
+            .expect("creation must issue a key")
+            .1
+            .into()
+    }
+
+    fn private() -> [Value; 3] {
+        [
+            json!({"id":DOC,"ownedByMe":true,"owners":[{"me":true,"permissionId":"mine"}],"shared":false,"trashed":false}),
+            json!({"permissions":[{"type":"user","role":"owner","id":"mine"}]}),
+            json!({"revisions":[{"published":false},{"published":false}]}),
+        ]
+    }
+
+    fn script(client: &DocsClient, pages: [Value; 3]) {
+        client.fake.as_ref().unwrap().lock().unwrap().reads = [
+            "/files/doc-fixture-1234567890?",
+            "/permissions?",
+            "/revisions?",
+        ]
+        .into_iter()
+        .zip(pages)
+        .collect();
+    }
+
+    #[tokio::test]
+    async fn private_revision_survives_restart_and_writes_once_per_check() {
+        use std::os::unix::fs::PermissionsExt;
+        // Pass the transcript value over a pipe, never argv or a log.
+        if let Some(dir) = std::env::var_os("MECHA_TEST_REVISE_STORE") {
+            let mut key = String::new();
+            std::io::stdin().read_line(&mut key).unwrap();
+            let client = fake(std::path::Path::new(&dir));
+            script(&client, private());
+            let (_, err) = call_tool(
+                &client,
+                "docs_revise",
+                &json!({"edit_key":key,"text":"Again"}),
+            )
+            .await
+            .unwrap();
+            assert!(!err);
+            assert_eq!(client.fake.unwrap().into_inner().unwrap().writes.len(), 1);
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let key = create(&fake(dir.path())).await;
+        let path = dir.path().join("edit-keys.json");
+        assert!(!std::fs::read_to_string(&path).unwrap().contains(&key));
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        use std::io::Write;
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","google::docs_server::tests::private_revision_survives_restart_and_writes_once_per_check"])
+            .env("MECHA_TEST_REVISE_STORE",dir.path())
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(key.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed")
+        );
+
+        let client = fake(dir.path());
+        for (args, expected) in [
+            (
+                json!({"edit_key":key,"find":"mooon","replace":"moon","match_case":false}),
+                json!({"replaceAllText":{"containsText":{"text":"mooon","matchCase":false},"replaceText":"moon"}}),
+            ),
+            (
+                json!({"edit_key":key,"text":"Stars"}),
+                json!({"insertText":{"text":"Stars","endOfSegmentLocation":{}}}),
+            ),
+        ] {
+            script(&client, private());
+            let (_, err) = call_tool(&client, "docs_revise", &args).await.unwrap();
+            assert!(!err);
+            let mut drive = client.fake.as_ref().unwrap().lock().unwrap();
+            assert!(drive.reads.is_empty());
+            assert_eq!(drive.writes.len(), 1);
+            let (url, body) = drive.writes.pop().unwrap();
+            assert!(url.ends_with(&format!("/{DOC}:batchUpdate")));
+            assert_eq!(body, json!({"requests":[expected]}));
+        }
+    }
+
+    async fn refuses(client: &DocsClient, args: Value) {
+        let (why, err) = call_tool(client, "docs_revise", &args).await.unwrap();
+        assert!(
+            err && why.lines().count() == 1
+                && why.contains("docs_replace")
+                && why.contains("docs_append")
+                && !why.contains("mecha_edit_")
+        );
+        assert!(client
+            .fake
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .writes
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn private_revision_cannot_retarget_or_mix_operations() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = create(&fake(dir.path())).await;
+        let client = fake(dir.path());
+        let other = client.issue_key("other").unwrap();
+        assert_ne!(key, other);
+        for args in [
+            json!({"edit_key":other,"file_id":DOC,"text":"x"}),
+            json!({"edit_key":key,"file_id":"other","text":"x"}),
+            json!({"edit_key":key,"find":"a","replace":"b","text":"x"}),
+            json!({"edit_key":key,"text":"x","match_case":null}),
+            json!({"edit_key":key,"find":"a"}),
+            json!({"edit_key":key,"find":"a","replace":"","match_case":"false"}),
+            json!({"edit_key":key}),
+            json!({"edit_key":"unknown","text":"x"}),
+        ] {
+            refuses(&client, args).await;
+        }
+        client.fake.as_ref().unwrap().lock().unwrap().reads = [
+            (
+                "/files?",
+                json!({"files":[{"id":DOC,"name":key,"mimeType":"doc","modifiedTime":"now"}]}),
+            ),
+            ("/documents/", json!({"title":key})),
+        ]
+        .into_iter()
+        .collect();
+        for name in ["docs_list", "docs_read"] {
+            let (reply, err) = call_tool(&client, name, &json!({"file_id":DOC}))
+                .await
+                .unwrap();
+            assert!(!err && !reply.contains(&key));
+        }
+        refuses(
+            &fake(&dir.path().join("other")),
+            json!({"edit_key":key,"text":"x"}),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn private_revision_refuses_missing_or_unsafe_drive_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = create(&fake(dir.path())).await;
+        let client = fake(dir.path());
+        for (page, path, value) in [
+            (0, "/id", json!("other")),
+            (0, "/shared", json!(true)),
+            (0, "/ownedByMe", json!(false)),
+            (0, "/trashed", json!(true)),
+            (0, "/owners/0/me", json!(false)),
+            (1, "/permissions/0/id", json!("other")),
+            (1, "/permissions/0/type", json!("anyone")),
+            (1, "/permissions/0/role", json!("writer")),
+            (
+                1,
+                "/permissions",
+                json!([{"type":"user","role":"owner","id":"mine"},{"type":"user","role":"reader"}]),
+            ),
+            (
+                1,
+                "/permissions",
+                json!([{"type":"user","role":"owner","id":"mine"},{"type":"anyone","role":"reader"}]),
+            ),
+            (2, "/revisions/0/published", json!(true)),
+            (2, "/revisions", json!([])),
+        ] {
+            let mut pages = private();
+            *pages[page].pointer_mut(path).unwrap() = value;
+            script(&client, pages);
+            refuses(&client, json!({"edit_key":key,"text":"x"})).await;
+        }
+        for i in 0..3 {
+            for answer in [Value::Null, json!({})] {
+                let mut pages = private();
+                pages[i] = answer;
+                script(&client, pages);
+                refuses(&client, json!({"edit_key":key,"text":"x"})).await;
+            }
+            for field in private()[i].as_object().unwrap().keys() {
+                let mut pages = private();
+                pages[i].as_object_mut().unwrap().remove(field);
+                script(&client, pages);
+                refuses(&client, json!({"edit_key":key,"text":"x"})).await;
+            }
+            if i > 0 {
+                let mut pages = private();
+                pages[i]["nextPageToken"] = json!("more");
+                script(&client, pages);
+                refuses(&client, json!({"edit_key":key,"text":"x"})).await;
+            }
+        }
+        script(
+            &client,
+            [
+                private()[0].clone(),
+                private()[1].clone(),
+                json!({"revisions":[{}]}),
+            ],
+        );
+        refuses(&client, json!({"edit_key":key,"find":"x","replace":"y"})).await;
     }
 }
