@@ -1,10 +1,10 @@
 ---
-title: Delegated tasks
+title: Tasks
 sidebar_position: 1.5
 description: The task board in the knowledge graph, handing a task to a background run, stopping and steering it, and answering the questions it parks.
 ---
 
-# Delegated tasks
+# Tasks
 
 Your task board lives in the [knowledge graph](/docs/features/memory/graph), and
 mecha can work items on it for you. Choosing **Start** begins a run in its own
@@ -32,11 +32,47 @@ A new capture lands in `inbox`. The other statuses are `working`, `next`, `sched
 status reopens it, and nothing is deleted. The full flag list is in the
 [CLI reference](/docs/reference/cli#tasks).
 
+### Projects and checklists
+
+In **Tasks → To do**, choose **New project**. If the name already exists,
+choose an existing project, adopt a matching group or create a separate
+project. **Options** lets you rename a project, keep it at the top, return
+it to recent activity order, change its layout or archive it. Archiving
+keeps its tasks. Open **Show archived projects** to restore it.
+
+Project headings fold. This browser remembers which ones you folded.
+Unpinned projects with no activity in 30 days appear under **Show quieter
+projects**. A task under a group you haven't adopted appears in **No
+project**, with the group name beside it. **Show Someday** lists parked
+tasks. **Bring back** returns one to its previous status.
+
+Choose **Add task** in a section to fill in the project, or **New task**
+to start with none. Only the name is required. Choose **Me** to keep it
+yours. **mecha** and **Together** start a background run when you add the
+task. If the run cannot start, the task stays and you see why. Together
+doesn't by itself require a plan. Sends still wait in Drafts for review.
+**Mine** and **mecha’s** both include shared tasks.
+
+Tap a task to see its card, then **Edit** to change its details. Changing
+who does an existing task starts no work. Choose a project there, or
+drag the grip onto a project, even a folded one. Choose **No project** to
+remove the label. In **All**, reorder tasks within a section by dragging,
+using the card's move buttons or pressing **Alt+↑** or **Alt+↓**.
+In **Board**, a drag between columns changes the task's status.
+Use **Undo** or **z** while a change is pending.
+
+Choose **Show as checklist** for a list of small items. Type in **Add an
+item** and press **Enter** to add another without leaving the box. Ticked
+items sink to the bottom. mecha skips the reading and offers for this list.
+
+If you see List instead of Projects, update both mecha-graph and its MCP
+server and check that they use the same database.
+
 ### What mecha offers to do
 
-When you add a task on the web, mecha saves it first and then reads just
-its name. The card shows **Yours**, **mecha's** or **Shared** once it has
-been read. If mecha is unsure, the task stays yours.
+For an ordinary task mecha saves it first and then reads just its name.
+An explicit choice of who does it takes precedence. When no one has chosen
+and mecha is unsure, the task stays yours.
 
 Open a task you haven't started to see the offer. Choose **Start** to
 begin one background run.

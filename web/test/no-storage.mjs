@@ -14,7 +14,7 @@
 // `@fontsource/*`) is not walked, so a package that touched storage would
 // pass — none does today, and adding one is the moment to extend this.
 //
-// **The one allowance, argued here rather than hidden.** `voice-core.js`
+// **Device preferences only.** `voice-core.js`
 // keeps the owner's voice preferences (a voice name, a speed, the worker's
 // speed range) under its own keys — device settings, never conversation text, and
 // voice is not offered in an incognito chat. A storage call is allowed there
@@ -30,6 +30,8 @@ const src = path.join(web, 'src');
 const repo = path.join(web, '..');
 const STORAGE = /\b(localStorage|sessionStorage|indexedDB|caches\s*\.\s*open|document\s*\.\s*cookie|serviceWorker)\b/;
 const ALLOWED = {
+  // Tasks remembers only folding switches. projects.mjs checks the serialized keys.
+  [path.join(src, 'lib', 'projects.js')]: /localStorage\.(getItem\(FOLDS_KEY\)|setItem\(FOLDS_KEY, JSON\.stringify\(switches\(folds\)\)\))/,
   [path.join(repo, 'scripts', 'voice', 'voice-core.js')]: /\b(LEGACY_)?PREFS_KEY\b/,
 };
 

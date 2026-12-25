@@ -52,6 +52,12 @@ To do board and card, a task's notes and "now" mark, the bell's
 knowledge of who started a run, and a conclusion read from call rows.
 HISTORY has the entry. `WORK-MANAGER-DESIGN.md` §13 is the one build
 order for both designs from here. Open work:
+- **Tasks part 1 needs a phone check (2026-12-25, not installed).**
+  Run the demo's `render-check.mjs` with Chromium and try the sheet
+  with a phone keyboard and the drag grip by touch. The local sandbox
+  refused the demo's loopback listener. Together uses `board::task_work`.
+  In `tasks::work_prompt_with_delivery` the plan instruction depends on
+  the saved shape and the run's tools. A shared lane alone can start work.
 - **The writes from the web are unproven on real tasks.** Setting
   notes, the "now" mark and the working status was exercised on a
   scratch schema-33 graph only. The bell, the page and the board were

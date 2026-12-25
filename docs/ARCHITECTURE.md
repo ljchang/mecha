@@ -7217,8 +7217,8 @@ Google is the record and a second copy could only drift.
 ## The task board
 
 `mecha tasks` and the TUI's `/tasks` are the GTD board in the knowledge graph,
-which is somebody else's store: mecha reaches it **only through the MCP tool
-surface** (`kg_task_list` / `kg_task_create` / `kg_task_update`), exactly as
+which is somebody else’s store. Ordinary task reads and changes use the MCP tool
+surface (`kg_task_list` / `kg_task_create` / `kg_task_update`), exactly as
 `mecha mail task` already did. That is the whole design — no dependency on
 `mecha-graph`, no second reader of its SQLite schema, and a lookup that matches
 on the tool's *suffix* so a renamed server or a `prefix_tools` flip does not
@@ -7237,8 +7237,9 @@ gives a non-mail look-up to mecha and makes `ReachSomeone` and
 `AssembleAndDraft` Shared. For mail, only a name matching
 `capture::is_harness_mail_name` can be shared.
 Older names may carry sender prose into the opening instruction. Mail
-look-ups and all other shapes stay Yours. An owner can choose Yours or
-the default for that task. Correcting the shape resets the lane.
+look-ups and all other shapes stay Yours. For a non-mail task the owner
+can choose any lane.
+Mail keeps its own restrictions. Correcting the shape resets the lane.
 Only the owner or the harness writes shape and lane.
 The shell check and `closure_guard` cover owner corrections, model calls
 and staged writes. The reader stamps `harness` and `capture` and checks the
@@ -7257,8 +7258,12 @@ A refused or cut-off reply is read as `unknown`, not retried: asking
 the same name again gets the same answer, and oldest-first would hold
 every later task behind it. A provider error, or a graph read or write
 that fails, stops the batch and leaves the rest unread for the next one.
-The web's add starts the reader at once; the scheduler's tick starts it
-every fifth minute (`CAPTURE_SWEEP_MINUTES`) for every other capture,
+The web’s add starts the reader at once for an ordinary task.
+For an explicit background start it awaits that best-effort reading so the
+run can see the shape. A saved lane survives the reading. Checklist items
+skip both this pass and the sweep, including the recheck before saving.
+For other captures, the scheduler's tick starts it
+every fifth minute (`CAPTURE_SWEEP_MINUTES`)
 and never while schedules are paused. The reader asks nothing of a model
 when the graph's rows carry no `shape` field at all.
 
@@ -7280,8 +7285,8 @@ a mixed edit can land in part on a server that ignores unknown fields.
 
 **On the web, the board and the review queues share one tab with
 To do and Review** (`web/src/lib/Work.svelte`). The split is by who
-acts next. *To do* opens on the owner's Next list and can include delegated
-tasks. *Review* holds unread results, run questions, the graph queue,
+acts next. *To do* opens on Projects when both graph interfaces support it.
+*Review* holds unread results, run questions, the graph queue,
 the front door and proposals. A third sub-tab, *Jobs*, held scheduled
 jobs, runs in flight and workflows until 2026-12-21. Autopilot shows all
 three (Schedules, Runs, Follow-ups), and `work-tabs.js::movedRoute` sends
@@ -7305,8 +7310,33 @@ Drafts has its own nav entry at `#drafts`, whatever the board setting.
 The tab uses the shared keymap
 (`web/src/lib/keymap.js`): ↵ and `a` mark done, ⌫ drops, every change held
 `HOLD_MS` with `z` to undo, the circle going through the same hold. `n` opens
-capture on To do, bound outside that table (`task-view.js::capturesTask`). To do
-orders open tasks by due date across the view by default (`compareDue`).
+capture on To do, bound outside that table (`task-view.js::capturesTask`).
+
+**Only the owner can restore a removed label.** The Tasks routes use
+`board::graph_verb` for project commands, filing and returning from Someday.
+An MCP update cannot restore a correction, even when it claims to be the
+owner. The graph executable and the configured MCP server must point at the
+same store. Only the To do read asks for `include_parked`. If the tool lacks
+that option or the project listing fails, the existing List and Board stay
+available. A task's parent name alone never creates a section. `sections`
+joins on the listed id and keeps the graph's order, including empty projects.
+
+**One form submission creates at most one task.** `tasks add` sends the
+initial parent, date, context, notes and lane in the same `kg_task_create`.
+Notes travel on stdin and stay out of the receipt and start instruction.
+After creation the web handler calls `task_work` for mecha or Together.
+A refusal is part of a successful capture response so the form closes and
+the owner sees why the task did not start. Editing a lane never starts work.
+A shared lane alone does not trigger the plan instruction in `work_prompt`.
+
+**A filing changes no status.** `TaskBoard` uses one pointer capture and
+edge scroller for Projects and Board. A folded project keeps its drop target.
+Only All can renumber a full project section. The hold previews filing, order,
+archive and ticks and flushes on page hide. Only section switches and ids
+are remembered on this device. `TaskForm` follows the visual viewport and
+scrolls the fields independently of the footer.
+
+The older List orders open tasks by due date by default (`compareDue`).
 **The owner's manual order is theirs alone.** A drag (or ⌥↑/⌥↓, or an
 open card's *move up* / *move down*, the touch
 route — HTML5 drag fires nothing for a finger) writes `position` through `/api/tasks/order` → `mecha-graph task-position`,
@@ -7322,7 +7352,7 @@ as `next` tied with the owner's own first — and the tie falls back to the
 board's order until the next drag in that view renumbers it; known, and
 self-healing, rather than rewritten on every status change.
 
-**List and Board share one card and one hold.** `taskView` reads only
+**Projects, List and Board share one card and one hold.** `taskView` reads only
 closed choices from the hash so a reload restores the view without
 writing task text to browser storage. `orderTasks` compares positions
 within each list. Only the full owner list writes positions. Renumbering
@@ -8771,8 +8801,8 @@ brief (which reads the board through the graph server) do not run.
   for a `serve` that died.
 - Every incognito route answers `Cache-Control: no-store`, and the page
   keeps nothing either: `web/test/no-storage.mjs` fails on any storage API in
-  `web/src` or any module it imports (`voice-core.js`'s own preference keys the
-  one argued allowance), and a generated picture is not a link in an incognito chat
+  `web/src` or any module it imports (the only exceptions are voice preferences and
+  the board’s filtered section switches), and a generated picture is not a link in an incognito chat
   (opening it in a tab writes its address into the browser's history).
 - **The page** (`Chat.svelte`): a second new-chat button beside **+**, a banner
   that does not scroll away and carries the search notice, **End**, a voice

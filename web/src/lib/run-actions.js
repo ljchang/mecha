@@ -3,7 +3,7 @@ import { HOLD_MS } from './keymap.js';
 import { pendingDraft } from './results.js';
 import { answeredChat } from './question-resume.js';
 
-async function post(path, body, keepalive = false) {
+export async function post(path, body, keepalive = false) {
   const res = await fetch(path, {
     method: 'POST',
     keepalive,

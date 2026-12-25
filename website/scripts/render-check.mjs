@@ -179,6 +179,50 @@ for (const route of ROUTES) {
   await context.close();
 }
 
+// Keep both actions reachable as the keyboard takes the bottom of the screen.
+// Scroll the fields to the last input and check that the board stays put.
+{
+  const context = await browser.newContext({viewport: {width: 390, height: 844}, hasTouch: true});
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.goto(`${base}#tasks`, {waitUntil: 'networkidle'});
+    await page.getByRole('button', {name: 'New project', exact: true}).waitFor();
+    await page.getByRole('button', {name: 'New task', exact: true}).tap();
+    const dialog = page.getByRole('dialog', {name: 'New task'});
+    await dialog.waitFor();
+    if (!await dialog.getByLabel('Task', {exact: true}).evaluate(el => el === document.activeElement)) {
+      throw new Error('name did not get focus');
+    }
+    await dialog.getByLabel('Task', {exact: true}).fill('Fold indigo sails');
+    for (const height of [844, 420]) {
+      await page.setViewportSize({width: 390, height});
+      await page.waitForFunction(() => document.querySelector('dialog.sheet').offsetHeight === visualViewport.height);
+      const ok = await dialog.evaluate((sheet, height) => {
+        const pane = sheet.querySelector('.fields');
+        const board = sheet.parentElement.querySelector('.scroll');
+        const before = board.scrollTop;
+        pane.scrollTop = pane.scrollHeight;
+        const notes = pane.querySelector('textarea').getBoundingClientRect();
+        const actions = [...sheet.querySelectorAll('footer button')];
+        return (height > 420 || pane.scrollTop > 0) && notes.bottom <= pane.getBoundingClientRect().bottom + 1
+          && board.scrollTop === before && getComputedStyle(board).overflowY === 'hidden'
+          && actions.length === 2 && actions.every(button => {
+            const box = button.getBoundingClientRect();
+            return box.top >= notes.bottom && box.bottom <= height && box.height >= 44;
+          });
+      }, height);
+      if (!ok) failures.push(`tasks: fields or footer unreachable at 390x${height}`);
+    }
+    await dialog.getByRole('button', {name: 'Add task', exact: true}).tap();
+    await page.getByText('Fold indigo sails', {exact: true}).first().waitFor();
+  } catch (e) {
+    failures.push(`task sheet: ${String(e.message).split('\n')[0]}`);
+  }
+  checked += 1;
+  await context.close();
+}
+
 // The interactive claim: the docs say a reader can send a message and watch a
 // turn run. A page that loads but whose scripted run never arrives would pass
 // every check above.

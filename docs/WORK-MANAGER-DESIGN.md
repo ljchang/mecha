@@ -1181,6 +1181,12 @@ that design, it says so, and it is built once.
    2. The one page (W27), with the project filter, making and pinning a
       project, the chip on a card, runs labelled from their task or
       schedule, and the checklist.
+      **2026-12-25, part 1.** To do groups tasks by project, with
+      creation, adoption, pinning, filing by drag or form, checklists,
+      an owner choice of lane and a start on add for mecha or Together.
+      Someday can be viewed and a task brought back. Combining the tabs,
+      carrying labels to runs and schedules, automatic parking and the
+      reading of older tasks remain open.
    3. Someday (W25) and the reading of older tasks.
    4. Labels by reading (W24), and a list item offered to its list.
    5. The weekly summary (W28).

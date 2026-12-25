@@ -53,6 +53,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Tasks can be grouped by project.** Create or adopt a project, pin
+  it, turn it into a checklist, or archive it with its tasks. Drag tasks
+  between sections or choose a project in Edit. New task also takes a
+  date, tag, notes and who does it. Choosing mecha or Together starts a
+  run on add. A refused start leaves the task in place. You can also
+  bring tasks back from Someday.
+
 - **A mail plan can ask up to twelve people.** Start sends each reviewed
   request separately. The row names who answered, who is still to answer
   and whose request needs a retry or a check in Sent.
