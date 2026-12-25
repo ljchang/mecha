@@ -144,9 +144,7 @@ impl ChatContextVersion {
                 .collect::<Result<Vec<_>>>()?,
         })
     }
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
+    #[cfg(test)]
     pub fn owner_inputs(&self) -> &[ChatOwnerInput] {
         &self.owner_inputs
     }

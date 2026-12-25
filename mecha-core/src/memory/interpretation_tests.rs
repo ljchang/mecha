@@ -247,6 +247,7 @@ fn changed_goal_recapture_labels_historical_ancestors_and_default_hides_descenda
         .retain_interpretation(p.clone(), draft(&p), &access())
         .unwrap();
     let mut next = input("two");
+    next.binding.locator = "e".repeat(64);
     next.consulted = read(&db, &context())
         .records
         .iter()
@@ -280,6 +281,35 @@ fn changed_goal_recapture_labels_historical_ancestors_and_default_hides_descenda
             .any(|r| r.reference == current.reference
                 && r.role == InterpretationRole::SelectedCurrent)
     );
+    let wire = serde_json::json!({"memory":packet}).to_string();
+    let check = |db: &Memory| {
+        crate::memory_experience_bridge::memory_packet_references_checked(
+            &wire,
+            Some((db, &access())),
+        )
+    };
+    let references = check(&db).unwrap();
+    assert!(references.contains(&original.reference));
+    assert!(references.contains(&current.reference));
+
+    // The second source stays available. Withdrawing only its ancestor
+    // invalidates both the issued packet and any fresh read of the bundle.
+    struct WithdrawFirst;
+    impl ExternalSourceGuard for WithdrawFirst {
+        fn check(&self, binding: &ExternalBinding) -> SourceStatus {
+            if binding.locator == "c".repeat(64) {
+                SourceStatus::Withheld
+            } else {
+                SourceStatus::Checked
+            }
+        }
+    }
+    let db = db.with_source_guard(Arc::new(WithdrawFirst));
+    assert!(check(&db).is_err());
+    assert!(read(&db, &c).records.is_empty());
+    assert!(db
+        .prepare_interpretation(&recaptured, &[], &c, &db.snapshot().unwrap(), &access())
+        .is_err());
 }
 #[test]
 fn offered_claims_can_exceed_retained_bound() {

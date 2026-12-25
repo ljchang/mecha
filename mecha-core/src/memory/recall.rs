@@ -66,6 +66,7 @@ impl Memory {
     /// Require a literal name/phrase in each anchor before top-k selection.
     /// unicode61 normalizes case, diacritics and punctuation, without stemming.
     /// This is mention matching, not entity/alias resolution. Neighbors need not match.
+    #[cfg(test)]
     pub fn recall_mention(
         &self,
         query: &RecallQuery,
@@ -554,15 +555,4 @@ pub(super) fn mention_expression(mention: &str) -> Result<String> {
     );
     fts_expression(mention)?;
     Ok(format!("\"{}\"", mention.replace('"', "\"\"")))
-}
-pub(super) fn text_has_mention(text: &str, mention: &str) -> Result<bool> {
-    let expression = mention_expression(mention)?;
-    let conn = Connection::open_in_memory()?;
-    conn.execute_batch("PRAGMA temp_store=MEMORY; CREATE VIRTUAL TABLE visible USING fts5(text, tokenize='unicode61');")?;
-    conn.execute("INSERT INTO visible VALUES (?1)", [text])?;
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM visible WHERE visible MATCH ?1)",
-        [expression],
-        |r| r.get(0),
-    )?)
 }

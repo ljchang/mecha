@@ -14383,7 +14383,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("memory-interlock-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("fixture.memory-prototype.sqlite");
-        fixture::demo(&path).unwrap();
+        crate::memory::Memory::create(&path, &fixture::access().domain)
+            .unwrap()
+            .capture(crate::memory::Capture {
+                source: fixture::source_key("employment"),
+                text: "Person A works at Organization B".into(),
+                occurred_at: None,
+                scopes: fixture::access().scopes,
+                transcript: None,
+            })
+            .unwrap();
         let tool = GoalMemory::open(
             &path,
             fixture::access(),

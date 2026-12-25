@@ -11,7 +11,9 @@ use anyhow::{ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+#[cfg(test)]
+use std::path::Path;
+use std::{collections::BTreeSet, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +62,7 @@ pub enum PassageKind {
     ArtifactObservation,
 }
 
+#[cfg(test)]
 pub const EVIDENCE_CHECK_VERSION: &str = "exact-json-string-rows-evidence-v1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +80,7 @@ pub struct ActionInvocation {
     pub input_digest: String,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ContentStatus {
     Complete,
@@ -86,6 +90,7 @@ pub enum ContentStatus {
     Oversized,
     Unavailable,
 }
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactObservation {
@@ -911,6 +916,7 @@ impl Memory {
         Ok(receipt)
     }
 
+    #[cfg(test)]
     pub fn capture_semantic_assessment(
         &self,
         receipt: &CaptureReceipt,
@@ -980,7 +986,9 @@ impl Memory {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Admission {
+    #[cfg(test)]
     Legacy,
+    #[cfg(test)]
     Rich,
     Ordinary,
 }
@@ -999,11 +1007,15 @@ fn admit(
     let version: i64 = db.conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(
         match policy {
+            #[cfg(test)]
             Admission::Legacy => matches!(version, 6 | 7),
-            Admission::Rich | Admission::Ordinary => matches!(version, 8..=11),
+            #[cfg(test)]
+            Admission::Rich => matches!(version, 8..=11),
+            Admission::Ordinary => matches!(version, 8..=11),
         },
         "host capture producer does not match store version"
     );
+    #[cfg(test)]
     if policy != Admission::Ordinary {
         ensure!(
             !claims_ordinary_protocol(&input.identity),
@@ -1361,6 +1373,7 @@ pub(super) fn validate_action(passage: &OriginalPassage) -> Result<ActionInvocat
     Ok(action)
 }
 
+#[cfg(test)]
 fn validate_rich(input: &HostCapture) -> Result<()> {
     ensure!(
         input.identity.check_version == EVIDENCE_CHECK_VERSION,

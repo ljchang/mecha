@@ -6,10 +6,9 @@ use anyhow::{ensure, Context, Result};
 use rusqlite::TransactionBehavior;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    future::Future,
-};
+use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
+use std::future::Future;
 
 #[path = "concept_native.rs"]
 mod native;
@@ -105,6 +104,7 @@ impl Memory {
 
     /// Select 2..=8 explicit source revisions under host access and snapshot.
     /// No derived concepts/relations are admitted as independent observations.
+    #[cfg(test)]
     pub fn prepare_concept(
         &self,
         references: &[RevisionRef],
@@ -249,6 +249,7 @@ impl Memory {
 
     /// One provider-neutral generation call, followed by host validation and
     /// atomic retention. No transaction is held while the provider is running.
+    #[cfg(test)]
     pub async fn learn_concept<F, Fut>(
         &mut self,
         references: &[RevisionRef],
@@ -268,6 +269,7 @@ impl Memory {
 
     /// Retain or revise a provisional concept without an approval queue. Every
     /// consulted source is rechecked after generation and remains a dependency.
+    #[cfg(test)]
     pub fn retain_concept(
         &mut self,
         request: ConceptRequest,

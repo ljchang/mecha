@@ -55,6 +55,7 @@ pub enum SupportStatus {
     Contradicted,
     Unknown,
 }
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SupportCheck {
@@ -65,6 +66,7 @@ pub struct SupportCheck {
     pub reason: String,
     pub questions: Vec<String>,
 }
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SupportReply {
@@ -72,6 +74,7 @@ pub struct SupportReply {
 }
 
 /// No Deserialize: a public draft or JSON report is never an evaluated receipt.
+#[cfg(test)]
 #[derive(Debug)]
 pub struct SupportRequest {
     prepared: PreparedInterpretation,
@@ -79,6 +82,7 @@ pub struct SupportRequest {
     generation_input: String,
     generator_model: String,
 }
+#[cfg(test)]
 impl SupportRequest {
     pub fn generation_input(&self) -> &str {
         &self.generation_input
@@ -93,6 +97,7 @@ impl SupportRequest {
         targets(&self.proposal)
     }
 }
+#[cfg(test)]
 #[derive(Debug)]
 pub struct EvaluatedInterpretation {
     request: SupportRequest,
@@ -100,6 +105,7 @@ pub struct EvaluatedInterpretation {
     draft: InterpretationDraft,
     appraisal: Option<(AtomicAppraisal, String)>,
 }
+#[cfg(test)]
 impl EvaluatedInterpretation {
     /// Diagnostics are explicitly outside the retained reader record.
     pub fn reply(&self) -> &SupportReply {
@@ -171,11 +177,13 @@ pub struct SupportReport {
     pub atomic: Option<AtomicProvenance>,
 }
 
+#[cfg(test)]
 pub fn parse_support_proposal(text: &str) -> Result<SupportProposal> {
     ensure!(text.len() <= 16384, "oversized support proposal");
     // Deserialize directly, never through Value: serde rejects repeated struct keys.
     Ok(serde_json::from_str(text)?)
 }
+#[cfg(test)]
 pub fn parse_support_reply(text: &str) -> Result<SupportReply> {
     ensure!(text.len() <= 16384, "oversized support reply");
     Ok(serde_json::from_str(text)?)
@@ -241,12 +249,7 @@ fn validate_proposal(
     }
     Ok(())
 }
-pub fn validate_support_proposal(
-    prepared: &PreparedInterpretation,
-    proposal: &SupportProposal,
-) -> Result<()> {
-    validate_proposal(&prepared.context, &prepared.sources, proposal)
-}
+#[cfg(test)]
 fn targets(p: &SupportProposal) -> Vec<String> {
     p.units
         .iter()
@@ -259,6 +262,7 @@ fn targets(p: &SupportProposal) -> Vec<String> {
         )
         .collect()
 }
+#[cfg(test)]
 fn validate_reply(request: &SupportRequest, reply: &SupportReply) -> Result<()> {
     ensure!(
         serde_json::to_vec(reply)?.len() <= 16384,
@@ -299,6 +303,7 @@ fn validate_reply(request: &SupportRequest, reply: &SupportReply) -> Result<()> 
     ensure!(seen == expected, "incomplete support checklist");
     Ok(())
 }
+#[cfg(test)]
 fn check_for<'a>(reply: &'a SupportReply, target: &str) -> &'a SupportCheck {
     reply
         .checks
@@ -307,6 +312,7 @@ fn check_for<'a>(reply: &'a SupportReply, target: &str) -> &'a SupportCheck {
         .expect("validated complete checklist")
 }
 
+#[cfg(test)]
 pub fn finish_support(
     request: SupportRequest,
     reply: SupportReply,
@@ -315,6 +321,7 @@ pub fn finish_support(
     finish_support_protocol(request, reply, evaluator_model, false)
 }
 
+#[cfg(test)]
 pub fn finish_support_revised(
     request: SupportRequest,
     reply: SupportReply,
@@ -323,6 +330,7 @@ pub fn finish_support_revised(
     finish_support_protocol(request, reply, evaluator_model, true)
 }
 
+#[cfg(test)]
 fn finish_support_protocol(
     request: SupportRequest,
     reply: SupportReply,
@@ -688,6 +696,7 @@ pub(super) fn validate_evaluated_draft(
     Ok(())
 }
 
+#[cfg(test)]
 impl Memory {
     pub(super) fn recheck_support_prepared(
         &self,

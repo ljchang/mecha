@@ -39,6 +39,7 @@ pub(crate) fn validate_recall_query(text: &str) -> anyhow::Result<String> {
 
 mod storage;
 mod store;
+#[cfg(test)]
 mod transcript;
 pub use model::*;
 pub use recall::{RecallHit, RecallQuery};
@@ -48,7 +49,8 @@ pub(crate) use storage::check_macos_private_metadata;
 pub(crate) use storage::sqlite_contention;
 pub use storage::{KeyFilePolicy, StorageAccess};
 pub use store::Memory;
-pub use transcript::transcript_source;
+#[cfg(test)]
+pub(crate) use transcript::transcript_source;
 
 #[cfg(test)]
 mod recall_tests;

@@ -1227,7 +1227,6 @@ fn compact_atomic_reader_fits_full_nine_record_closure_and_preserves_storage() {
 }
 
 #[cfg(feature = "memory-prototype")]
-#[tokio::test]
 async fn compact_native_packet() -> (Memory, crate::tool::ToolOutput) {
     use crate::tool::{goal_memory::GoalMemory, Tool, ToolCtx};
     let (path, db, state, _) = large_atomic_fixture();
@@ -1796,9 +1795,60 @@ async fn native_reader_recapture_authenticates_roles_and_complete_manifest() {
         .unwrap()
         .retain(|hit| hit["reference"] != removed);
     changes.push(omitted);
-    let check = |text| memory_packet_references_checked(text, Some((&db, &access())));
+    let check = |text: &str| memory_packet_references_checked(text, Some((&db, &access())));
     assert_eq!(check(&raw).unwrap(), expected);
     for bad in changes {
         assert!(check(&bad.to_string()).is_err());
+    }
+}
+
+#[tokio::test]
+async fn goalmemory_rechecks_missing_authority_withdrawal_and_forgetting() {
+    use crate::tool::{goal_memory::GoalMemory, Tool, ToolCtx};
+    async fn answer(tool: &GoalMemory) -> String {
+        let result = tool
+            .call(
+                serde_json::json!({"memory":{"query":"convert"}}),
+                &ToolCtx::default(),
+            )
+            .await
+            .unwrap();
+        assert!(!result.is_error);
+        result.content
+    }
+
+    let (path, mut db, state) = fixture();
+    let capture = input("guarded");
+    let receipt = db.admit_host_capture(capture.clone(), &access()).unwrap();
+    let situation = Situation {
+        event: "conversion".into(),
+        goal: criterion().goal,
+        needs: None,
+    };
+    let bare = GoalMemory::open(&path, access(), "test".into(), situation.clone()).unwrap();
+    let guarded = GoalMemory::open_with_source_guard(
+        &path,
+        access(),
+        "test".into(),
+        situation,
+        Arc::new(Guard(state.clone())),
+    )
+    .unwrap();
+    let text = &capture.originals[0].text;
+    assert!(answer(&guarded).await.contains(text));
+    assert!(!answer(&bare).await.contains(text));
+    state.store(false, Ordering::SeqCst);
+    assert!(!answer(&guarded).await.contains(text));
+    assert!(db.admit_host_capture(capture.clone(), &access()).is_err());
+
+    // Re-enable the same authority. The snapshot must still honor a later forget.
+    state.store(true, Ordering::SeqCst);
+    assert!(answer(&guarded).await.contains(text));
+    assert!(db.forget(&capture.originals[0].source).unwrap().revisions > 0);
+    assert!(!answer(&guarded).await.contains(text));
+    assert!(db.admit_host_capture(capture.clone(), &access()).is_err());
+    let bytes = std::fs::read(path).unwrap();
+    for value in [text, &receipt.projection.revision, &capture.binding.locator] {
+        assert!(!bytes.windows(value.len()).any(|w| w == value.as_bytes()));
     }
 }

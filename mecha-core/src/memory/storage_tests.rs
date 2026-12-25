@@ -341,19 +341,5 @@ pub(super) mod unix {
     }
 }
 
-/// Creates a host-only capability outside the fixture's task root.
-pub(crate) fn fixture_key(workspace: &std::path::Path) -> StorageAccess {
-    use std::os::unix::fs::DirBuilderExt;
-    let owner = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("storage-fixture-key-{}", uuid::Uuid::new_v4()));
-    fs::DirBuilder::new().mode(0o700).create(&owner).unwrap();
-    let policy = KeyFilePolicy::new(&[workspace.canonicalize().unwrap()]).unwrap();
-    let access = StorageAccess::generate_key_file(&owner.join("memory.key"), &policy).unwrap();
-    fs::remove_dir_all(owner).unwrap();
-    access
-}
-
 #[cfg(unix)]
 pub(super) use unix::Fixture as KeyScratch;

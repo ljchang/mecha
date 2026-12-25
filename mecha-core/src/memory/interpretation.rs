@@ -1,7 +1,9 @@
 //! Host-bound provisional interpretations. No provider, sensor or action authority.
 use super::{context::*, host_capture::*, sql::*, *};
 use anyhow::{ensure, Context, Result};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+#[cfg(test)]
+use rusqlite::TransactionBehavior;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -13,11 +15,15 @@ use std::{
 mod support;
 pub use support::*;
 
+#[cfg(test)]
 #[path = "evidence_metadata.rs"]
 mod evidence_metadata;
+#[cfg(test)]
 use evidence_metadata::evidence_metadata;
+#[cfg(test)]
 pub use evidence_metadata::*;
 
+#[cfg(test)]
 const PRODUCER: &str = "situated-interpretation-v1";
 const SCHEMA: &str = "CREATE TABLE external_binding(revision TEXT PRIMARY KEY REFERENCES revision(id),authority TEXT NOT NULL,locator TEXT NOT NULL,binding_revision TEXT NOT NULL);
 CREATE TABLE host_capture_receipt(identity_hash TEXT PRIMARY KEY,payload_hash TEXT,receipt_id TEXT,projection_object TEXT,projection_revision TEXT,originals TEXT,state TEXT NOT NULL CHECK(state IN ('active','forgotten')),lineage_version INTEGER NOT NULL CHECK(lineage_version=2));
@@ -28,6 +34,7 @@ PRAGMA user_version=7;";
 #[derive(Clone, Debug)]
 pub struct InterpretationContext {
     criterion: ConfirmedCriterion,
+    #[cfg(test)]
     host_context_id: String,
     key: String,
 }
@@ -50,6 +57,7 @@ impl InterpretationContext {
         let key = hash(&(&criterion, &host_context_id))?;
         Ok(Self {
             criterion,
+            #[cfg(test)]
             host_context_id,
             key,
         })
@@ -96,6 +104,7 @@ pub struct SourceField {
     pub text: String,
     pub kind: SourceKind,
 }
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub struct PreparedInterpretation {
     instance: String,
@@ -109,10 +118,8 @@ pub struct PreparedInterpretation {
     generation_input: String,
     request_id: String,
 }
+#[cfg(test)]
 impl PreparedInterpretation {
-    pub(crate) fn request_identity(&self) -> &str {
-        &self.request_id
-    }
     pub fn context(&self) -> &InterpretationContext {
         &self.context
     }
@@ -184,6 +191,7 @@ pub struct Interpretation {
     pub draft: InterpretationDraft,
     pub claim_sources: Vec<ClaimSource>,
 }
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InterpretationReceipt {
     pub id: String,
@@ -214,6 +222,7 @@ fn hash<T: Serialize>(value: &T) -> Result<String> {
         .map(|b| format!("{b:02x}"))
         .collect())
 }
+#[cfg(test)]
 fn require_v7(conn: &Connection) -> Result<()> {
     ensure!(
         conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 7,
@@ -311,6 +320,7 @@ pub(super) fn contains_interpretation(conn: &Connection, r: &RevisionRef) -> Res
 pub(super) fn contains_hypothesis(conn: &Connection, r: &RevisionRef) -> Result<bool> {
     Ok(conn.query_row("WITH RECURSIVE inputs(id) AS (SELECT ?1 UNION SELECT d.input FROM dependency d JOIN inputs i ON d.output=i.id) SELECT EXISTS(SELECT 1 FROM inputs JOIN revision r ON r.id=inputs.id JOIN object o ON o.id=r.object_id WHERE o.kind IN ('interpretation','concept'))",[&r.revision],|r|r.get(0))?)
 }
+#[cfg(test)]
 fn authenticate_receipt(conn: &Connection, r: &CaptureReceipt) -> Result<()> {
     let row=conn.query_row("SELECT projection_object,projection_revision,originals FROM host_capture_receipt WHERE receipt_id=?1 AND state='active'",[&r.id],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?))).optional()?.context("capture receipt unavailable")?;
     let originals: Vec<RevisionRef> = serde_json::from_str(&row.2)?;
@@ -320,6 +330,7 @@ fn authenticate_receipt(conn: &Connection, r: &CaptureReceipt) -> Result<()> {
     );
     Ok(())
 }
+#[cfg(test)]
 fn check_roots(
     conn: &Connection,
     roots: &[RevisionRef],
@@ -329,6 +340,7 @@ fn check_roots(
 ) -> Result<Vec<RevisionRef>> {
     check_roots_bounded(conn, roots, snapshot, access, guard, 32)
 }
+#[cfg(test)]
 fn check_roots_bounded(
     conn: &Connection,
     roots: &[RevisionRef],
@@ -361,6 +373,7 @@ fn check_roots_bounded(
     );
     Ok(all.into_values().collect())
 }
+#[cfg(test)]
 fn source_fields(conn: &Connection, refs: &[RevisionRef]) -> Result<Vec<SourceField>> {
     source_fields_impl(conn, refs, true)
 }
@@ -557,9 +570,11 @@ fn validate_draft(
     Ok(())
 }
 impl Memory {
+    #[cfg(test)]
     pub fn create_situated(path: &Path, domain: &str) -> Result<Self> {
         Self::create_schema(path, domain, SCHEMA)
     }
+    #[cfg(test)]
     pub fn create_supported_situated(path: &Path, domain: &str) -> Result<Self> {
         Self::create_supported_situated_with_storage(
             path,
@@ -585,6 +600,7 @@ impl Memory {
         self.reopen_read_only()?;
         Ok(())
     }
+    #[cfg(test)]
     pub fn prepare_interpretation(
         &self,
         receipt: &CaptureReceipt,
@@ -645,6 +661,7 @@ impl Memory {
             request_id,
         })
     }
+    #[cfg(test)]
     pub fn retain_interpretation(
         &mut self,
         p: PreparedInterpretation,
@@ -738,6 +755,7 @@ impl Memory {
         tx.commit()?;
         Ok(receipt)
     }
+    #[cfg(test)]
     pub fn withdraw_interpretation(
         &mut self,
         expected: &RevisionRef,
@@ -773,6 +791,7 @@ impl Memory {
     }
     /// Host-only canonical audit read, independent of the model packet budget.
     /// A serialized receipt is a lookup key, never source authority.
+    #[cfg(test)]
     pub(crate) fn stored_interpretation(
         &self,
         receipt: &InterpretationReceipt,

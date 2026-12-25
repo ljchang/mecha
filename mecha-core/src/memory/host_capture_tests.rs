@@ -1310,6 +1310,19 @@ fn native_context_prepares_typed_metadata_without_rewriting_source_bytes() {
         .unwrap();
     assert_eq!(source["record"]["kind"], "evidence");
     assert_eq!(source["record"]["data"]["text"], original);
+    // A v7 reader cannot relabel a user request as an assistant response.
+    let mut envelope = serde_json::json!({"memory": wire});
+    let check = |value: &serde_json::Value| {
+        crate::memory_experience_bridge::memory_packet_references_checked(
+            &value.to_string(),
+            Some((&db, &access())),
+        )
+    };
+    check(&envelope).unwrap();
+    let index = hits.iter().position(|hit| hit == projection).unwrap();
+    envelope["memory"]["records"][index]["record"]["data"]["originals"][0]["kind"] =
+        serde_json::json!("AssistantText");
+    assert!(check(&envelope).is_err());
     let bytes = serde_json::to_vec(&packet).unwrap();
     let mut exact = policy(&db, "write");
     exact.recall.max_bytes = bytes.len();
