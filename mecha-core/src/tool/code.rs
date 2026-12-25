@@ -880,6 +880,7 @@ impl CodeTool {
         names.extend(state.reach.iter().map(String::as_str));
         let (content, is_error) = render(finished, host.result_cap, &shadowed(program, &names));
         let content = with_import_hint(content, is_error, &names);
+        let content = label_clock(program, content);
         ToolOutput {
             content,
             is_error,
@@ -1277,6 +1278,16 @@ const JUDGE_EXAMPLE: &str = "names = []\n\
     happy = llm_map(\"Was the customer satisfied at the end?\", parts, \"bool\")\n\
     print([n for n, ok in zip(names, happy) if not ok])\n";
 
+const PROGRAM_CLOCK: &str = "datetime.now() without a zone and date.today() use UTC. Use datetime.now(timezone.utc) for an explicit offset.";
+
+fn label_clock(program: &str, content: String) -> String {
+    if program.contains("datetime") {
+        format!("[{PROGRAM_CLOCK}]\n{content}")
+    } else {
+        content
+    }
+}
+
 /// The tool's description: what a program can do, and the tools it may call
 /// as built. Fixed at construction, so it never changes a cached prefix
 /// between turns.
@@ -1301,7 +1312,7 @@ fn describe(admission: &Admission) -> String {
          only what it prints comes back to you. It runs a short Python program (monty, a \
          subset of Python 3, with re, json, csv, collections, itertools, math, statistics, datetime, \
          {modules}; a method is called, not passed as a value, so write \
-         `key=lambda k: d[k]`, not `key=d.get`). It reaches data by calling the tools listed \
+         `key=lambda k: d[k]`, not `key=d.get`). {PROGRAM_CLOCK} It reaches data by calling the tools listed \
          at the end, with keyword arguments, and ",
     );
     // Said only of the tools that do it: a server's `fs_list` returns one

@@ -1444,6 +1444,7 @@ impl Taint {
                 Block::Text { text } => {
                     m.role == Role::User
                         && (text.trim_start().starts_with(crate::brief::BRIEF_STEM)
+                            || text.contains(crate::capture::NOTES_STEM)
                             || text.contains(crate::diagnose::APPRAISAL_STEM)
                             // A correction handed over: the owner's words
                             // from another conversation. No tool declared
@@ -3080,6 +3081,11 @@ impl Agent {
     pub fn with_clock(mut self, clock: Arc<dyn crate::clock::Clock>) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// Share the live clock with tools that resolve a delay at call time.
+    pub fn clock(&self) -> Arc<dyn crate::clock::Clock> {
+        Arc::clone(&self.clock)
     }
 
     /// Leave earlier turns' reasoning out of what is sent (or keep it, the

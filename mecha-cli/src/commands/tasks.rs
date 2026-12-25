@@ -615,8 +615,21 @@ async fn write_with_outcome(
         )));
     };
     let has_notes = args.get("notes").is_some();
+    // Both add and set checked the owner before stamping these arguments.
+    let notes = args["notes"].as_str().map(str::to_owned);
+    let task = args["task"].as_str().map(str::to_owned);
     let result = found.call(args, &tool_ctx(prepared)).await;
-    task_outcome(tool, result, has_notes)
+    let out = task_outcome(tool, result, has_notes)?;
+    if let Some(text) = notes {
+        let saved = task.as_deref().or(out["id"].as_str()).is_some_and(|id| {
+            mecha_core::work::mecha_home()
+                .is_ok_and(|home| capture::confirm_notes(&home, id, &text).is_ok())
+        });
+        if !saved {
+            eprintln!("The board saved the notes but mecha could not verify them for task runs.");
+        }
+    }
+    Ok(out)
 }
 
 // A closure keeps failures in its ledger. A server may echo its input
@@ -789,6 +802,12 @@ async fn list(
     }
     super::mail::reply::attach(&mut board)?;
     board_defaults(&mut board);
+    let home = mecha_core::work::mecha_home()?;
+    for row in board["items"].as_array_mut().into_iter().flatten() {
+        if let (Some(id), Some(notes)) = (row["id"].as_str(), row["notes"].as_str()) {
+            row["notes_confirmed"] = json!(capture::confirmed_notes(&home, id, notes));
+        }
+    }
     attach_waits(
         &mut board,
         &mecha_core::workflow::WorkflowStore::default_store()?,
@@ -4737,11 +4756,14 @@ async fn work(
     let questions = std::sync::Arc::new(mecha_core::questions::QuestionStore::open(
         mecha_core::questions::QuestionStore::default_root()?,
     )?);
-    let asker = std::sync::Arc::new(mecha_core::questions::ParkingAsker::new(
-        std::sync::Arc::clone(&questions),
-        &session.meta.id,
-        Some(task_id.to_string()),
-    ));
+    let asker = std::sync::Arc::new(
+        mecha_core::questions::ParkingAsker::new(
+            std::sync::Arc::clone(&questions),
+            &session.meta.id,
+            Some(task_id.to_string()),
+        )
+        .with_clock(prepared.agent.clock(), prepared.agent.config().timezone()),
+    );
     let mail = prepared.agent.context().outbox.as_ref().and_then(|route| {
         mecha_core::wait::MailRoute::for_run(
             route,
@@ -4880,6 +4902,7 @@ async fn work(
         )?;
     }
     let today = board["today"].as_str().unwrap_or_default();
+    let notes = task_notes(&task, &mut convo, &session)?;
     let explain_start = |mut seed: String| {
         if let Some((_, link)) = &reply {
             seed.push_str(&link.instruction());
@@ -4918,6 +4941,7 @@ async fn work(
     } else {
         (explain_start(seed), noted)
     };
+    let seed = seed + &notes;
     #[cfg(feature = "memory-prototype")]
     let (mut memory, seed, second) = {
         use mecha_core::memory_session::TaskOpening;
@@ -4926,7 +4950,7 @@ async fn work(
                 query,
                 explain_start(work_prompt_with_delivery(
                     &task, today, note, unattended, &reach, true,
-                )),
+                )) + &notes,
             )
         });
         let opening = match &lookup {
@@ -5743,6 +5767,29 @@ fn still_this_tasks(
         );
     }
     Ok(())
+}
+
+/// Checkpoint before publishing private text, including on a wake or a
+/// question resume where a crash might otherwise leave a clean transcript.
+pub(super) fn task_notes(
+    task: &Value,
+    convo: &mut mecha_core::agent::Conversation,
+    session: &mecha_core::session::Session,
+) -> Result<String> {
+    let Some(id) = task["id"].as_str() else {
+        return Ok(String::new());
+    };
+    let notes = capture::notes_for_run(
+        &mecha_core::work::mecha_home()?,
+        id,
+        task["notes"].as_str().unwrap_or_default(),
+        &convo.messages,
+    );
+    if !notes.is_empty() {
+        convo.taint.private = true;
+        session.append(&mecha_core::session::Record::Taint(convo.taint))?;
+    }
+    Ok(notes)
 }
 
 /// The owner's note to a continuing run, as the block that rides beside the

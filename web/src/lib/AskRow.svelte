@@ -1,7 +1,7 @@
 <script>
   import RunQuestion from './RunQuestion.svelte';
   import Proposals from './Proposals.svelte';
-  import { proposalGate } from './task-view.js';
+  import { approvalLabel, planAnswers, proposalGate } from './task-view.js';
   import { when } from './background.js';
   import { chatHref } from './question-resume.js';
 
@@ -10,9 +10,10 @@
   const names = { job: 'schedule', browse: 'browse', 'follow-up': 'follow-up', draft: 'draft' };
   const q = $derived(ask.question);
   const plan = $derived(q?.kind === 'plan' && q.plan?.steps?.length ? q.plan : null);
-  let revealed = $state(null);
-  const gate = $derived(plan && proposalGate(q, revealed));
+  const gate = $derived(plan && proposalGate(q));
   const replies = $derived(actions.state);
+  const busy = $derived(q && (replies.sending[q.id] || q.id in replies.resuming || q.id in replies.dismissing));
+  const answers = $derived(gate?.show ? planAnswers(q, replies.planAnswers) : []);
   let reading = $state(false);
 </script>
 
@@ -37,18 +38,24 @@
             <li><strong>{step.by === 'owner' ? 'you' : step.by === 'mecha' ? 'mecha' : 'unassigned'}</strong> · <bdi>{step.text}</bdi></li>
           {/each}
         </ol>
-        {#if plan.questions?.length}
-          <div>mecha could not answer:</div>
-          <ul>{#each plan.questions as text}<li><bdi>{text}</bdi></li>{/each}</ul>
-        {/if}
+        {#each plan.questions as question, index}
+          <label>
+            <bdi>{question}</bdi>
+            <textarea rows="2" maxlength="1000" disabled={busy} value={answers[index]}
+              placeholder="Leave blank for mecha to decide"
+              oninput={e => {
+                replies.planAnswers[q.id] ??= [];
+                replies.planAnswers[q.id][index] = e.currentTarget.value;
+              }}></textarea>
+          </label>
+        {/each}
+        <button disabled={busy} onclick={() => actions.approve(q)}>{approvalLabel(answers)}</button>
       {:else}
-        <button onclick={() => revealed = { id: q.id, badge: gate.badge }}>Show plan</button>
+        <span>Waiting for the full plan.</span>
       {/if}
-      <button disabled={!gate.show || replies.sending[q.id] || q.id in replies.resuming || q.id in replies.dismissing}
-        onclick={() => actions.answer(q, 'Approve')}>Approve plan</button>
-      <span>Change the plan or answer its questions</span>
+      <strong>Change the plan</strong>
     {/if}
-    <RunQuestion {q} {actions} {more} onCard planShown={gate?.show === true} onRun={onTask} />
+    <RunQuestion {q} {actions} {more} onCard onRun={onTask} />
   {:else}
     {#if ask.tainted !== false}<div class="warn">This may contain instructions from outside the conversation.</div>{/if}
     <div class="line">
@@ -72,7 +79,9 @@
   .line strong { text-transform: capitalize; color: var(--text); font-size: 14px; }
   .name { color: var(--text); font-size: 14px; }
   .warn { color: var(--hazard); }
-  ol, ul { margin: 0; padding-left: 22px; }
+  label { display: grid; gap: 4px; min-width: 0; }
+  textarea { box-sizing: border-box; width: 100%; min-height: 44px; padding: 9px; border: 1px solid var(--accent-700); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
+  ol { margin: 0; padding-left: 22px; }
   button, a { display: inline-flex; align-items: center; align-self: flex-start; box-sizing: border-box; padding: 8px 12px; min-height: 44px; font: inherit; color: var(--accent-400); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); cursor: pointer; }
   button:disabled { opacity: 0.5; cursor: default; }
 </style>

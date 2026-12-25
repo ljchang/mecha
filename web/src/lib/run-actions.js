@@ -1,4 +1,5 @@
 import { apiFetch as fetch } from './api.js';
+import { planAnswers, proposalGate } from './task-view.js';
 import { HOLD_MS } from './keymap.js';
 import { pendingDraft } from './results.js';
 import { answeredChat } from './question-resume.js';
@@ -91,7 +92,7 @@ export async function readQuestions() {
 // and refuse a second tap until the store agrees or startup has timed out.
 export const RESUME_GRACE_POLLS = 6;
 export function questionState() {
-  return { answers: {}, sending: {}, resuming: {}, dismissing: {}, continued: [] };
+  return { answers: {}, planAnswers: {}, sending: {}, resuming: {}, dismissing: {}, continued: [] };
 }
 
 export function questionActions(state, { load, watch, report, resolved = () => {} }) {
@@ -104,6 +105,7 @@ export function questionActions(state, { load, watch, report, resolved = () => {
       if (!open.has(id)) {
         delete state.resuming[id];
         delete state.answers[id];
+        delete state.planAnswers[id];
         resolved(id);
       } else if (++state.resuming[id] > RESUME_GRACE_POLLS) {
         delete state.resuming[id];
@@ -112,17 +114,18 @@ export function questionActions(state, { load, watch, report, resolved = () => {
     }
   }
 
-  async function submit(q, dismiss, text, keepalive = false) {
+  async function submit(q, dismiss, text, keepalive = false, plan_answers) {
     const id = q.id;
     if (state.sending[id] || id in state.resuming || id in state.dismissing) return;
     const words = text ?? state.answers[id] ?? '';
     if (!dismiss && !words.trim()) return;
     const answer = q.kind === 'plan' ? words : words.trim();
+    if (q.kind === 'plan' && answer === 'Approve' && !plan_answers) return;
     state.sending[id] = true;
     try {
       const reply = dismiss
         ? await post('/api/questions/dismiss', { question: id }, keepalive)
-        : await post('/api/questions/answer', { question: id, answer });
+        : await post('/api/questions/answer', { question: id, answer, plan_answers });
       report(null, q);
       const session = answeredChat(reply);
       if (dismiss || session) {
@@ -130,6 +133,7 @@ export function questionActions(state, { load, watch, report, resolved = () => {
           state.continued = [{ id, session, question: q.question }, ...state.continued.filter((c) => c.id !== id)];
         }
         delete state.answers[id];
+        delete state.planAnswers[id];
         resolved(id);
       } else {
         state.resuming[id] = 0;
@@ -175,6 +179,7 @@ export function questionActions(state, { load, watch, report, resolved = () => {
 
   return {
     state, reconcile, report, dismiss, undo, flush, attach,
+    approve: q => proposalGate(q).show && submit(q, false, 'Approve', false, planAnswers(q, state.planAnswers)),
     answer: (q, text) => submit(q, false, text),
   };
 }

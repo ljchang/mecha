@@ -75,6 +75,8 @@
   function show(node) {
     const stop = fitSheet(node, window.visualViewport);
     node.showModal();
+    // A form tall enough to scroll takes the first focus itself. Put it on the name.
+    node.querySelector('.name').focus();
     window.addEventListener('keydown', sheetKey);
     return { destroy() {
       stop();
@@ -82,7 +84,6 @@
       node.close();
     }};
   }
-  const focusOnOpen = node => node.focus();
 </script>
 
 <dialog use:show class="sheet" aria-label={row?.id ? 'Edit task' : 'New task'}
@@ -90,7 +91,7 @@
   <div class="panel">
     <div class="fields">
       <div class="line">
-        <input class="name" use:focusOnOpen aria-label="Task" placeholder="What needs doing?"
+        <input class="name" aria-label="Task" placeholder="What needs doing?"
           bind:value={name} oninput={e => parseWhen(e.currentTarget.value)} />
         <Dictate onText={(text, err) => {
           if (text) { name = name ? name + ' ' + text : text; parseWhen(name); }
@@ -143,6 +144,7 @@
           {/each}
         </div>
       {/if}
+      <span>Notes · mecha reads these when it takes the task.</span>
       <textarea rows="3" aria-label="Notes" placeholder="Notes" bind:value={notes}></textarea>
     </div>
     {#if error}<div role="alert">{error}</div>{/if}

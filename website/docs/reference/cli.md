@@ -1272,7 +1272,12 @@ Open **Plan to approve** on the web task card to review the steps and
 questions, then choose **Approve plan** or reply with changes. Approving
 the plan sends nothing.
 
-A task run can also call `wait_for`. `tasks list --json` and `workflow show`
+A task run can also call `wait_for`. For `kind: date`, give exactly one of
+`at` (a timestamp with its offset) and `after_minutes` (1 to 129,600 whole
+minutes). Use `after_minutes` for any delay. mecha calculates the wake time
+from its clock and saves the offset in your time zone at that instant.
+
+`tasks list --json` and `workflow show`
 include the wait kind, target, start, deadline, state and latest check.
 Answer a deadline question with `questions answer <id> "Keep waiting"`,
 `"Go on without it"` or `"Stop"`. After the event the choices are

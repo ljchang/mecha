@@ -126,6 +126,7 @@ pub(crate) fn result_text(text: &str) -> Result<&str, Failure> {
 }
 
 const MAX_DAYS: i64 = 90;
+pub(crate) const MAX_MINUTES: i64 = MAX_DAYS * 24 * 60;
 const MAX_WAKES: u8 = 5;
 const MAX_REFUSALS: u8 = 10;
 const CLAIM_TIMEOUT: Duration = Duration::minutes(5);
@@ -248,6 +249,7 @@ struct Request {
     // field, `what`, and on 2026-12-22 the first live run put a description
     // there seven times where a date wait wanted a time.
     at: Option<String>,
+    after_minutes: Option<i64>,
     task: Option<String>,
     watching: Option<String>,
     program: Option<String>,
@@ -307,9 +309,34 @@ impl Wait {
         task: &str,
         session: &str,
         taint: Taint,
-        now: DateTime<Utc>,
+        now: DateTime<impl chrono::TimeZone>,
     ) -> Result<Self> {
+        // Models fill unused fields with null, which counts as not given.
         let mut request: Request = serde_json::from_value(input)?;
+        if request.kind == Kind::Date {
+            ensure!(
+                request.at.is_some() != request.after_minutes.is_some(),
+                "A date needs exactly one of `at` and `after_minutes`."
+            );
+        }
+        if let Some(minutes) = request.after_minutes {
+            ensure!(
+                request.kind == Kind::Date,
+                "Only a date takes `after_minutes`."
+            );
+            ensure!(
+                (1..=MAX_MINUTES).contains(&minutes),
+                "`after_minutes` must be 1 to {MAX_MINUTES} whole minutes."
+            );
+            // Add elapsed time first so the offset belongs to the wake instant.
+            let wake = now.to_utc() + Duration::minutes(minutes);
+            request.at = Some(
+                wake.with_timezone(&now.timezone())
+                    .fixed_offset()
+                    .to_rfc3339(),
+            );
+        }
+        let now = now.to_utc();
         let what = request.subject()?;
         let Request {
             kind,
@@ -331,19 +358,20 @@ impl Wait {
             .transpose()?;
         let at = (kind == Kind::Date)
             .then(|| {
-                what.parse::<DateTime<Utc>>().with_context(|| {
-                    format!(
-                        "`at` must be only a time, like {}. It was {:?}.",
-                        (now + Duration::hours(1)).format("%Y-%m-%dT%H:%M:%SZ"),
-                        what.chars().take(80).collect::<String>()
-                    )
-                })
+                what.parse::<DateTime<chrono::FixedOffset>>()
+                    .with_context(|| {
+                        format!(
+                            "`at` must be only a time, like {}. It was {:?}.",
+                            (now + Duration::hours(1)).format("%Y-%m-%dT%H:%M:%SZ"),
+                            what.chars().take(80).collect::<String>()
+                        )
+                    })
             })
             .transpose()?;
         // A date is its own deadline.
         // Named for the field that was given: a date is refused as `at`.
         let limit = if deadline.is_some() { "deadline" } else { "at" };
-        let deadline = match (&reply, deadline.or(at)) {
+        let deadline = match (&reply, deadline.or_else(|| at.map(|time| time.to_utc()))) {
             // Older readers require a deadline. They read the kind as
             // unknown and must not ask while the draft is pending.
             (Some(_), _) => "9999-12-31T00:00:00Z".parse()?,
@@ -1691,6 +1719,78 @@ mod tests {
         json!({"kind":"task","task":"task-lantern","then":"Count the crates.","deadline":now + Duration::days(2)})
     }
 
+    #[tokio::test]
+    async fn date_delays_use_elapsed_minutes_and_the_offset_at_wake() {
+        let now: DateTime<Utc> = "2026-11-01T05:00:00Z".parse().unwrap();
+        for (minutes, expected) in [
+            (30, "2026-11-01T01:30:00-04:00"),
+            (90, "2026-11-01T01:30:00-05:00"),
+        ] {
+            let f = Fixture::new();
+            let _run = f.launch(StartedBy::Owner);
+            let asker =
+                ParkingAsker::new(f.questions.clone(), "session-lamp", Some("task-box".into()))
+                    .with_clock(
+                        Arc::new(crate::clock::FixedClock(now)),
+                        Some(chrono_tz::America::New_York),
+                    );
+            let tool = WaitFor::new(Arc::new(asker), f.store.clone());
+            let input = json!({"kind":"date","after_minutes":minutes,"then":"Check the lamp."});
+            let out = tool.call(input, &ToolCtx::default()).await.unwrap();
+            assert!(!out.is_error, "{out:?}");
+            let wait = f.row().wait.unwrap();
+            assert_eq!(wait.since, now);
+            assert_eq!(wait.what, expected);
+            assert_eq!(wait.deadline, now + Duration::minutes(minutes));
+        }
+    }
+
+    #[test]
+    fn date_delays_require_one_time_and_whole_minutes_within_ninety_days() {
+        let now: DateTime<Utc> = "2026-11-01T05:00:00Z".parse().unwrap();
+        let parse = |v| Wait::parse(v, "task-box", "lamps", Taint::default(), now);
+        let mut v = json!({"kind":"date","then":"Check the lamp."});
+        assert!(parse(v.clone()).is_err());
+        for bad in [json!(0), json!(-1), json!(1.5), json!(129601)] {
+            v["after_minutes"] = bad;
+            assert!(parse(v.clone()).is_err(), "{v}");
+        }
+        v["after_minutes"] = json!(1);
+        v["at"] = json!(now + Duration::hours(1));
+        assert!(parse(v.clone()).is_err());
+        v["at"] = Value::Null;
+        assert!(parse(v.clone()).is_ok());
+        v.as_object_mut().unwrap().remove("at");
+        for minutes in [1, 129600] {
+            v["after_minutes"] = json!(minutes);
+            assert_eq!(
+                parse(v.clone()).unwrap().deadline,
+                now + Duration::minutes(minutes)
+            );
+        }
+        let mut other = input(now);
+        other["after_minutes"] = json!(1);
+        assert!(parse(other).is_err());
+    }
+
+    #[test]
+    fn date_wait_preserves_the_supplied_offset_for_review() {
+        let now: DateTime<Utc> = "2026-11-01T05:00:00Z".parse().unwrap();
+        for at in ["2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00"] {
+            let wait = Wait::parse(
+                json!({"kind":"date","at":at,"then":"Check the lamp."}),
+                "task-lamp",
+                "lamps",
+                Taint::default(),
+                now,
+            )
+            .unwrap();
+            assert_eq!(wait.what, at);
+            assert!(wait.line().contains(at));
+            assert_eq!(wait.deadline, at.parse::<DateTime<Utc>>().unwrap());
+        }
+    }
+
     fn board(status: &str) -> Value {
         json!({"items":[{"id":"task-box","status":"waiting"},{"id":"task-lantern","status":status}]})
     }
@@ -2033,7 +2133,10 @@ mod tests {
         assert!(why.contains("Ten minutes"), "{why}");
         v.as_object_mut().unwrap().remove("at");
         let why = format!("{:#}", parse(v.clone()).unwrap_err());
-        assert!(why.contains("needs `at`"), "{why}");
+        assert!(
+            why.contains("exactly one of `at` and `after_minutes`"),
+            "{why}"
+        );
         v["at"] = json!(now + Duration::days(1));
         v["task"] = json!("task-lantern");
         let why = format!("{:#}", parse(v.clone()).unwrap_err());
