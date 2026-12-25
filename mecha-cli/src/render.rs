@@ -91,7 +91,7 @@ pub fn spawn(mut rx: UnboundedReceiver<AgentEvent>, opts: RenderOpts) -> JoinHan
                         "{} {} {}",
                         style.cyan("→"),
                         style.cyan(&name),
-                        style.dim(&detail)
+                        style.dim(&mecha_core::session::redact_edit_keys(&detail))
                     );
                     let _ = out.flush();
                 }
@@ -105,7 +105,13 @@ pub fn spawn(mut rx: UnboundedReceiver<AgentEvent>, opts: RenderOpts) -> JoinHan
                     if is_error {
                         println!("{} {}", style.red("✗"), style.red(&first_line(&content)));
                     } else if opts.verbose {
-                        println!("{}", style.dim(&indent(&truncate(&content, 2_000))));
+                        println!(
+                            "{}",
+                            style.dim(&indent(&truncate(
+                                &mecha_core::session::redact_edit_keys(&content),
+                                2_000
+                            )))
+                        );
                     } else {
                         println!(
                             "{} {}",
@@ -351,7 +357,10 @@ fn one_line(input: &serde_json::Value) -> String {
         .find_map(|k| input.get(*k).and_then(serde_json::Value::as_str))
         .map(str::to_string)
         .unwrap_or_else(|| serde_json::to_string(input).unwrap_or_default());
-    truncate(&pick.replace('\n', " "), 90)
+    truncate(
+        &mecha_core::session::redact_edit_keys(&pick).replace('\n', " "),
+        90,
+    )
 }
 
 fn first_line(s: &str) -> String {

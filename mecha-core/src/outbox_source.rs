@@ -27,8 +27,7 @@
 //!   `tool_use` inputs in the same session. `thread_id == thread_id` finds the
 //!   read; `account == account` would have found every call in the session,
 //!   which is why the header fields are excluded rather than merely deprioritised.
-//!   No tool name is special-cased anywhere in this file, so a Slack thread or
-//!   a document a draft quotes joins on the same rule the day it is added.
+//!   Document creation receipts supply a title instead of a source read.
 //!
 //! - **Only calls the draft could have been written from count.** The walk
 //!   stops at the staging call itself, found by its recorded `tool_use` id —
@@ -272,6 +271,25 @@ pub fn from_messages(
     messages: &[Message],
     programs: &[crate::tool::code::record::ProgramCall],
 ) -> Vec<SourceRead> {
+    review_context(item, messages, programs).0
+}
+
+/// A document's creation receipt supplies a name, never quoted prose.
+/// Keep the same staging boundary and do this before the source limit.
+pub fn review_context(
+    item: &OutboxItem,
+    messages: &[Message],
+    programs: &[crate::tool::code::record::ProgramCall],
+) -> (Vec<SourceRead>, Option<String>) {
+    let suffix = item.tool.rsplit("__").next();
+    let document = matches!(
+        suffix,
+        Some("docs_replace" | "docs_append" | "sheets_write")
+    );
+    let file = item.args["file_id"]
+        .as_str()
+        .filter(|id| document && !id.is_empty());
+    let mut title = None;
     // Keys the *model* named, which is not every key the draft holds: the loop
     // pins a tool's declared schema defaults into a staged call, and a pinned
     // value is a constant this harness wrote rather than evidence of what the
@@ -287,7 +305,7 @@ pub fn from_messages(
         .filter(|(key, _)| !item.filled_defaults.contains(key))
         .collect();
     if ids.is_empty() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
 
     // The walk is `grounding::calls`, and it was this module's lesson
@@ -326,6 +344,16 @@ pub fn from_messages(
         let Some(content) = result else {
             continue;
         };
+        if let Some(file) = file {
+            let tool = name.rsplit("__").next().unwrap_or(name);
+            let text = unwrap_untrusted(content);
+            if let Some(candidate) = document_name(tool, input, text, file) {
+                title = Some(candidate.trim().to_owned());
+            }
+            if matches!(tool, "docs_create" | "sheets_create") {
+                continue;
+            }
+        }
         // Asked first, and it wins outright when it matches: key *and* value
         // is the stronger claim, and a call that asked for the id is a call
         // that meant this exact thing.
@@ -357,7 +385,7 @@ pub fn from_messages(
             tool: name.to_string(),
             keys,
             join,
-            text: clip(unwrap_untrusted(content)),
+            text: clip(&crate::session::redact_edit_keys(unwrap_untrusted(content))),
         });
     }
 
@@ -365,7 +393,39 @@ pub fn from_messages(
     // was written from.
     found.reverse();
     found.truncate(MAX_READS);
-    found
+    (found, title)
+}
+
+// Tie the title to this exact id. A title, document body or email that
+// happens to mention another file is never evidence of its name.
+fn document_name<'a>(
+    tool: &str,
+    input: &'a serde_json::Value,
+    text: &'a str,
+    file: &str,
+) -> Option<&'a str> {
+    match tool {
+        "docs_create" | "sheets_create" => {
+            let title = input["title"].as_str()?;
+            let kind = if tool == "sheets_create" {
+                "sheet "
+            } else {
+                ""
+            };
+            text.starts_with(&format!("created {kind}{title:?} [{file}]"))
+                .then_some(title)
+        }
+        "docs_read" if input["file_id"] == file => text.lines().next()?.strip_prefix("# "),
+        "docs_list" => {
+            let marker = format!("  [{file}]");
+            text.lines().find_map(|line| {
+                let row = line.strip_suffix(&marker)?;
+                row.strip_prefix("doc     ")
+                    .or_else(|| row.strip_prefix("sheet   "))
+            })
+        }
+        _ => None,
+    }
 }
 
 /// Strip the `<untrusted-content>` envelope the loop wraps external results in.
@@ -499,6 +559,69 @@ mod tests {
     use crate::outbox::{OutboxItem, OutboxKind};
     use serde_json::{json, Value};
 
+    #[test]
+    fn private_revision_sources_preserve_reads_and_hide_creation() {
+        let id = "doc-fixture-1234567890";
+        let key = "mecha_edit_0123456789abcdef0123456789abcdef";
+        let args = json!({"file_id":id,"find":"blue","replace":"gold"});
+        let item = draft_of("docs__docs_replace", args.clone());
+        let msgs = [
+            call("1", "docs__docs_create", json!({"title":"Sky log"})),
+            result("1", &format!("created \"Sky log\" [{id}]\nedit_key: {key}")),
+            call("2", "docs__docs_read", json!({"file_id":id})),
+            result("2", "# Sky notes\n\nBlue"),
+            call("3", "docs__comments", json!({"file_id":id})),
+            result("3", "A comment"),
+            call("4", &item.tool, args),
+            call("5", "docs__docs_read", json!({"file_id":id})),
+            result("5", "# Later\n\nGold"),
+        ];
+        let sources = from_messages(&item, &msgs, &[]);
+        assert_eq!(sources.len(), 2);
+        assert_eq!(
+            review_context(&item, &msgs[..2], &[]).1.as_deref(),
+            Some("Sky log")
+        );
+        assert_eq!(
+            review_context(&item, &msgs, &[]).1.as_deref(),
+            Some("Sky notes")
+        );
+        assert_eq!(
+            document_name(
+                "docs_list",
+                &Value::Null,
+                &format!("sheet   Survey  [{id}]"),
+                id
+            ),
+            Some("Survey")
+        );
+        assert_eq!(
+            document_name("docs_read", &json!({"file_id":"other"}), "# Wrong", id),
+            None
+        );
+        assert_eq!(sources[0].text, "A comment");
+        assert_eq!(sources[1].text, "# Sky notes\n\nBlue");
+        assert!(sources.iter().all(|s| s.heading().contains("third-party")));
+    }
+
+    #[test]
+    fn private_revision_keys_stay_out_of_searchable_history() {
+        let key = "mecha_edit_0123456789abcdef0123456789abcdef";
+        let raw = [
+            result("1", &format!("created a document\nedit_key: {key}")),
+            call("2", "docs_revise", json!({"edit_key":key,"text":"Hello"})),
+        ]
+        .into_iter()
+        .map(|m| serde_json::to_string(&crate::session::Record::Message(m)).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+        let searchable = serde_json::to_string(&Session::messages_ever(&raw)).unwrap();
+        assert!(searchable.contains("Hello") && !searchable.contains(key));
+        // A reader resumes by byte of the raw file, hidden key or not.
+        let mut starts = Vec::new();
+        Session::messages_ever_by_line(&raw, |start, _| starts.push(start));
+        assert_eq!(starts, [0, raw.find('\n').unwrap() + 1]);
+    }
     fn draft(args: Value) -> OutboxItem {
         draft_of("mail__mail_reply", args)
     }
@@ -555,7 +678,7 @@ mod tests {
     /// - `commands/outbox.rs`: `outbox show` (`review_reads`), `outbox edit`'s
     ///   quoted original (`source_reads`, under a marker the save cuts);
     /// - `tui/outbox.rs`: the TUI's review pane (`review_reads`);
-    /// - `serve/review.rs`: the web review pane (`from_messages`).
+    /// - `serve/review.rs`: the web review pane (`review_context`).
     ///
     /// A new caller fails this until someone has looked at it. One that hands
     /// the join to a model — a forecast, a title — must not be added to the
@@ -563,7 +686,8 @@ mod tests {
     /// `grounding::calls`, which keeps the shape closed.
     #[test]
     fn no_model_pass_reads_the_owners_join() {
-        const ENTRIES: [&str; 5] = [
+        const ENTRIES: [&str; 6] = [
+            "outbox_source::review_context",
             "source_reads(",
             "review_reads(",
             "outbox_source::from_messages",

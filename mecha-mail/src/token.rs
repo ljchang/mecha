@@ -309,6 +309,10 @@ impl TokenManager {
         })
     }
 
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub async fn account(&self) -> Option<String> {
         self.creds.lock().await.account.clone()
     }

@@ -496,16 +496,173 @@ pub fn kind_of(mime: &str) -> &'static str {
     }
 }
 
+// A bearer key is returned once, to the creating conversation. Never put
+// it in a path, a diagnostic, or the account store. Eviction costs a review.
+#[derive(Serialize, Deserialize)]
+struct EditGrant {
+    hash: String,
+    file_id: String,
+    created_at: i64,
+}
+
+fn digest(key: &str) -> String {
+    mecha_core::document::sha256_hex(key.as_bytes())
+}
+
+fn grants(path: &std::path::Path) -> anyhow::Result<Vec<EditGrant>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    anyhow::ensure!(file.metadata()?.len() <= 512 * 1024);
+    Ok(serde_json::from_reader(file.take(512 * 1024))?)
+}
+
+impl DocsClient {
+    fn edit_store(&self) -> std::path::PathBuf {
+        self.manager.path().with_file_name("edit-keys.json")
+    }
+
+    pub(super) fn issue_key(&self, id: &str) -> anyhow::Result<String> {
+        use rand::TryRng;
+        use std::fs::{self, OpenOptions};
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        anyhow::ensure!(valid_id(id));
+        let mut bytes = [0; 16];
+        rand::rngs::SysRng.try_fill_bytes(&mut bytes)?;
+        let key = format!("mecha_edit_{:032x}", u128::from_be_bytes(bytes));
+        let path = self.edit_store();
+        crate::token::create_private_dir(path.parent().unwrap())?;
+        // Lock a stable sibling across read-modify-rename. Readers see
+        // either complete generation, including after a server restart.
+        let lock = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(path.with_extension("lock"))?;
+        lock.lock()?;
+        let mut rows = if path.try_exists()? {
+            grants(&path)?
+        } else {
+            vec![]
+        };
+        rows.push(EditGrant {
+            hash: digest(&key),
+            file_id: id.to_owned(),
+            created_at: chrono::Utc::now().timestamp(),
+        });
+        rows.drain(..rows.len().saturating_sub(512));
+        let tmp = path.with_extension("tmp");
+        if tmp.try_exists()? {
+            fs::remove_file(&tmp)?;
+        }
+        let mut out = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        out.write_all(&serde_json::to_vec(&rows)?)?;
+        out.sync_all()?;
+        fs::rename(tmp, path)?;
+        Ok(key)
+    }
+
+    pub(super) fn edit_target(&self, key: &str) -> Option<String> {
+        let hash = digest(key);
+        let mut matches = grants(&self.edit_store())
+            .ok()?
+            .into_iter()
+            .filter(|g| g.hash == hash);
+        let id = matches.next()?.file_id;
+        (matches.next().is_none() && valid_id(&id)).then_some(id)
+    }
+
+    // drive.file permits files.get, permissions.list and revisions.list.
+    // Request the published view too. Refuse any continuation: a partial
+    // page cannot establish that nobody else can see the file.
+    pub(super) async fn check_private(&self, id: &str) -> Result<(), &'static str> {
+        let base = format!("{DRIVE_API}/files/{id}");
+        let file = self
+            .check_json(&format!(
+                "{base}?fields=id,ownedByMe,owners(me,permissionId),shared,trashed"
+            ))
+            .await
+            .map_err(|_| "Drive could not verify the file")?;
+        let owners = file["owners"].as_array().map(Vec::as_slice);
+        let Some([owner]) = owners else {
+            return Err("Drive did not confirm a single owner");
+        };
+        let owner_id = owner["permissionId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("Drive did not identify the owner")?;
+        if file["id"] != id || file["ownedByMe"] != true || owner["me"] != true {
+            return Err("Drive did not confirm you own this document");
+        }
+        if file["shared"] != false {
+            return Err("The document is shared or sharing is unknown");
+        }
+        if file["trashed"] != false {
+            return Err("The document is in the trash or its status is unknown");
+        }
+        let permissions = format!(
+            "{base}/permissions?includePermissionsForView=published&fields=nextPageToken,permissions(id,type,role)"
+        );
+        let access = self
+            .check_json(&permissions)
+            .await
+            .map_err(|_| "Drive could not verify permissions")?;
+        if access.get("nextPageToken").is_some()
+            || !matches!(access["permissions"].as_array().map(Vec::as_slice),
+            Some([p]) if p["type"] == "user" && p["role"] == "owner" && p["id"] == owner_id)
+        {
+            return Err("Drive did not confirm only you have access");
+        }
+        let history = self
+            .check_json(&format!(
+                "{base}/revisions?pageSize=1000&fields=nextPageToken,revisions(published)"
+            ))
+            .await
+            .map_err(|_| "Drive could not verify publication")?;
+        if history.get("nextPageToken").is_some()
+            || !history["revisions"]
+                .as_array()
+                .is_some_and(|rs| !rs.is_empty() && rs.iter().all(|r| r["published"] == false))
+        {
+            return Err("The document is published or publication is unknown");
+        }
+        Ok(())
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 512
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 pub struct DocsClient {
+    #[cfg(test)]
+    pub(super) fake: Option<std::sync::Mutex<FakeDrive>>,
     manager: crate::token::TokenManager,
 }
 
 impl DocsClient {
     pub fn new(manager: crate::token::TokenManager) -> Self {
-        Self { manager }
+        Self {
+            manager,
+            #[cfg(test)]
+            fake: None,
+        }
     }
 
     async fn get_json(&self, url: &str) -> Result<serde_json::Value, MailError> {
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            return fake.lock().unwrap().get(url);
+        }
         let token = self
             .manager
             .access_token()
@@ -574,27 +731,72 @@ impl DocsClient {
         serde_json::from_value(json).map_err(|e| MailError::ParseError(e.to_string()))
     }
 
+    async fn check_json(&self, url: &str) -> Result<serde_json::Value, MailError> {
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            return fake.lock().unwrap().get(url);
+        }
+        let token = self
+            .manager
+            .access_token()
+            .await
+            .map_err(|e| MailError::AuthError(e.to_string()))?;
+        let response = crate::http::delivery()
+            .get(url)
+            .bearer_auth(token)
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            return Err(MailError::NotSent("Drive check failed".into()));
+        }
+        Ok(response.json().await?)
+    }
+
     async fn send_json(
         &self,
         method: reqwest::Method,
         url: &str,
         body: serde_json::Value,
     ) -> Result<serde_json::Value, MailError> {
+        self.write_json(method, url, body, false).await
+    }
+
+    async fn write_json(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        body: serde_json::Value,
+        private: bool,
+    ) -> Result<serde_json::Value, MailError> {
         let token = self
             .manager
             .access_token()
             .await
             .map_err(|e| MailError::AuthError(e.to_string()))?;
-        let resp = crate::http::send_with_retry(
-            crate::http::client()
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            return fake.lock().unwrap().post(url, body, private);
+        }
+        let resp = if private {
+            // Never repeat a write under a stale privacy check.
+            crate::http::delivery()
                 .request(method, url)
-                .bearer_auth(&token)
-                .json(&body),
-        )
-        .await?;
+                .bearer_auth(token)
+                .json(&body)
+                .send()
+                .await?
+        } else {
+            crate::http::send_with_retry(
+                crate::http::client()
+                    .request(method, url)
+                    .bearer_auth(token)
+                    .json(&body),
+            )
+            .await?
+        };
         let status = resp.status().as_u16();
         let text = resp.text().await.unwrap_or_default();
-        if status >= 400 {
+        if status >= 400 || (private && !(200..300).contains(&status)) {
             // The scope's own narrowness shows up here as a 404, not a 403:
             // a file outside the grant does not exist as far as this token is
             // concerned. Saying so beats leaving the model to conclude the
@@ -674,6 +876,15 @@ impl DocsClient {
 
     /// Append text at the end of a document.
     pub async fn append_text(&self, id: &str, text: &str) -> Result<(), MailError> {
+        self.append(id, text, false).await
+    }
+
+    pub(super) async fn append(
+        &self,
+        id: &str,
+        text: &str,
+        private: bool,
+    ) -> Result<(), MailError> {
         // `endOfSegmentLocation` with an empty segment id means "end of body",
         // which avoids reading the document just to learn its length — and
         // avoids the race where it changed between the read and the write.
@@ -682,10 +893,11 @@ impl DocsClient {
                 "insertText": {"endOfSegmentLocation": {}, "text": text}
             }]
         });
-        self.send_json(
+        self.write_json(
             reqwest::Method::POST,
             &format!("{DOCS_API}/documents/{id}:batchUpdate"),
             body,
+            private,
         )
         .await?;
         Ok(())
@@ -702,6 +914,17 @@ impl DocsClient {
         replace: &str,
         match_case: bool,
     ) -> Result<i64, MailError> {
+        self.replace(id, find, replace, match_case, false).await
+    }
+
+    pub(super) async fn replace(
+        &self,
+        id: &str,
+        find: &str,
+        replace: &str,
+        match_case: bool,
+        private: bool,
+    ) -> Result<i64, MailError> {
         let body = serde_json::json!({
             "requests": [{
                 "replaceAllText": {
@@ -711,10 +934,11 @@ impl DocsClient {
             }]
         });
         let json = self
-            .send_json(
+            .write_json(
                 reqwest::Method::POST,
                 &format!("{DOCS_API}/documents/{id}:batchUpdate"),
                 body,
+                private,
             )
             .await?;
         Ok(json["replies"][0]["replaceAllText"]["occurrencesChanged"]
@@ -1300,5 +1524,46 @@ mod tests {
         assert_eq!(kind_of(MIME_SLIDES), "slides");
         assert_eq!(kind_of(MIME_FOLDER), "folder");
         assert_eq!(kind_of("application/pdf"), "file");
+    }
+}
+
+// Script only the HTTP boundary, as in graph_mail. An unexpected read
+// cannot reach Google and every attempted write remains observable.
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct FakeDrive {
+    pub reads: std::collections::VecDeque<(&'static str, serde_json::Value)>,
+    pub writes: Vec<(String, serde_json::Value)>,
+    /// Per write: sent once, with no retry under an old privacy check.
+    pub sent_once: Vec<bool>,
+}
+
+#[cfg(test)]
+impl FakeDrive {
+    fn get(&mut self, url: &str) -> Result<serde_json::Value, MailError> {
+        let (part, response) = self.reads.pop_front().expect("unexpected Drive read");
+        assert!(url.contains(part), "{url}");
+        if response.is_null() {
+            return Err(MailError::ApiError {
+                status: 403,
+                message: "forbidden\nprivate details".into(),
+            });
+        }
+        Ok(response)
+    }
+
+    fn post(
+        &mut self,
+        url: &str,
+        body: serde_json::Value,
+        private: bool,
+    ) -> Result<serde_json::Value, MailError> {
+        self.sent_once.push(private);
+        self.writes.push((url.into(), body));
+        Ok(if url.ends_with("/documents") {
+            serde_json::json!({"documentId":"doc-fixture-1234567890"})
+        } else {
+            serde_json::json!({"replies":[{"replaceAllText":{"occurrencesChanged":1}}]})
+        })
     }
 }

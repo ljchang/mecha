@@ -65,6 +65,17 @@ export function fillRequest(detail, name, value) {
   return post(detail, 'edit', {args});
 }
 
+// /api/asks binds the draft to the task run. A session alone can span tasks.
+export function reviewTask(items, id) {
+  return items?.find(a => a.source === 'draft' && a.id === id && a.task && a.name) ?? null;
+}
+
+export function documentOrigin(detail, wanted, from) {
+  if (!from || !wanted || detail?.id !== wanted || !docEdit(detail.tool, detail.args)) return null;
+  const view = from.split('/')[0];
+  return ['mail', 'drafts'].includes(view) ? null : view;
+}
+
 export function draftCard(detail, read = null, accepted = []) {
   // The taint warning sits above everything: it is the one thing that
   // changes how the rest should be read. Outside text alone matters here,
@@ -96,7 +107,12 @@ export function draftCard(detail, read = null, accepted = []) {
   const carried = carriedFiles(tool, args);
   // A forward sends the message its files come from, not the newest one.
   const answered = !readThread ? null : isForward ? forwardedMessage(readThread, args) : answeredMessage(readThread, args);
-  const otherSources = (detail.sources ?? []).filter((x) => x !== readThread?.source);
+  const doc = docEdit(tool, args);
+  const warningText = doc
+    ? 'Written after reading outside content. Check the new text is what you want.'
+    : 'Written after reading outside content. Check the recipients, links and times are yours.';
+  const otherSources = (detail.sources ?? []).filter((x) => x !== readThread?.source &&
+    !(doc && ['docs_create','sheets_create'].includes(toolSuffix(x.tool))));
   // A reply's sender is the thread's account, looked up at send time; say so
   // when the draft does not name one itself.
   const fromThread = thread && !mailHeaders.some(([k]) => k === 'account') ? thread.account : null;
@@ -104,7 +120,7 @@ export function draftCard(detail, read = null, accepted = []) {
   // from the thread it read, a sender only from a verified read.
   const summary = rowSummary(detail);
   const replyingTo = !headers.some(([k]) => k === 'to') && summary?.who;
-  const title = asEvent
+  const title = doc ? 'Edit ' + (detail.document_name?.trim() || 'a document') : asEvent
     ? (args.title ?? detail.headline)
     : // A forward's own headline is its recipients (`to` is its only
       // header), so the forwarded subject, when the run read the thread,
@@ -112,7 +128,6 @@ export function draftCard(detail, read = null, accepted = []) {
       (isForward && thread?.subject ? forwardSubject(thread.subject) : null) ||
       detail.headline || summary?.subject || replySubject(thread?.subject);
   const invited = attendeesOf(args);
-  const doc = docEdit(tool, args);
   const unshown = asEvent
     ? [...headers, ...other].filter(([k]) => !EVENT_CARD_KEYS.includes(k))
     : other.filter(shown)
@@ -155,7 +170,7 @@ export function draftCard(detail, read = null, accepted = []) {
   );
 
   return {
-    blanks, extras, missing, unattached, warning, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
+    blanks, extras, missing, unattached, warning, warningText, kind, asEvent, args, mailHeaders, restHeaders, replyAll, failWhy, readThread,
     answered, otherSources, fromThread, replyingTo, isForward, forwarded, carried, title, invited, doc,
     unshown, exact, approveLabel, canEdit, canDiscard: pending, send, sendRefusal,
     canAttach: pending && takesFiles(tool), unpinned: unpinnedFiles(tool, args),

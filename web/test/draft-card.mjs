@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { ROUTES } from '../src/demo/index.js';
 import { heldEntry, saveRecipientsRequest } from '../src/lib/reply-recipients.js';
 import { placeDrafts } from '../src/lib/chat-drafts.js';
-import { fillRequest, draftCard, discardRequest, editRequest, attachRequest, reconcileRequest } from '../src/lib/draft-card.js';
+import { reviewTask, documentOrigin, fillRequest, draftCard, discardRequest, editRequest, attachRequest, reconcileRequest } from '../src/lib/draft-card.js';
 
 const source = (file) => readFileSync(new URL('../src/lib/' + file, import.meta.url), 'utf8');
 let passed = 0;
@@ -188,5 +188,47 @@ check('an owner fill replaces the named blank in both fields without interpretin
   assert.equal(args.subject,'To $&');
   assert.equal(args.body_markdown,'Ask $&');
   assert.ok(draftCard({...d,args},read).send);
+});
+
+const file_id = 'doc_fixture_123456789012345';
+const doc = { id: 'edit', tool: 'docs__docs_replace', status: 'pending', headline: 'OLD',
+  args: { file_id, find: 'sky', replace: 'sea' }, taint: { untrusted: true },
+  sources: ['docs_create','docs_read','comments','mail_get_thread'].map(tool => ({tool, text:'Other words'})) };
+check('a document has a name or a plain fallback, and keeps outside reads', () => {
+  const card = draftCard({...doc, document_name:'Tide notes'});
+  assert.equal(card.title,'Edit Tide notes');
+  assert.equal(draftCard(doc).title,'Edit a document');
+  assert.equal(card.warningText,'Written after reading outside content. Check the new text is what you want.');
+  assert.equal(draftCard(reply).warningText,'Written after reading outside content. Check the recipients, links and times are yours.');
+  assert.deepEqual(card.otherSources,doc.sources.slice(1));
+  assert.equal(card.doc.matchCase,true);
+  assert.deepEqual(JSON.parse(card.exact), doc.args);
+});
+check('a long replacement shows changed words in place without losing whitespace', () => {
+  const find = 'Along the old ridge the moon glows.\nOver the valley the stars rise slowly.';
+  const replace = find.replace('old','new').replace('slowly','quickly');
+  const {changes} = draftCard({...doc,args:{file_id,find,replace}}).doc;
+  for (const [field, text] of [['before',find],['after',replace]]) {
+    assert.equal(changes.map(c => c.same ?? c[field]).join(''),text);
+  }
+  assert.deepEqual(changes.filter(c => !c.same).map(c => c.before), ['old','slowly']);
+});
+check('appends and sheet edits open the right file and keep literal text', () => {
+  const append = draftCard({...doc,tool:'docs_append',args:{file_id,text:'**sky**'}});
+  const sheet = draftCard({...doc,tool:'sheets_write',args:{file_id,range:'A1',values:[['=1+1']]}});
+  assert.equal(append.doc.text,'**sky**');
+  assert.ok(append.doc.url.endsWith('/document/d/'+file_id+'/edit'));
+  assert.equal(sheet.doc.values[0][0],'=1+1');
+  assert.ok(sheet.doc.url.endsWith('/spreadsheets/d/'+file_id+'/edit'));
+});
+check('a task link belongs to the exact draft and the tab follows the entry route', () => {
+  const task = {source:'draft',id:'edit',task:'t1',name:'Plan the crossing'};
+  const asks = [{...task,id:'other'},task];
+  assert.equal(reviewTask(asks,'edit'), task);
+  assert.equal(reviewTask(asks,'unknown'), null);
+  assert.equal(documentOrigin(doc,'edit','tasks/waiting'),'tasks');
+  assert.equal(documentOrigin(doc,'edit','mail/drafts'),null);
+  assert.equal(documentOrigin(doc,null,'tasks'),null);
+  assert.equal(documentOrigin(reply,reply.id,'tasks'),null);
 });
 console.log(`\n${passed} passed, 0 failed`);

@@ -1781,6 +1781,7 @@ const CARD_BODY_CHARS: usize = 2_000;
 const CARD_VALUE_CHARS: usize = 400;
 
 fn clip_to(text: String, max: usize) -> String {
+    let text = mecha_core::session::redact_edit_keys(&text).into_owned();
     if text.chars().count() <= max {
         return text;
     }
@@ -1796,6 +1797,7 @@ fn clip_to(text: String, max: usize) -> String {
 /// is two renderings that drift.
 pub(super) fn clip_args(input: &serde_json::Value) -> String {
     let pretty = serde_json::to_string_pretty(input).unwrap_or_else(|_| input.to_string());
+    let pretty = mecha_core::session::redact_edit_keys(&pretty).into_owned();
     if pretty.chars().count() > 2000 {
         let cut: String = pretty.chars().take(2000).collect();
         format!("{cut}\n… (truncated — the full call is in the session record)")
@@ -2374,6 +2376,7 @@ pub enum Entry {
 /// 1,500 chars is a screenful on a phone: enough to see what came back,
 /// small enough that a transcript of forty calls stays a page, not a dump.
 pub(super) fn result_preview(content: &str) -> String {
+    let content = mecha_core::session::redact_edit_keys(content);
     const CAP: usize = 1_500;
     if content.chars().count() <= CAP {
         return content.to_string();
@@ -8124,6 +8127,16 @@ pub async fn sessions(State(state): Chat) -> axum::response::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn private_revision_keys_stay_out_of_card_fields_and_previews() {
+        let key = "mecha_edit_0123456789abcdef0123456789abcdef";
+        let args = serde_json::json!({"edit_key":key,"text":"Hello"});
+        let shown = serde_json::to_string(&super::WireDraft::of(&args)).unwrap();
+        assert!(!shown.contains(key) && shown.contains("Hello"));
+        assert!(!super::clip_args(&args).contains(key));
+        assert!(!super::result_preview(&format!("created notes\nedit_key: {key}")).contains(key));
+    }
+
     #[test]
     fn serve_dynamic_goals_reaches_web_setup_without_other_global_options() {
         use clap::Parser;

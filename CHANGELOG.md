@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   choices to mecha. Code results for datetime programs name UTC, and date
   waits show their time zone on the task card.
 
+- A conversation can now correct a Doc it just created with `docs_revise`
+  when Drive confirms it is private and your rules allow it. Held document
+  edits show the change in place and link back to the task when available.
+
 - **Work notes now read the middle of long chats.** The nightly writer
   resumes between windows and rereads chats the earlier writer cut short.
   Decisions allow typographic differences in owner quotes. Notes on tool

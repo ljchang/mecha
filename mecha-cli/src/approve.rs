@@ -158,7 +158,7 @@ fn summarize_to(tool: &str, input: &Value, max: usize) -> String {
         serde_json::to_string(input).unwrap_or_default()
     });
 
-    let flat = text.replace('\n', " ");
+    let flat = mecha_core::session::redact_edit_keys(&text).replace('\n', " ");
     if flat.chars().count() > max {
         format!("{}…", flat.chars().take(max).collect::<String>())
     } else {

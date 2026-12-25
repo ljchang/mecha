@@ -15,6 +15,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// The raw conversation needs the bearer key to resume. Search, displays
+/// and exports must never pass it to another conversation. Match the token
+/// itself so this also covers quoted results, JSON arguments and rewrites.
+pub fn redact_edit_keys(text: &str) -> std::borrow::Cow<'_, str> {
+    static KEY: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"mecha_edit_[0-9a-f]{32}").unwrap());
+    KEY.replace_all(text, "[private key hidden]")
+}
+
 /// Retain a fully decoded discriminator when later payload parsing fails.
 /// A torn discriminator itself is not recognized. No raw substring can
 /// mistake quoted content for authority or miss JSON Unicode escapes.
@@ -3320,6 +3329,10 @@ impl Session {
             let Some(line) = raw.lines().next().filter(|l| !l.trim().is_empty()) else {
                 continue;
             };
+            // Line by line, after the offset is taken: hiding a key shortens
+            // the text, and a reader resumes at a byte of the raw file.
+            let line = redact_edit_keys(line);
+            let line = line.as_ref();
             match serde_json::from_str::<Record>(line).or_else(|e| lenient_record(line).ok_or(e)) {
                 Ok(Record::Message(m)) => {
                     last_role = Some(m.role);

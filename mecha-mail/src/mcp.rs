@@ -385,9 +385,9 @@ fn is_private_write_claim(tool: &Value) -> bool {
 ///
 /// These tools execute instead of staging, because nothing marks them
 /// `openWorldHint` (`docs/PROVENANCE-DESIGN.md` §2). The input schema is
-/// therefore the whole guard: the outbox's "exact arguments, one click away"
+/// therefore part of the guard: the outbox's "exact arguments, one click away"
 /// review no longer applies. The schema must name nobody, and must not point
-/// at anything that already exists — a `file_id` could name a document
+/// directly at anything that already exists — a `file_id` could name a document
 /// someone else can already read, and a `folder_id` could put the new one in
 /// a shared folder. Writing into either is a publish. A private write says
 /// `openWorldHint: false` outright, so the label reads as a decision.
@@ -458,6 +458,9 @@ fn check_private_write_schemas(tools: &[Value], names: &[&str]) {
                 "timezone",
                 "account",
             ],
+            // Only creation issues this capability. The caller cannot name
+            // a file and Drive must still confirm owner-only access on use.
+            "docs_revise" => &["edit_key", "text", "find", "replace", "match_case"],
             _ => &["title", "body"],
         }
     }

@@ -1485,8 +1485,8 @@ pub fn mcp_wiring(f: Feature) -> Option<McpWiring> {
             embedder_env: false,
             destructive: false,
             // Writing into a document a third party can read is a send
-            // (`documents.md`): the three verbs that write into an existing
-            // file stage for review (review of #669).
+            // (`documents.md`): the three edits by file id
+            // stage for review (review of #669).
             outbox: &[
                 "docs__docs_append",
                 "docs__docs_replace",
