@@ -893,6 +893,20 @@ export const taskOffers = {
   'reach-someone': 'mecha can find the contact details or draft the message for you to send.',
 };
 
+export const projects = [
+  { node_id: 'p-lamp', name: 'Lamp order', rank: 1 },
+  { node_id: 'p-tiles', name: 'Mosaic supplies', layout: 'checklist' },
+  { node_id: 'p-room', name: 'Room booking' },
+  { node_id: 'p-fins', name: 'Paper gliders', last_activity_at: new Date(Date.now() - 45 * 86400000).toISOString() },
+].map((p, i) => ({ status: 'active', node_type: 'project', layout: 'list', rank: null,
+  position: i + 1, last_activity_at: new Date().toISOString(), ...p }));
+
+export function projectFields(id) {
+  const p = projects.find(p => p.node_id === id);
+  return { project: p?.name ?? null, project_id: id || null, project_listed: !!p,
+    project_position: p?.position ?? null, project_layout: p?.layout ?? null };
+}
+
 export const tasks = {
   items: [
     {
@@ -951,17 +965,17 @@ export const tasks = {
       run: null,
     },
     {
-      id: 'tsk-3402', name: 'Which form does the lamp order need?', status: 'next',
+      id: 'tsk-3408', ...projectFields('p-lamp'), name: 'Which form does the lamp order need?', status: 'next',
       shape: 'look-up', lane: 'mecha', offer: taskOffers['look-up'],
       notes: null, now: false, session: null, waiting_on: null,
     },
     {
-      id: 'tsk-3404', name: 'Draft the crate inventory note for the lamp order', status: 'next',
+      id: 'tsk-3404', ...projectFields('p-lamp'), name: 'Draft the crate inventory note for the lamp order', status: 'next',
       shape: 'assemble-and-draft', lane: 'shared', offer: taskOffers['assemble-and-draft'],
       notes: null, now: false, session: null, waiting_on: null,
     },
     {
-      id: 'tsk-3403', name: 'Ask about the lamp order', status: 'next',
+      id: 'tsk-3403', ...projectFields('p-lamp'), name: 'Ask about the lamp order', status: 'next',
       shape: 'reach-someone', lane: 'shared', offer: taskOffers['reach-someone'],
       notes: null, now: false, session: null, waiting_on: null,
     },
@@ -1060,6 +1074,10 @@ export const tasks = {
         then: 'Compare the count with the last label order.', taint: { private: false, untrusted: false },
       },
     },
+    { id: 'tsk-tiles', name: 'Blue tiles', status: 'next', ...projectFields('p-tiles') },
+    { id: 'tsk-grout', name: 'Grout', status: 'done', ...projectFields('p-tiles') },
+    { id: 'tsk-glue', name: 'Try a new wing fold', status: 'next', ...projectFields('p-fins') },
+    { id: 'tsk-linen', name: 'Sort the linen samples', status: 'inbox', parked_at: new Date(Date.now() - 120 * 60000).toISOString() },
   ],
 };
 

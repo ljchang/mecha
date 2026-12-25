@@ -2,26 +2,28 @@
   import { onDestroy } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { SvelteSet } from 'svelte/reactivity';
-  import Dictate from './Dictate.svelte';
+  import TaskForm from './TaskForm.svelte';
+  import ProjectName from './ProjectName.svelte';
+  import AskRow from './AskRow.svelte';
+  import { checklist, revealTask, sections, readFolds, writeFolds, pendingRows, taskChanges, heldProjects } from './projects.js';
   import { features } from './features.svelte.js';
   import { featureOff, opens } from './features.js';
   import { isActionable, isJob, placeMove } from './home-view.js';
   import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
-  import { boardColumns, cachedPlan, captureDue, capturesTask, closed, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView, waitOf } from './task-view.js';
+  import { boardColumns, cachedPlan, capturesTask, closed, commentAction, filterTasks, orderTasks, running, taskRoute, taskTitle, taskView, waitOf } from './task-view.js';
   import TaskControls from './TaskControls.svelte';
   import TaskBoard from './TaskBoard.svelte';
   import TaskCard from './TaskCard.svelte';
   import { handedLine, notRunningLine, takeBoardNote } from './job-handoff.js';
   import Results from './Results.svelte';
   import { chatHref, PLAN_VIEW, watchTaskPlans } from './question-resume.js';
-  import { askGaps, questionsOf, readAsks } from './asks.js';
-  import { questionActions, questionState, RESUME_GRACE_POLLS, startTask, steerTask, stopTask, writeTask } from './run-actions.js';
+  import { askKey, askGaps, questionsOf, readAsks } from './asks.js';
+  import { post, questionActions, questionState, RESUME_GRACE_POLLS, startTask, steerTask, stopTask, writeTask } from './run-actions.js';
   import RunQuestion from './RunQuestion.svelte';
-  // The GTD board, over `mecha tasks …` — which reaches the graph's own
-  // store through its MCP surface. Nothing here confirms: every status is
-  // one tap from where it was, and the tool surface has no delete.
+  // The graph owns the board. Only the pending change and form drafts
+  // live here so reloading always picks up edits from other surfaces.
   let data = $state(null);
   let error = $state(null);
   // The appraisal of the task just closed, when there was one (S8).
@@ -31,15 +33,108 @@
   // copied into state: App does not remount this component on a hash change
   // (Review.svelte records the trap), and every view chip navigates.
   // `scope` splits the board between the merged tab's two halves (owner's
-  // ruling, 2026-12-01): `todo` opens on your own tasks, `jobs` the delegated runs
+  // ruling, 2026-12-01): `todo` opens on projects, `jobs` the delegated runs
   // still open (`isJob`) and the questions runs asked (Work.svelte).
   let { initial = null, navigate = () => {}, scope = 'todo' } = $props();
   let selected = $state(null);
   let preferredQuestion = $state(null);
-  let adding = $state(false);
-  let addName = $state('');
-  let addDue = $state('');
-  let addContext = $state('');
+  let form = $state(null);
+  let naming = $state(false);
+  let projects = $state(null);
+  let projectWarning = $state('');
+  let folds = $state(readFolds());
+  let openAsk = $state(null);
+  const grouped = $derived(todo && projects !== null);
+  const whose = $derived(view.whoseChosen ? view.whose : 'both');
+  const listings = $derived(projects?.map(p => heldTask?.path === 'projects/archive' && heldTask.body.id === p.node_id
+    ? { ...p, status: 'archived' } : p));
+  function fold(key) {
+    folds[key] = !folds[key];
+    writeFolds(folds);
+  }
+
+  function newTask(p) {
+    form = { project_id: p?.node_id };
+  }
+
+  function created(p) {
+    projects = [p, ...(projects ?? []).filter(other => other.node_id !== p.node_id)];
+    load();
+  }
+
+  async function capture(fields) {
+    const answer = await post('/api/tasks/add', fields);
+    if (answer?.warning) arrived = { warn: true, text: answer.warning };
+    if (answer?.run) handed = handedLine(fields.name, answer.run);
+    generation++;
+    await load();
+    if (fields.lane != null || !projects) watch();
+  }
+
+  async function quick(name, project) {
+    try {
+      await capture({ name, project });
+      return true;
+    } catch (e) {
+      arrived = { warn: true, text: e.message };
+      return false;
+    }
+  }
+
+  async function saveForm(fields) {
+    if (!form.id) {
+      if (!fields.notes) delete fields.notes;
+      await capture(fields);
+    } else {
+      const t = form;
+      const { name, lane, project, ...rest } = taskChanges(t, fields);
+      const destination = projects?.find(p => p.node_id === project);
+      if (project && !destination) throw new Error('That project is unavailable. Choose another project.');
+      // Changing lanes on an existing task must never call Start.
+      if (Object.keys(rest).length) {
+        await writeTask(t.id, rest);
+        if ('notes' in rest) delete notes[t.id];
+      }
+      if (name) await post('/api/tasks/rename', { id: t.id, name });
+      if (lane) await writeTask(t.id, { lane });
+      generation++;
+      await load();
+      if (project !== undefined) file(t, destination);
+    }
+    form = null;
+  }
+
+  function holdCommand(command) {
+    if (heldTask) commitHeldTask();
+    heldTask = { ...command, timer: setTimeout(commitHeldTask, HOLD_MS) };
+  }
+
+  function file(t, p) {
+    if ((t.project_id ?? null) === (p?.node_id ?? null)) {
+      if (t.parked_at) bringBack(t);
+      return;
+    }
+    holdCommand({ path: 'project', body: { task: t.id, project: p?.node_id ?? '' }, id: t.id,
+      bringBack: !!t.parked_at, message: p ? 'Moved to ' + p.name : 'Moved out of its project' });
+  }
+
+  function bringBack(t) {
+    holdCommand({ path: 'bring-back', body: { task: t.id }, id: t.id, message: 'Brought back from Someday' });
+  }
+
+  async function editProject(verb, p, fields) {
+    if (verb === 'archive') {
+      holdCommand({ path: 'projects/archive', body: { id: p.node_id }, message: 'Archived. Its tasks are kept.' });
+      return;
+    }
+    try {
+      if (verb !== 'refresh') await post('/api/tasks/projects/' + verb, { id: p.node_id, ...fields });
+      generation++;
+      await load();
+    } catch (e) {
+      arrived = { warn: true, text: e.message };
+    }
+  }
   let busy = $state(false);
 
   // While an order is being written, the run watcher's 5 s poll must not
@@ -52,7 +147,8 @@
   async function load({ poll = false, planId } = {}) {
     const before = generation;
     try {
-      const res = await fetch('/api/tasks');
+      const withProjects = todo;
+      const res = await fetch(withProjects ? '/api/tasks?projects=true' : '/api/tasks');
       if (!res.ok) {
         // Results is also the landing for #review with the board off.
         // Its runs and questions still load even when this read refuses.
@@ -60,8 +156,25 @@
         throw new Error(featureOff(res.status, text) ? 'The task board is off.' : text);
       }
       const next = await res.json();
+      let list = null, warning = '', failed = false;
+      if (withProjects) {
+        if (next.projects_supported === false) warning = 'Update mecha-graph to use projects.';
+        else {
+          try {
+            const response = await fetch('/api/tasks/projects');
+            if (!response.ok) throw new Error();
+            list = await response.json();
+            if (!Array.isArray(list)) throw new Error();
+          } catch {
+            failed = true;
+          }
+        }
+      }
       // A poll started before a note or flag save may still hold its old value.
       if (poll && (ordering || before !== generation)) return;
+      const listed = heldProjects(projects, list, failed);
+      projects = listed.projects;
+      projectWarning = listed.warning ?? warning;
       data = next;
       error = null;
     } catch (e) {
@@ -74,7 +187,8 @@
       if (task) {
         // A task can have moved since the run parked.
         const list = filters.find(([, matches]) => matches(task))?.[0] ?? 'waiting';
-        if (filter !== list) change({ list, whose: 'both' }, true);
+        if (grouped) folds = revealTask(task, projects, folds);
+        else if (filter !== list) change({ list, whose: 'both' }, true);
         preferredQuestion = q?.id ?? null;
         selected = task.id;
         cursor = { id: task.id, index: 0 };
@@ -230,30 +344,37 @@
     // Bare #tasks is Home's own Next list. The board starts with both
     // owners until the reader has chosen whose tasks to see.
     if (patch.whose) next.whoseChosen = true;
-    if (!next.board && next.whose === 'mecha' && (patch.whose || patch.board === false)) next.list = 'waiting';
+    if (!grouped && !next.board && next.whose === 'mecha' && (patch.whose || patch.board === false)) next.list = 'waiting';
     navigate(taskRoute(next), { replace });
   }
   const planView = $derived(initial === PLAN_VIEW);
   $effect(() => {
+    scope;
     if (planView) return watchTaskPlans((planId) => load({ planId }));
     load();
   });
-  const visible = $derived((data?.items ?? []).filter((t) => t.id !== heldTask?.id && !closing.has(t.id)));
+  const visible = $derived(pendingRows(data?.items ?? [], heldTask, projects ?? []).filter(t => !closing.has(t.id) && (grouped || !t.parked_at)));
   const filtered = $derived(filterTasks(visible, view));
-  const columns = $derived(boardColumns(filtered, view.order));
+  const columns = $derived(grouped ? sections(listings, visible, { folds, whose, board })
+    : boardColumns(filtered, view.order).map(c => ({ ...c, key: c.status, open: true })));
+  function siblings(t) {
+    if (!grouped) return tasks;
+    const group = columns.find(c => c.filing && c.rows.some(row => row.id === t.id));
+    return group?.rows.filter(row => !closed(row)) ?? [];
+  }
   function listFor(name) {
     const pred = filters.find(([n]) => n === name)[1];
     return filtered.filter(pred);
   }
   const tasks = $derived.by(() => {
     if (!todo) return filter === JOBS ? visible.filter(isJob) : [];
-    if (board) return columns.flatMap((c) => c.rows);
+    if (board || grouped) return columns.flatMap((c) => c.rows);
     const rows = listFor(filter);
     return filter === 'done' ? rows : orderTasks(rows, view.order);
   });
   // Renumber only a full list. A filtered subset would overwrite the
   // positions of tasks hidden by Now or mix them with delegated work.
-  const canOrder = $derived(todo && !board && filter !== 'done' && !view.now && view.whose === 'mine');
+  const canOrder = $derived(todo && !board && !data?.truncated && (grouped ? whose === 'both' : filter !== 'done' && !view.now && view.whose === 'mine'));
 
   // ---- manual order: drag, or ⌥↑ / ⌥↓ ----
   //
@@ -266,8 +387,15 @@
   let dropBefore = $state(null); // the row index the drop would land before
   async function reorder(id, to) {
     if (!canOrder) return;
-    const { order, moves } = placeMove(tasks, id, to);
+    const row = tasks.find(t => t.id === id);
+    if (!row) return;
+    const { order, moves } = placeMove(siblings(row), id, to);
     if (!moves.length) return;
+    if (grouped) {
+      holdCommand({ moves, message: 'Moved ' + taskTitle(row).title });
+      cursor = { id, index: 0 };
+      return;
+    }
     const at = new Map(moves.map((m) => [m.task, m.position]));
     // Shown at once: the board answers in a moment, the hand has moved on.
     for (const t of data?.items ?? []) if (at.has(t.id)) t.position = at.get(t.id);
@@ -279,6 +407,9 @@
     if (ordering === 0) sortBeforeOrdering = view.order;
     change({ order: 'mine' }, true);
     pointAt(order.findIndex((t) => t.id === id));
+    await writeOrder(moves);
+  }
+  async function writeOrder(moves) {
     ordering += 1;
     // One save at a time, in the order they were made: each batch is the
     // order on screen when it was made, so applying them in sequence ends on
@@ -311,6 +442,7 @@
     try {
       await save;
       ordering -= 1;
+      if (grouped) await load();
     } catch (e) {
       ordering -= 1;
       // Reload first, then say why: `load` clears `error` on success, so the
@@ -368,6 +500,7 @@
     // Stop the run first — the card's own *stop* — then rule on it.
     // A stalled run is already gone, and moving its task is the remedy the
     // card names — so it is not refused (found in review of #934).
+    if (t.parked_at) return;
     if (running(t) || starting === t.id) {
       // Its own line, not `closureNote`: the hold banner shadows that, and a
       // reload clears it — a refused press must always say so (found in
@@ -378,13 +511,12 @@
       return;
     }
     delete problems[t.id];
-    if (t.reply_owed && status === 'done') {
+    if (!grouped && t.reply_owed && status === 'done') {
       setStatus(t.id, status);
       return;
     }
-    if (heldTask) commitHeldTask();
-    heldTask = { id: t.id, name: taskTitle(t).title, status, timer: setTimeout(commitHeldTask, HOLD_MS) };
-    if (selected === t.id) selected = null;
+    holdCommand({ id: t.id, name: taskTitle(t).title, status, tick: grouped && checklist(t) && status !== 'dropped' });
+    if (selected === t.id && !(t.reply_owed && status === 'done')) selected = null;
   }
   // Past the hold and on its way: still hidden until the reload that
   // `setStatus` ends with, or the row comes back for a round trip with its
@@ -394,10 +526,41 @@
     const h = heldTask;
     if (!h) return;
     clearTimeout(h.timer);
-    closing.add(h.id);
     heldTask = null;
+    if (h.moves) {
+      data.items = pendingRows(data.items, h, projects);
+      return writeOrder(h.moves);
+    }
+    if (h.path) {
+      if (h.id) data.items = pendingRows(data.items, h, projects ?? []);
+      else if (projects) projects = projects.map(p => p.node_id === h.body.id ? { ...p, status: 'archived' } : p);
+      ordering++;
+      try {
+        await post('/api/tasks/' + h.path, h.body, true);
+        if (h.bringBack) {
+          try {
+            await post('/api/tasks/bring-back', { task: h.id }, true);
+          } catch (e) {
+            arrived = { warn: true, text: 'Project saved. Could not bring this task back from Someday. ' + e.message };
+          }
+        }
+      } catch (e) {
+        arrived = { warn: true, text: e.message };
+      } finally {
+        ordering--;
+        generation++;
+        await load();
+      }
+      return;
+    }
+    if (h.tick) data.items = pendingRows(data.items, h, projects);
+    else closing.add(h.id);
     try {
       await setStatus(h.id, h.status);
+      if (h.tick && problems[h.id]) {
+        arrived = { warn: true, text: problems[h.id] };
+        await load();
+      }
     } finally {
       closing.delete(h.id);
     }
@@ -421,7 +584,11 @@
     if (!h) return;
     clearTimeout(h.timer);
     heldTask = null;
-    writeTask(h.id, { status: h.status }, true).catch(() => {});
+    if (h.moves) post('/api/tasks/order', { moves: h.moves }, true).catch(() => {});
+    else if (h.path) {
+      post('/api/tasks/' + h.path, h.body, true).catch(() => {});
+      if (h.bringBack) post('/api/tasks/bring-back', { task: h.id }, true).catch(() => {});
+    } else writeTask(h.id, { status: h.status }, true).catch(() => {});
   }
   $effect(() => {
     window.addEventListener('pagehide', flushOnLeave);
@@ -432,14 +599,14 @@
     // click on the sheet takes the focus off it) must not reach the board,
     // where `a` or ⌫ would close a task hidden behind the scrim (found in
     // review of #934; the Outbox and the desk gate their modes the same way).
-    if (adding) return sheetKey(e);
+    if (form || e.defaultPrevented) return;
     const tg = e.target;
     const typing = tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable);
     // `n` opens capture wherever the + button is shown. ⌘N is bound too, but
     // a browser keeps it for a new window and rarely hands it to the page.
     if (todo && capturesTask(e, !!typing)) {
       e.preventDefault();
-      adding = true;
+      newTask();
       return;
     }
     if (typing) return;
@@ -447,9 +614,8 @@
       e.preventDefault();
       return;
     }
-    // ↵ on a focused control is that control's — except a card's own header,
-    // which keeps focus after a click and must not swallow the board's ↵.
-    if ((e.key === 'Enter' || e.key === ' ') && tg?.closest?.('button, a, select, label') && !tg.closest('.cardhead')) return;
+    // Grouped rows open on Enter. The older list keeps its done shortcut.
+    if ((e.key === 'Enter' || e.key === ' ') && tg?.closest?.('button, a, select, label') && (grouped || !tg.closest('.cardhead'))) return;
     // ⌥↑ / ⌥↓ carry the task under the cursor up or down — the keyboard's
     // drag, on the keys editors use to move a line. Not ⇧J/⇧K: ⇧J already
     // extends the selection on the mail desk, and Ctrl+⇧J is a browser's
@@ -458,8 +624,9 @@
     if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && canOrder && tasks[cursorAt]) {
       e.preventDefault();
       if (e.repeat) return;
-      const to = cursorAt + (e.key === 'ArrowDown' ? 1 : -1);
-      if (to >= 0 && to < tasks.length) reorder(tasks[cursorAt].id, to);
+      const list = siblings(tasks[cursorAt]);
+      const to = list.indexOf(tasks[cursorAt]) + (e.key === 'ArrowDown' ? 1 : -1);
+      if (to >= 0 && to < list.length) reorder(tasks[cursorAt].id, to);
       return;
     }
     const verb = verbOf(e);
@@ -484,7 +651,7 @@
   });
   $effect(() => {
     cursorAt;
-    document.querySelector('.cardwrap.cursor')?.scrollIntoView({ block: 'nearest' });
+    if (!form && (!grouped || cursor)) document.querySelector('.cardwrap.cursor')?.scrollIntoView({ block: 'nearest' });
   });
 
   // **Chat opens the conversation; it does not fire a run off.** (The
@@ -735,92 +902,6 @@
     }
   }
 
-  // **B2 — what the capture says about `when`, as a chip you can dismiss.**
-  //
-  // Parsed in Rust (`capture::find_when`) rather than by a model: a capture
-  // that costs a model call is a capture nobody uses, and a model that
-  // rewrites what you typed is worse than one that does nothing. The name is
-  // sent **verbatim** — Things' side of the one thing the surveyed apps
-  // disagree about — and the token is only ever *reported*.
-  //
-  // `dismissed` is separate from `when` on purpose: dismissing has to survive
-  // the next keystroke, and re-parsing on every input would otherwise put the
-  // chip straight back. It resets when the sentence it was about is gone.
-  let when = $state(null);
-  let whenDismissed = $state(false);
-  let parseSeq = 0;
-
-  async function parseWhen(text) {
-    const seq = ++parseSeq;
-    try {
-      const res = await fetch('/api/tasks/parse', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text }),
-      });
-      if (!res.ok) return;
-      const w = await res.json();
-      // Out-of-order responses would make the chip describe an earlier
-      // sentence. Typing is faster than a round trip.
-      if (seq !== parseSeq) return;
-      if (!w || when?.text !== w?.text) whenDismissed = false;
-      when = w;
-    } catch {
-      // A capture whose date could not be parsed is still a capture. The
-      // chip simply does not appear; nothing blocks on this.
-    }
-  }
-
-  async function add() {
-    if (!addName.trim()) return;
-    busy = true;
-    try {
-      const res = await fetch('/api/tasks/add', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          // Verbatim. The parsed token is not stripped out — the store holds
-          // the owner's own intentions and this is where that is decided.
-          name: addName.trim(),
-          due: captureDue(addDue, when, whenDismissed),
-          context: addContext.trim() || null,
-        }),
-      });
-      if (!res.ok) throw new Error((await res.text()).trim());
-      adding = false;
-      addName = addDue = addContext = '';
-      when = null;
-      whenDismissed = false;
-      await load();
-      // The add returns before the reading. Use the bounded startup watch.
-      watch();
-    } catch (e) {
-      error = String(e?.message ?? e);
-    } finally {
-      busy = false;
-    }
-  }
-
-  // The sheet opens ready to type: the name box takes the focus, ↵ captures
-  // and Esc closes, so `n`, a sentence and ↵ is a whole capture.
-  const focusOnOpen = (node) => node.focus();
-  // A picked tag is no longer offered, so its chip leaves the page and takes
-  // the focus with it. Hand the focus to the tag box, or the next ↵ would
-  // land on the body and capture nothing.
-  let tagBox = $state();
-  const tagChips = $derived(tagChoices(data?.items, addContext));
-  function pickTag(tag) {
-    addContext = tag;
-    tagBox?.focus();
-  }
-  function sheetKey(e) {
-    const act = sheetAction(e, busy);
-    if (!act) return;
-    e.preventDefault();
-    if (act === 'close') adding = false;
-    else add();
-  }
-
   function toggle(t, i) {
     pointAt(i);
     selected = selected === t.id ? null : t.id;
@@ -850,11 +931,14 @@
 
 {#snippet card(t, drag = null)}
   {@const i = places.get(t.id)}
-  <div class="cardwrap" class:cursor={i === cursorAt} role="group" aria-label={taskTitle(t).title}>
-    <TaskCard {t} {board} {drag} open={selected === t.id} toggle={() => toggle(t, i)}
+  {@const list = canOrder ? siblings(t) : []}
+  {@const index = list.indexOf(t)}
+  <div class="cardwrap" class:cursor={i === cursorAt} onfocusin={() => { if (grouped) pointAt(i); }} role="group" aria-label={taskTitle(t).title}>
+    <TaskCard {t} {board} {drag} {grouped} {bringBack}
+      edit={grouped ? (row) => form = { ...row } : null} open={selected === t.id} toggle={() => toggle(t, i)}
       move={(task, status) => { pointAt(i); holdStatus(task, status); }}
-      up={canOrder && i > 0 ? () => reorder(t.id, i - 1) : undefined}
-      down={canOrder && i < tasks.length - 1 ? () => reorder(t.id, i + 1) : undefined}
+      up={index > 0 ? () => reorder(t.id, index - 1) : undefined}
+      down={index >= 0 && index < list.length - 1 ? () => reorder(t.id, index + 1) : undefined}
       {setStatus} {busy} {starting} plan={planFor(t)} questions={questions && questionsFor(t)}
       asks={asks?.items.filter(a => a.task === t.id)} refresh={loadQuestions} {uncertain}
       {actions} {preferredQuestion} review={filter === JOBS} {stopMecha} {askMecha} {runInBackground}
@@ -866,6 +950,7 @@
 {/snippet}
 
 <div class="page">
+  {#if !grouped && (data || !todo)}
   <header class="views">
     {#if filter === JOBS}
       <span class="lede">Runs mecha is working on, has finished, or stopped on a question — <kbd>↵</kbd> accepts a finished one as done, <kbd>⌫</kbd> drops, <kbd>e</kbd> opens.</span>
@@ -882,18 +967,63 @@
       <span class="keyhint"><kbd>n</kbd> new · <kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo{#if canOrder} · drag or <kbd>⌥↑</kbd><kbd>⌥↓</kbd> to reorder{/if}</span>
     {/if}
   </header>
+  {/if}
+  <div class="scroll" class:locked={!!form}>
+    {#if todo}
+      <header class="task-ui">
+        <h1>Tasks</h1>
+        {#if grouped}<button onclick={() => naming = true}>New project</button>{/if}
+        <button class="primary" onclick={() => newTask()}>New task</button>
+      </header>
+      {#if naming && grouped}
+        <div class="task-ui">
+          <ProjectName {projects} choose={p => { naming = false; created(p); }} cancel={() => naming = false} />
+        </div>
+      {/if}
+      {#if projectWarning}<div class="lede">{projectWarning}</div>{/if}
+      {#if grouped && asks?.items.length}
+        <section class="needs task-ui" aria-label="Needs you">
+          <h2>Needs you</h2>
+          {#each asks.items as ask (askKey(ask))}
+            {@const shown = openAsk === askKey(ask)}
+            {@const project = data.items.find(t => t.id === ask.task)?.project}
+            <div class="ask">
+              <button class="bare" aria-expanded={shown} onclick={() => openAsk = shown ? null : askKey(ask)}>
+                <span class="grow"><bdi>{ask.name || ask.schedule || ask.handle || ask.kind || 'Question'}</bdi>
+                  <small>{ask.question?.kind === 'plan' ? 'Plan ready' : ask.source === 'draft' ? 'Draft to release' : ask.question ? 'Question' : ask.kind}{project ? ' · ' + project : ''}</small>
+                </span>
+                {shown ? 'Close' : ask.question?.kind === 'plan' ? 'Read plan' : ask.source === 'draft' ? 'Read draft' : 'Open'}
+              </button>
+              {#if shown}<AskRow {ask} {actions} refresh={loadQuestions} />{/if}
+            </div>
+          {/each}
+        </section>
+      {/if}
+      {#if grouped}
+        <div class="filters task-ui">
+          <div role="group" aria-label="Whose">
+            {#each [['both','All'],['mine','Mine'],['mecha','mecha’s']] as [key, label]}
+              <button aria-pressed={whose === key} onclick={() => change({ whose: key })}>{label}</button>
+            {/each}
+          </div>
+          <div role="group" aria-label="Layout">
+            <button aria-pressed={!board} onclick={() => change({ board: false })}>Projects</button>
+            <button aria-pressed={board} onclick={() => change({ board: true })}>Board</button>
+          </div>
+        </div>
+      {/if}
+    {/if}
 
-  <div class="scroll">
     {#if error}<div class="warnline">{@render hazardGlyph()}<span>{error}</span></div>{/if}
     {#if refusal}<div class="warnline" role="alert">{@render hazardGlyph()}<span>{refusal}</span></div>{/if}
     {#if heldTask}
       <div class="noteline holding pending" role="status">
-        <span class="grow">“{heldTask.name}” → {heldTask.status} in {HOLD_MS / 1000} s</span>
+        <span class="grow">{heldTask.message ?? `“${heldTask.name}” → ${heldTask.status} in ${HOLD_MS / 1000} s`}</span>
         <button class="undo" onclick={undoHeldTask}>Undo <kbd>z</kbd></button>
       </div>
     {:else if closureNote}<div class="noteline">{closureNote}</div>{/if}
     {#if arrived}
-      <div class={arrived.warn ? 'warnline' : 'noteline holding'} role={arrived.warn ? 'alert' : 'status'}>
+      <div class:pending={arrived.warn && !heldTask} class={arrived.warn ? 'warnline' : 'noteline holding'} role={arrived.warn ? 'alert' : 'status'}>
         {#if arrived.warn}{@render hazardGlyph()}{/if}
         <span class="grow">{arrived.text}</span>
         {#if arrived.go}<button class="undo" onclick={() => navigate(arrived.go)}>Autopilot</button>{/if}
@@ -946,8 +1076,9 @@
         {@render questionCard(q, q.task ? `task ${q.task}` : 'asked outside the board')}
       {/each}
     {/if}
-    {#if board}
-      {#if data}<TaskBoard {columns} {card} move={holdStatus} />{/if}
+    {#if grouped || board}
+      {#if data}<TaskBoard {columns} {card} layout={board} move={holdStatus} {projects} add={newTask}
+        {file} {fold} {quick} {editProject} {canOrder} {reorder} />{/if}
     {:else}
       {#if data !== null && !tasks.length && filter !== JOBS}
         <div class="empty">{filter === 'actionable' ? 'Nothing to do next.' : `Nothing ${LABEL[filter]?.toLowerCase() ?? filter}.`}</div>
@@ -983,82 +1114,8 @@
     {/if}
   </div>
 
-  <!-- Capture belongs to To do, where the new task will appear. -->
-  {#if todo}
-  <button class="fab" onclick={() => (adding = true)} title="capture a task">
-    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="var(--void)" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
-  </button>
-  {/if}
-
-  {#if adding}
-    <div class="scrim" onclick={() => (adding = false)} aria-hidden="true"></div>
-    <div class="sheet">
-      <div class="grip"></div>
-      <div class="sheettitle">Capture — lands in inbox</div>
-      <!-- **One box** (B2). It asked for a name, a due date and a context,
-           which broke the survey's own invariant: capture lands in Inbox and
-           organization is deferred — no app makes you choose a project at
-           capture time. Say when in the sentence and the chip below picks it
-           up. The due date and the label sit under it, optional and in
-           sight (owner, 2026-12-21: a click to reach them was a click too
-           many); the name box has the focus, so neither is in the way.
-
-           This is also what makes dictation worth the button. A spoken
-           capture arrives as ONE string with no second field to fill, so
-           without the parse the microphone could only ever produce an undated
-           inbox item. -->
-      <div class="namerow">
-      <input
-        class="field"
-        placeholder="Review the budget tomorrow"
-        aria-label="Task"
-        use:focusOnOpen
-        bind:value={addName}
-        oninput={(e) => parseWhen(e.currentTarget.value)}
-      />
-        <Dictate onText={(text, err) => { if (text) { addName = addName ? `${addName} ${text}` : text; parseWhen(addName); } if (err) error = err; }} />
-      </div>
-      {#if when && !whenDismissed && !addDue.trim()}
-        <!-- Shown only while it is the date that would be sent: a date
-             typed in the Due box overrules it (`captureDue`), and two live
-             due dates with nothing to say which wins would be the defect.
-             Dismissable, and the name is untouched either way. Todoist strips
-             the token out of the title; Things keeps it. This is Things —
-             a capture surface that silently edits what you said is the wrong
-             default for a store meant to hold your own intentions. -->
-        <div class="whenrow">
-          <button class="whenchip" onclick={() => (whenDismissed = true)} title="not a date — ignore it">
-            due {when.due} · from “{when.text}” ✕
-          </button>
-        </div>
-      {/if}
-      <!-- The store calls the second field a context: one short tag per
-           task (`@phone`, `@errands`). It shows as a chip on the card, and
-           nothing sorts or filters by it. The tags already on the board are
-           chips under the box, narrowed as you type; one that is not there
-           is simply new. Chips and not a datalist: with the browser's own
-           popup open, ↵ on a suggestion also reached `sheetKey` and filed
-           the task, and Esc closed the whole sheet. -->
-      <div class="fieldrow">
-        <label class="opt"><span>Due <i>optional</i></span>
-          <input class="field" placeholder="today, +3d, 2026-09-05" bind:value={addDue} />
-        </label>
-        <label class="opt"><span>Tag <i>optional</i></span>
-          <input class="field" placeholder="@phone, @errands" autocomplete="off" bind:this={tagBox} bind:value={addContext} />
-        </label>
-      </div>
-      {#if tagChips.length}
-        <div class="tagrow" role="group" aria-label="Tags on the board">
-          {#each tagChips as tag (tag)}
-            <button class="tagchip" onclick={() => pickTag(tag)}>{tag}</button>
-          {/each}
-        </div>
-      {/if}
-      <div class="btnrow">
-        <button class="btn" onclick={() => (adding = false)}>Cancel</button>
-        <button class="btn primary" disabled={busy || !addName.trim()} onclick={add}>Capture</button>
-      </div>
-    </div>
+  {#if form}
+    <TaskForm row={form} draft={notes[form.id]} {projects} items={data?.items} save={saveForm} {created} cancel={() => form = null} />
   {/if}
 </div>
 
@@ -1071,6 +1128,7 @@
   .vcount { font-family: var(--mono); font-size: 11px; color: var(--accent-400); }
   .keyhint, .lede { font-size: 12px; color: var(--text-muted); }
   .grow { flex: 1; }
+  .cardwrap.cursor :global(.grouped:focus-within) { box-shadow: inset 2px 0 var(--accent-500); }
   .cardwrap.cursor :global(.row) { border-color: var(--accent-500); }
   .listitem[draggable='true'] :global(.cardhead) { cursor: grab; }
   .listitem.dragging { opacity: 0.45; }
@@ -1079,9 +1137,9 @@
     .keyhint { display: none; }
     .vchip { font-size: 12px; padding: 4px 6px; gap: 3px; }
   }
-  .pending { position: sticky; top: 0; z-index: 1; background: var(--surface); padding: 4px 10px; border-radius: var(--radius); }
+  .pending { position: fixed; bottom: max(16px, env(safe-area-inset-bottom)); left: 16px; right: 16px; margin: auto; max-width: 480px; z-index: 5; border: 1px solid var(--accent-500); background: var(--surface); padding: 4px 10px; border-radius: var(--radius); }
   .noteline.holding { display: flex; align-items: center; gap: 10px; }
-  .undo { font: inherit; font-size: 11px; color: var(--text); background: none; border: 1px solid var(--accent-700); border-radius: var(--radius-chip); padding: 3px 10px; min-height: 40px; cursor: pointer; }
+  .undo { min-width: 44px; font: inherit; font-size: 11px; color: var(--text); background: none; border: 1px solid var(--accent-700); border-radius: var(--radius-chip); padding: 3px 10px; min-height: 44px; cursor: pointer; }
   .scroll { flex: 1; overflow-y: auto; padding: 2px var(--gutter) 90px; display: flex; flex-direction: column; gap: 10px; }
   .statusrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--accent-900); padding-top: 10px; }
   .statusbtn { font-family: var(--mono); font-size: 11px; color: var(--text-muted); background: none; border: 1px solid transparent; border-radius: var(--radius-chip); padding: 6px 8px; min-height: 40px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
@@ -1095,29 +1153,32 @@
   .qtask { font-size: 12px; color: var(--text-muted); }
   .qtext { font-size: 14px; line-height: 1.5; }
   .qnote { font-size: 11.5px; color: var(--text-muted); line-height: 1.45; }
-  .whenrow { display: flex; }
-  /* The chip is a control, so it looks like one you can dismiss — not a
-     label reporting a decision already made on your behalf. */
-  .whenchip { font-family: var(--mono); font-size: 11px; color: var(--accent-400); background: var(--surface); border: 1px solid var(--accent-400); border-radius: var(--radius-chip); padding: 7px 10px; min-height: 40px; cursor: pointer; }
-  .opt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
-  .opt i { font-style: normal; opacity: 0.7; }
-  .tagrow { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
-  .tagchip { font-family: var(--mono); font-size: 11px; color: var(--text-muted); background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); padding: 6px 10px; min-height: 40px; cursor: pointer; }
-  .tagchip:hover { color: var(--text); border-color: var(--accent-500); }
   .warnline { display: flex; gap: 8px; font-size: 12px; color: var(--hazard); line-height: 1.45; }
-  .scrim { position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, 0.45); }
   .noteline { font-family: var(--mono); font-size: 11px; color: var(--text-muted); line-height: 1.45; }
   .empty { color: var(--text-muted); font-size: 14px; padding: 20px 0; text-align: center; }
-  .fab { position: absolute; right: 20px; bottom: 20px; width: 56px; height: 56px; border-radius: 14px; background: var(--accent-400); border: none; display: flex; align-items: center; justify-content: center; cursor: pointer; }
-  .namerow { display: flex; gap: 8px; align-items: stretch; }
-  .namerow > :global(input) { flex: 1; }
-  .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--accent-500); border-radius: 16px 16px 0 0; padding: 14px var(--gutter) 28px; display: flex; flex-direction: column; gap: 12px; z-index: 6; }
-  .grip { width: 36px; height: 4px; border-radius: 2px; background: var(--accent-900); align-self: center; }
-  .sheettitle { font-size: 15px; font-weight: 500; }
-  .field { background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius); color: var(--text); font-family: var(--sans); font-size: 15px; padding: 12px 14px; min-height: 44px; box-sizing: border-box; width: 100%; }
-  .fieldrow { display: flex; gap: 8px; }
-  .btnrow { display: flex; gap: 10px; }
-  .btn { flex: 1; min-height: 48px; background: var(--bg); border: 1px solid var(--accent-900); border-radius: var(--radius); color: var(--text); font-size: 14px; cursor: pointer; }
-  .btn.primary { background: var(--accent-400); color: var(--void); font-weight: 500; border: none; }
-  .btn:disabled { opacity: 0.5; }
+  .scroll.locked { overflow: hidden; }
+  header.task-ui { padding: 12px 0; gap: 8px; flex-wrap: wrap; }
+  h1 { margin: 0 auto 0 0; font-size: 26px; font-weight: 600; }
+  h2 { margin: 0 0 8px; font-size: 17px; }
+  .needs { border-radius: 12px; background: var(--surface); padding: 16px; }
+  .ask + .ask { border-top: 1px solid var(--accent-900); }
+  .ask button.bare { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 12px 0; }
+  .ask span { color: var(--text); overflow-wrap: anywhere; }
+  small { display: block; margin-top: 4px; color: var(--text-muted); font-weight: 400; }
+  .filters, .filters div { display: flex; gap: 6px; flex-wrap: wrap; }
+  .filters { justify-content: space-between; padding: 10px 0; }
+  .scroll > :global(*) { flex-shrink: 0; }
+  .scroll :global(:focus-visible), .page :global(dialog :focus-visible) { outline: 2px solid var(--accent-400); outline-offset: 2px; }
+  .page :global(:where(.task-ui, .sheet, .board) button:where(:not(.tick,.cardhead,.handle,.statusbtn))) {
+    background: none; color: var(--text); font: 500 14px var(--sans); border: 1px solid var(--accent-700); border-radius: var(--radius); padding: 8px 12px; min-height: 44px; cursor: pointer;
+  }
+  .page :global(button.bare) { border-color: transparent; color: var(--text-muted); padding: 6px 8px; }
+  .page :global(button.primary) { background: var(--accent-300); color: var(--bg); font-weight: 600; }
+  .page :global(button[aria-pressed=true]) { border-color: var(--accent-500); background: var(--accent-900); }
+  .page :global(button:hover) { border-color: var(--accent-500); }
+  .page :global(button:disabled) { opacity: .55; cursor: default; }
+  .page :global(.sheet input), .page :global(.project-name input), .page :global(.board section > input), .page :global(.sheet textarea) {
+    font: 16px var(--sans); background: var(--bg); color: var(--text); border: 1px solid var(--accent-700); border-radius: var(--radius); padding: 12px; min-height: 48px; min-width: 0; width: 100%;
+  }
+  .page :global([role=alert]) { color: var(--hazard); overflow-wrap: anywhere; }
 </style>

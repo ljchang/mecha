@@ -48,6 +48,20 @@ pub(super) async fn polled_board(state: &super::WebState) -> anyhow::Result<serd
     board.map_err(anyhow::Error::msg)
 }
 
+async fn page_board(state: &super::WebState) -> anyhow::Result<serde_json::Value> {
+    self_json(
+        state,
+        &["tasks", "list", "--closed", "--include-parked", "--json"],
+    )
+    .await
+}
+
+#[derive(serde::Deserialize)]
+pub struct BoardQuery {
+    #[serde(default)]
+    projects: bool,
+}
+
 /// GET /api/tasks — the board, straight off `kg_task_list`'s own JSON, with
 /// how each delegated run *went* attached (D16).
 ///
@@ -66,7 +80,10 @@ pub(super) async fn polled_board(state: &super::WebState) -> anyhow::Result<serd
 /// without parsing message bodies. A task transcript is 9–76 KB and a board names
 /// a handful, so this is a few tens of milliseconds beside a child process
 /// that pays an MCP startup.
-pub async fn tasks(State(state): St) -> Response {
+pub async fn tasks(
+    State(state): St,
+    axum::extract::Query(query): axum::extract::Query<BoardQuery>,
+) -> Response {
     // **`--closed`, because the page has a view for closed tasks.** The
     // drawer's `done` filter selects `done | dropped`, and without this the
     // list it filters never contains either — so that view has been
@@ -74,7 +91,12 @@ pub async fn tasks(State(state): St) -> Response {
     // finished nothing" rather than as a filter that cannot match. No other
     // view widens: the three above it select `working|next|inbox`, `scheduled` and
     // `waiting`, none of which a closed task can be.
-    let mut board = match read_board(&state).await {
+    let result = if query.projects {
+        page_board(&state).await
+    } else {
+        read_board(&state).await
+    };
+    let mut board = match result {
         Ok(v) => v,
         Err(e) => return (StatusCode::BAD_GATEWAY, format!("{e:#}\n")).into_response(),
     };
@@ -122,7 +144,9 @@ fn attach_reading(row: &mut serde_json::Value) {
     let lane = serde_json::from_value::<Lane>(row["lane"].clone()).ok();
     row["shape"] = json!(shape);
     row["lane"] = json!(lane);
-    let eligible = open_task(row)
+    let eligible = row["project_layout"] != "checklist"
+        && row["parked_at"].is_null()
+        && open_task(row)
         && row["session"].is_null()
         && row["run"].is_null()
         && row["waiting_on"] != AGENT
@@ -417,6 +441,9 @@ pub struct TaskLaneBody {
 }
 
 pub async fn task_lane(State(state): St, Json(body): Json<TaskLaneBody>) -> Response {
+    if !graph_id(&body.task) {
+        return invalid();
+    }
     verb(
         &state,
         &[
@@ -458,6 +485,9 @@ pub async fn task_shape(State(state): St, Json(body): Json<TaskShapeBody>) -> Re
 /// Omitted fields stay omitted: the unset-vs-clear distinction is the
 /// tool's, and flattening it here would wipe due dates on status changes.
 pub async fn task_set(State(state): St, Json(body): Json<TaskSetBody>) -> Response {
+    if !graph_id(&body.task) {
+        return invalid();
+    }
     let Some(args) = body.argv() else {
         return (StatusCode::BAD_REQUEST, "nothing to change\n").into_response();
     };
@@ -1203,41 +1233,106 @@ pub async fn task_steer(State(state): St, Json(body): Json<TaskSteerBody>) -> Re
 
 #[derive(serde::Deserialize)]
 pub struct TaskAddBody {
-    pub name: String,
-    pub due: Option<String>,
-    pub context: Option<String>,
+    name: String,
+    due: Option<String>,
+    context: Option<String>,
+    lane: Option<String>,
+    notes: Option<String>,
+    project: Option<String>,
 }
 
-/// POST /api/tasks/add — capture; lands in `inbox`, committed to nothing.
+impl TaskAddBody {
+    fn argv(&self) -> Option<Vec<&str>> {
+        let name = self.name.trim();
+        if name.is_empty()
+            || self
+                .lane
+                .as_deref()
+                .is_some_and(|l| !matches!(l, "yours" | "mecha" | "shared"))
+            || self.project.as_deref().is_some_and(|p| !graph_id(p))
+        {
+            return None;
+        }
+        let mut args = vec!["tasks", "add", "--surface", "web", "--json"];
+        for (flag, value) in [
+            ("--due", &self.due),
+            ("--context", &self.context),
+            ("--lane", &self.lane),
+            ("--project", &self.project),
+        ] {
+            if let Some(v) = value.as_deref().filter(|s| !s.is_empty()) {
+                args.extend([flag, v]);
+            }
+        }
+        if self.notes.is_some() {
+            args.push("--notes-stdin");
+        }
+        args.extend(["--", name]);
+        Some(args)
+    }
+}
+
 pub async fn task_add(State(state): St, Json(body): Json<TaskAddBody>) -> Response {
-    let name = body.name.trim();
-    if name.is_empty() {
-        return (StatusCode::BAD_REQUEST, "a task needs a name\n").into_response();
-    }
-    let mut args: Vec<&str> = vec!["tasks", "add", "--surface", "web"];
-    if let Some(v) = &body.due {
-        args.extend(["--due", v]);
-    }
-    if let Some(v) = &body.context {
-        args.extend(["--context", v]);
-    }
-    // `--` before the name, as the TUI and Slack send it: a capture that
-    // starts with a dash is a task, not a flag.
-    args.extend(["--", name]);
-    let out = match super::review::verb_output(&state, &args).await {
-        Ok(out) => out,
-        Err(refusal) => return *refusal,
+    use serde_json::json;
+    let Some(args) = body.argv() else {
+        return invalid();
     };
-    // The first line of tasks add begins with the graph's id. A reading
-    // is best effort, since the next tick can pick it up too.
-    if let Some(id) = out
-        .split_whitespace()
-        .next()
-        .filter(|id| *id != "created" && task_id_ok(id))
+    let created = match super::review::self_json_input_within(
+        &state,
+        &args,
+        120,
+        body.notes.as_deref(),
+    )
+    .await
     {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::CONFLICT, format!("{e}\n")).into_response(),
+    };
+    // The insert has committed. A second submit would create a duplicate.
+    let Some(id) = created["id"].as_str().filter(|id| graph_id(id)) else {
+        return Json(json!({"ok":true,"warning":"Task added without a usable id. Could not read or start it."})).into_response();
+    };
+    let mut answer = json!({"ok":true,"id":id});
+    if created["project_layout"] == "checklist" {
+        return Json(answer).into_response();
+    }
+    if body
+        .lane
+        .as_deref()
+        .is_some_and(|lane| created["lane"] != lane)
+    {
+        answer["warning"] = json!("Task added. Who does it was not saved. No work started.");
+        return Json(answer).into_response();
+    }
+    if matches!(body.lane.as_deref(), Some("mecha" | "shared")) {
+        // Give the ordinary start its shape when available. The reader owns
+        // its own lock and seat and can decline without blocking a manual start.
+        let _ =
+            super::review::self_json_within(&state, &["tasks", "read", id, "--json"], 120).await;
+        let run = task_work(
+            State(state),
+            Json(TaskWorkBody {
+                task: id.into(),
+                note: None,
+            }),
+        )
+        .await;
+        let ok = run.status().is_success();
+        let bytes = axum::body::to_bytes(run.into_body(), 65536)
+            .await
+            .unwrap_or_default();
+        if ok {
+            answer["run"] = serde_json::from_slice(&bytes).unwrap_or_default();
+        } else {
+            answer["warning"] = json!(format!(
+                "Task added. Could not start mecha. {}",
+                String::from_utf8_lossy(&bytes).trim()
+            ));
+        }
+    } else {
         super::read_capture(id);
     }
-    Json(serde_json::json!({"ok":true,"output":out.trim()})).into_response()
+    Json(answer).into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -1579,6 +1674,16 @@ async fn graph_verb(args: &[&str]) -> Response {
             Ok(Ok(out)) => out,
         };
     if out.status.success() {
+        if args.first() == Some(&"--json") {
+            return match serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+                Ok(value) => Json(value).into_response(),
+                Err(_) => (
+                    StatusCode::BAD_GATEWAY,
+                    "Could not read the graph reply. Check the board before retrying.",
+                )
+                    .into_response(),
+            };
+        }
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
         return Json(serde_json::json!({ "output": stdout })).into_response();
     }
@@ -1586,6 +1691,171 @@ async fn graph_verb(args: &[&str]) -> Response {
     let reason = stderr.trim();
     let reason = if reason.is_empty() { "failed" } else { reason };
     (StatusCode::CONFLICT, format!("{reason}\n")).into_response()
+}
+
+// Graph ids are single command arguments. Accept neither names nor flags.
+fn graph_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+fn invalid() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        "Check the task or project details.\n",
+    )
+        .into_response()
+}
+
+pub async fn projects() -> Response {
+    graph_verb(&["--json", "projects", "list"]).await
+}
+
+#[derive(serde::Deserialize)]
+pub struct Create {
+    name: String,
+    #[serde(default)]
+    insist: bool,
+}
+
+pub async fn project_create(Json(body): Json<Create>) -> Response {
+    let name = body.name.trim();
+    if name.is_empty() {
+        return invalid();
+    }
+    let mut args = vec!["--json", "projects", "create"];
+    if body.insist {
+        args.push("--insist");
+    }
+    args.extend(["--", name]);
+    graph_verb(&args).await
+}
+
+#[derive(serde::Deserialize)]
+pub struct Project {
+    id: String,
+}
+
+async fn listing(verb: &str, id: &str, value: Option<&str>) -> Response {
+    if !graph_id(id) {
+        return invalid();
+    }
+    let mut args = vec!["--json", "projects", verb, "--", id];
+    args.extend(value);
+    graph_verb(&args).await
+}
+
+pub async fn project_adopt(Json(p): Json<Project>) -> Response {
+    listing("adopt", &p.id, None).await
+}
+
+pub async fn project_pin(Json(p): Json<Project>) -> Response {
+    listing("pin", &p.id, Some("1")).await
+}
+
+pub async fn project_unpin(Json(p): Json<Project>) -> Response {
+    listing("unpin", &p.id, None).await
+}
+
+pub async fn project_archive(Json(p): Json<Project>) -> Response {
+    listing("archive", &p.id, None).await
+}
+
+pub async fn project_restore(Json(p): Json<Project>) -> Response {
+    listing("restore", &p.id, None).await
+}
+
+#[derive(serde::Deserialize)]
+pub struct Layout {
+    id: String,
+    layout: String,
+}
+
+pub async fn project_layout(Json(p): Json<Layout>) -> Response {
+    if !matches!(p.layout.as_str(), "list" | "checklist") {
+        return invalid();
+    }
+    listing("set-layout", &p.id, Some(&p.layout)).await
+}
+
+#[derive(serde::Deserialize)]
+pub struct Rename {
+    id: String,
+    name: String,
+}
+
+pub async fn project_rename(Json(p): Json<Rename>) -> Response {
+    let name = p.name.trim();
+    if name.is_empty() {
+        return invalid();
+    }
+    listing("rename", &p.id, Some(name)).await
+}
+
+pub async fn task_rename(State(state): St, Json(t): Json<Rename>) -> Response {
+    let name = t.name.trim();
+    if name.is_empty() || !graph_id(&t.id) {
+        return invalid();
+    }
+    // The graph's rename verb can also rename people. Require a board row.
+    let Ok(board) = page_board(&state).await else {
+        return (StatusCode::BAD_GATEWAY, "Could not check the task.").into_response();
+    };
+    if !board["items"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|row| row["id"] == t.id))
+    {
+        return invalid();
+    }
+    graph_verb(&["rename", "--", &t.id, name]).await
+}
+
+#[derive(serde::Deserialize)]
+pub struct Filing {
+    task: String,
+    // Require an explicit empty string to clear. A missing field is a mistake.
+    project: String,
+}
+
+pub async fn task_project(Json(t): Json<Filing>) -> Response {
+    if !graph_id(&t.task) || (!t.project.is_empty() && !graph_id(&t.project)) {
+        return invalid();
+    }
+    graph_verb(&[
+        "task-project",
+        "--actor",
+        "owner",
+        "--surface",
+        "web",
+        "--",
+        &t.task,
+        &t.project,
+    ])
+    .await
+}
+
+#[derive(serde::Deserialize)]
+pub struct ReturnTask {
+    task: String,
+}
+
+pub async fn task_bring_back(Json(t): Json<ReturnTask>) -> Response {
+    if !graph_id(&t.task) {
+        return invalid();
+    }
+    graph_verb(&[
+        "task-bring-back",
+        "--actor",
+        "owner",
+        "--surface",
+        "web",
+        "--",
+        &t.task,
+    ])
+    .await
 }
 
 #[derive(serde::Deserialize)]
@@ -1778,6 +2048,57 @@ mod plan_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn whole_capture_has_one_create_and_keeps_notes_off_argv() {
+        use serde_json::json;
+        let mut input = json!({"name":"--lamp", "lane":"shared", "project":"p-1", "context":"@box", "due":"today","notes":"paper"});
+        let body: super::TaskAddBody = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(
+            body.argv().unwrap(),
+            [
+                "tasks",
+                "add",
+                "--surface",
+                "web",
+                "--json",
+                "--due",
+                "today",
+                "--context",
+                "@box",
+                "--lane",
+                "shared",
+                "--project",
+                "p-1",
+                "--notes-stdin",
+                "--",
+                "--lamp"
+            ]
+        );
+        for (field, value) in [
+            ("lane", "unknown"),
+            ("project", "../p"),
+            ("project", "--help"),
+            ("name", " "),
+        ] {
+            let before = input[field].clone();
+            input[field] = json!(value);
+            let body: super::TaskAddBody = serde_json::from_value(input.clone()).unwrap();
+            assert!(body.argv().is_none());
+            input[field] = before;
+        }
+    }
+
+    #[test]
+    fn checklist_and_someday_have_no_offer_even_with_an_old_reading() {
+        use serde_json::json;
+        for field in ["parked_at", "project_layout"] {
+            let mut row = json!({"status":"inbox","shape":"look-up","lane":"mecha","offer":"old"});
+            row[field] = json!("checklist");
+            super::attach_reading(&mut row);
+            assert!(row["offer"].is_null());
+        }
+    }
+
     #[test]
     fn only_an_open_unstarted_task_in_its_offered_lane_has_an_offer() {
         use serde_json::json;
@@ -2269,7 +2590,7 @@ mod tests {
     }
 
     /// A stand-in for this binary: `tasks list` answers with `board` (or
-    /// fails when it is `None`), and anything else records its arguments and
+    /// fails when it is `None`), add and read succeed, and work records its arguments and
     /// refuses the way a real `tasks work` does — one `mecha: ` line, exit 1.
     fn stand_in(
         board: Option<&str>,
@@ -2293,6 +2614,8 @@ mod tests {
             format!(
                 "#!/bin/sh\nif [ \"$1\" = --ready ]; then exit 0; fi\n\
                  if [ \"$2\" = list ]; then {list}; fi\n\
+                 if [ \"$2\" = add ]; then cat >/dev/null; echo '{{\"id\":\"task-fin\",\"lane\":\"shared\"}}'; exit 0; fi\n\
+                 if [ \"$2\" = read ]; then echo '{{\"items\":[]}}'; exit 0; fi\n\
                  printf '%s\\n' \"$@\" > '{}'\n\
                  echo 'working it out' >&2\n\
                  echo 'mecha: the model is busy with 1 background run(s)' >&2\nexit 1\n",
@@ -2343,6 +2666,38 @@ mod tests {
             .await
             .unwrap();
         (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[tokio::test]
+    async fn a_refused_start_returns_the_created_task_and_never_starts_with_its_notes() {
+        let _home = crate::testenv::HomeGuard::new("capture-start");
+        let (_dir, fake, argv) =
+            stand_in(Some(r#"{"items":[{"id":"task-fin","status":"inbox"}]}"#));
+        super::super::review::JSON_CHILD_EXE
+            .scope(fake, async {
+                let response = super::task_add(
+                    axum::extract::State(super::super::tests::test_state()),
+                    axum::Json(
+                        serde_json::from_value(serde_json::json!({
+                            "name":"Polish fins", "lane":"shared", "notes":"private"
+                        }))
+                        .unwrap(),
+                    ),
+                )
+                .await;
+                assert!(response.status().is_success());
+                let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                    .await
+                    .unwrap();
+                let reply: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(reply["id"], "task-fin");
+                assert!(reply["warning"].as_str().unwrap().contains("model is busy"));
+                assert_eq!(
+                    std::fs::read_to_string(argv).unwrap(),
+                    "tasks\nwork\ntask-fin\n--unattended\n"
+                );
+            })
+            .await;
     }
 
     /// The whole door, against a stand-in binary: a run that refuses comes

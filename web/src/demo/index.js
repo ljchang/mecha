@@ -29,6 +29,7 @@
 
 import { work } from './work.js';
 import * as fx from './fixtures.js';
+import { dateChoice } from '../lib/projects.js';
 import { canOffer, defaultLane } from '../lib/task-view.js';
 
 // Who a staged reply goes to, as `mecha-mail reply-recipients` answers:
@@ -288,10 +289,53 @@ export const ROUTES = [
     },
   ],
 
-  ['GET', /^\/api\/tasks$/, () => fx.tasks],
+  ['GET', /^\/api\/tasks$/, url => ({
+    ...fx.tasks,
+    projects_supported: true,
+    items: fx.tasks.items.filter(t => !t.parked_at || url.searchParams.has('projects'))
+      .map(t => t.project_listed ? { ...t, ...fx.projectFields(t.project_id) } : t),
+  })],
+  ['GET', /^\/api\/tasks\/projects$/, () => fx.projects],
+  ['POST', /^\/api\/tasks\/projects\/(create|adopt|pin|unpin|rename|archive|restore|layout)$/, (_, [verb], init) => {
+    const { id, name, insist, layout } = JSON.parse(init.body);
+    let p = fx.projects.find(p => p.node_id === id);
+    if (verb === 'create') {
+      const matches = fx.projects.filter(p => p.name.toLowerCase() === name.toLowerCase());
+      if (!insist && matches.length) return { matches };
+      p = { node_id: 'p-demo-' + fx.projects.length, name, status: 'active', layout: 'list', node_type: 'project' };
+      fx.projects.push(p);
+    }
+    if (!p) return new Response('No such project.', { status: 404 });
+    if (verb === 'archive') p.status = 'archived';
+    if (verb === 'restore') p.status = 'active';
+    if (verb === 'rename') p.name = name;
+    if (verb === 'layout') p.layout = layout;
+    if (verb === 'pin') {
+      for (const row of fx.projects) row.rank = null;
+      p.rank = 1;
+    }
+    if (verb === 'unpin') p.rank = null;
+    if (!['pin', 'unpin'].includes(verb)) p.last_activity_at = new Date().toISOString();
+    fx.projects.sort((a, b) => (b.rank || 0) - (a.rank || 0) || b.last_activity_at.localeCompare(a.last_activity_at));
+    fx.projects.forEach((row, i) => row.position = i + 1);
+    return p;
+  }],
+  ['POST', /^\/api\/tasks\/order$/, (_, __, init) => {
+    const { moves } = JSON.parse(init.body);
+    for (const m of moves) fx.tasks.items.find(t => t.id === m.task).position = m.position;
+    return { placed: moves.length };
+  }],
+  ['POST', /^\/api\/tasks\/(project|bring-back|rename)$/, (_, [verb], init) => {
+    const { id, task, name, project } = JSON.parse(init.body);
+    const t = fx.tasks.items.find(t => t.id === (task || id));
+    if (verb === 'project') Object.assign(t, fx.projectFields(project));
+    if (verb === 'rename') t.name = name;
+    if (verb === 'bring-back') t.parked_at = null;
+    return { ok: true };
+  }],
   // Like the bell, edits last until reload. Runs still stop at the demo boundary.
   ['POST', /^\/api\/tasks\/(set|shape|lane)$/, (_url, _, init) => {
-    const { task, notes, now, status, shape, lane } = JSON.parse(init.body);
+    const { task, notes, now, status, shape, lane, due, context } = JSON.parse(init.body);
     const row = fx.tasks.items.find((t) => t.id === task);
     if (!row) return new Response('No such task.', { status: 404 });
     if (typeof notes === 'string') row.notes = notes || null;
@@ -301,21 +345,24 @@ export const ROUTES = [
       row.shape = shape;
       row.lane = defaultLane(row);
     }
-    if (lane && lane !== 'yours' && lane !== defaultLane(row)) {
+    if (due !== undefined) row.due_at = due || null;
+    if (context !== undefined) row.context = context || null;
+    if (row.captured_from?.kind === 'mail' && lane && lane !== 'yours' && lane !== defaultLane(row)) {
       return new Response('You can’t choose that option for this kind of task.', { status: 400 });
     }
     if (lane) row.lane = lane;
     row.offer = canOffer(row) ? fx.taskOffers[row.shape] : null;
     return { ok: true, closure: null };
   }],
-  // A capture lands in the inbox as typed. The demo reads no date out of the
-  // sentence, so only a due date typed in its own box is kept.
-  ['POST', /^\/api\/tasks\/add$/, (_url, _, init) => {
-    const { name, due, context } = JSON.parse(init.body);
-    // Only a date the card can draw: the real route resolves `today` or `+3d`.
-    const iso = /^\d{4}-\d{2}-\d{2}$/.test((due ?? '').trim()) ? due.trim() : null;
-    fx.tasks.items.push({ id: `tsk-demo-${fx.tasks.items.length + 1}`, name, status: 'inbox', due_at: iso, context: context ?? null });
-    return { ok: true };
+  ['POST', /^\/api\/tasks\/parse$/, (_, __, init) => {
+    const match = /\b(tomorrow|today)\b/i.exec(JSON.parse(init.body).text);
+    return json(match && { text: match[0], due: dateChoice(match[0].toLowerCase() === 'today' ? 0 : 1) });
+  }],
+  ['POST', /^\/api\/tasks\/add$/, (_, __, init) => {
+    const { name, due, context, lane, notes, project } = JSON.parse(init.body);
+    const id = 'tsk-demo-' + (fx.tasks.items.length + 1);
+    fx.tasks.items.push({ id, name, status: 'inbox', due_at: due || null, lane, notes, context, ...fx.projectFields(project) });
+    return { ok: true, id, warning: lane && lane !== 'yours' ? 'Task added. The demo does not start runs.' : null };
   }],
   ['POST', /^\/api\/tasks\/plan$/, (_url, _, init) => fx.taskPlan(JSON.parse(init.body))],
   ['GET', /^\/api\/asks$/, () => ({
