@@ -18099,6 +18099,12 @@ the checks against the running CLI and web server.
   same refusal to previously captured traces; an authentic old binding does not
   make incomplete lineage safe. Supporting code-mode capture requires explicit
   nested-call provenance, separately from its already-propagated taint.
+- **A constrained reply's schema must fit the real grammar compiler.** The
+  pinned llama.cpp picks a `oneOf` alternative without merging its sibling
+  properties, so each branch in `Memory::prepare_native_concept_rumination`
+  is a complete closed object with every required field. Partial branches
+  once passed a schema audit and a mocked HTTP test while making every
+  valid reply impossible. A mocked provider compiles no grammar.
 - **Retry a capture, never the run it records.** `Memory::admit_ordinary_observation`
   keys a capture on its session, prefix and check. An exact retry whose
   sources are still allowed returns the first receipt, and one that differs
