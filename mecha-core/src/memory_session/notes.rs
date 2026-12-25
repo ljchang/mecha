@@ -11,6 +11,16 @@ fn connector() -> String {
     format!("{HIDDEN_FROM_RECALL}work-notes-v1")
 }
 
+// Old reads keep their original keys and share the same forget marker.
+// Two windows in a rewrite may have the same byte offset.
+fn endpoint(pass: &Pass) -> String {
+    if pass.version == 0 {
+        pass.end.to_string()
+    } else {
+        format!("{}:{}", pass.end, pass.through)
+    }
+}
+
 impl SessionMemory {
     fn notes_key(&self, session: &str, suffix: &str) -> SourceKey {
         SourceKey {
@@ -54,7 +64,7 @@ impl SessionMemory {
         };
         self.memory()?.capture_marked(
             capture("marker", "work notes".into()),
-            capture(&pass.end.to_string(), serde_json::to_string(pass)?),
+            capture(&endpoint(pass), serde_json::to_string(pass)?),
         )
     }
 
@@ -71,7 +81,7 @@ impl SessionMemory {
             }
             let pass: Pass = serde_json::from_str(&capture.text)?;
             ensure!(
-                self.notes_key(&pass.session, &pass.end.to_string()).id == capture.source.id,
+                self.notes_key(&pass.session, &endpoint(&pass)).id == capture.source.id,
                 "work note ledger does not match its session"
             );
             if !marks.withdrawn(&pass.session) {
@@ -240,6 +250,32 @@ mod tests {
         memory.retain_notes(&read("other", &kept, Some(id)))?;
         memory.forget_session("early")?;
         assert_eq!(current()?, "other");
+        Ok(())
+    }
+
+    #[test]
+    fn work_notes_forget_covers_both_versions_at_the_same_offset() -> Result<()> {
+        let home = crate::work::tests::HomeGuard::new();
+        let memory =
+            SessionMemory::open_for_recovery(&crate::memory_home::initialize(home.dir())?)?;
+        let mut old = read("early", &Kept::default(), None);
+        old.version = 0;
+        old.through = 0;
+        old.origin = crate::work_notes::Origin::Quarantined;
+        old.records[0].entry.origin = old.origin;
+        memory.retain_notes(&old)?;
+        let kept = memory.notes_kept()?;
+        assert!(kept.current().is_empty());
+        let current = read("early", &kept, None);
+        assert_eq!(current.origin, old.origin);
+        memory.retain_notes(&current)?;
+        let kept = memory.notes_kept()?;
+        assert_eq!(kept.passes.len(), 2);
+        assert_eq!(kept.current()[0].entries.len(), 1);
+        memory.forget_session("early")?;
+        assert!(memory.notes_kept()?.passes.is_empty());
+        assert!(memory.retain_notes(&old).is_err());
+        assert!(memory.retain_notes(&current).is_err());
         Ok(())
     }
 }

@@ -60,10 +60,11 @@ summary and a list of **entries**. An entry is typed:
 | `open` | What is unfinished | A pointer to where it was left |
 
 Every entry also carries its session, its time, its origin, and what it
-supersedes. An entry whose pointer or quote does not resolve is dropped and
-counted. That proves the source exists, not that the conclusion follows from
-it: a note stays the model's account, and its wording says so when it is
-handed over.
+supersedes. Code drops an entry with a bad pointer. It drops a decision
+unless the quote matches one owner block, allowing differences in spacing
+and straight or curly quotes. Other entries lose only the bad quote.
+Checking the source cannot prove the conclusion follows from it. A note
+stays the model's account, and its wording says so when it is handed over.
 
 **Entries are changed one at a time, by code.** The writer returns `add`,
 `supersede` or `close` operations; it never returns a rewritten note.
@@ -73,7 +74,8 @@ is kept, never served, and can be put back, which is also the owner's undo.
 
 What does not go in a note: facts about people and the world (the knowledge
 graph), how to behave (learned rules), procedures (skills), and anything a
-tool can simply read now.
+tool can simply read now. The outbox tracks draft status. Owner choices
+about accounts, people and recurring work belong in notes.
 
 ## 4. The index: add one, keep the other
 
@@ -112,7 +114,10 @@ current notes for its likely topics, and returns operations.
 - **When.** After a session has been idle for a while, and nightly for what
   that missed. The web chat does not fire `session_end`, so that hook cannot
   be the trigger. A chat that grows is read again from where the last pass
-  stopped, on the pattern of `LearningStore::finish_pass`.
+  stopped. Each pass reads up to 24,000 rendered characters and the
+  next sees the entries it kept. The nightly caps the walk at 40 windows
+  across sessions. `--limit` still counts sessions. Chats read by the
+  original writer are read again because it skipped the middle.
 - **Which sessions.** Web chats, terminal chats, one-shot runs and board
   tasks, including every task Autopilot starts. Not scheduled prompts (owner,
   2026-12-25). Never personas, incognito, calls, front-door or mail runs,
