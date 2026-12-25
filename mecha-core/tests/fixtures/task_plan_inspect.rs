@@ -31,7 +31,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     ensure!(
         args.len() == 2,
-        "usage: memory_task_plan_inspect FIXTURE_DB KEY_FILE"
+        "usage: task_plan_inspect FIXTURE_DB KEY_FILE"
     );
     let key = std::fs::read_to_string(&args[1])?;
     let key = key.trim();
@@ -58,6 +58,29 @@ fn main() -> Result<()> {
         !foreign,
         "reader only admits fixture-task-cli task accounts"
     );
+    // The same source is visible to the attached chat. A reader holding
+    // only the key must still withhold it without the external authority.
+    use mecha_core::memory::{Access, KeyFilePolicy, Memory, RecallQuery, StorageAccess};
+    let policy = KeyFilePolicy::new(&[std::path::Path::new(&args[0]).parent().unwrap().into()])?;
+    let storage = StorageAccess::load_key_file(std::path::Path::new(&args[1]), &policy)?;
+    let reader = Memory::open_read_only_with_storage(std::path::Path::new(&args[0]), storage)?;
+    let unguarded = reader.recall(
+        &RecallQuery {
+            text: "fixtureordinarycobalt".into(),
+            known_at: reader.snapshot()?,
+            account: Some("fixture-task-cli".into()),
+            session_id: None,
+            occurred_after: None,
+            occurred_before: None,
+            limit: 5,
+            neighbors: 0,
+            max_bytes: 20_000,
+        },
+        &Access {
+            domain,
+            scopes: ["fixture-mail".into()].into(),
+        },
+    )?;
     let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     let revisions = rows(
         &db,
@@ -87,7 +110,7 @@ fn main() -> Result<()> {
     )?;
     println!(
         "{}",
-        json!({"schema_version":version,"revisions":revisions,"dependencies":dependencies,"plans":plans,"tasks":tasks,"captures":captures,"fts":fts})
+        json!({"unguarded":unguarded,"schema_version":version,"revisions":revisions,"dependencies":dependencies,"plans":plans,"tasks":tasks,"captures":captures,"fts":fts})
     );
     Ok(())
 }

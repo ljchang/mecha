@@ -389,8 +389,7 @@ GRAPH_FIXTURE_MARKER = {json.dumps(str(sentinel))}
                    and hit["record"]["data"]["text"] == original["text"] for hit in positive)
         # A bare memory reader has no external-source authority. Withholding the
         # same host evidence there is the required fail-closed control.
-        recall = ["memory", "--experimental", "--db", str(db), "--key-file", str(key), "recall"]
-        assert run("recall-without-authority", recall + ["fixtureordinarycobalt", "--account", "fixture-task-cli", "--neighbors", "0"]) == []
+        assert snapshot["unguarded"] == []
         original = transcript.read_bytes()
         retry = run("retry-retained", memory + ["retry", first_report["run_id"]])
         assert retry["status"] == "retained" and retry["receipt"] == first_report["receipt"]
