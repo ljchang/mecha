@@ -10,6 +10,7 @@
 //! They are unit tests because they serve pages on this machine's loopback,
 //! which takes the proxy's waiver, and that exists only under `cfg(test)`.
 
+use serde_json::json;
 use std::net::SocketAddr;
 #[cfg(target_os = "macos")]
 use std::path::PathBuf;
@@ -203,6 +204,54 @@ async fn a_session_is_kept_for_its_site_and_no_other() {
         !asked.lock().unwrap()[0].contains("session=kept"),
         "{asked:?}"
     );
+}
+
+/// Many sites sign in with a cookie that is to end with the browser. The
+/// vault's ends after every visit, so it is kept, on the site's own disk
+/// alone. The tabs that were open are not: one would load before the rules
+/// on what a tab may open are in place, and lie on top of the one shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_that_would_end_with_the_browser_is_kept_and_its_tabs_are_not() {
+    use super::view::{Place, View};
+    let walls = Walls::new();
+    let (at, asked) = site().await;
+    let url = format!("http://bank.example:{}/", at.port());
+    let visit = |id: &'static str| {
+        let (walls, place) = (&walls, Place::served(&url, "me@example.org"));
+        async move {
+            let browser = walls.open(id, at).await.unwrap();
+            let cdp = browser.cdp.clone();
+            let view = View::of(browser, place).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let all = cdp.call(None, "Target.getTargets", json!({})).await;
+            let all = all.unwrap()["targetInfos"].as_array().unwrap().clone();
+            let pages = all.into_iter().filter(|t| t["type"] == "page");
+            (view, cdp, pages.collect::<Vec<_>>())
+        }
+    };
+    let on_site = |pages: &[serde_json::Value]| {
+        let on = pages.iter().filter(|t| t["url"] == json!(url));
+        on.map(|t| t["targetId"].clone()).collect::<Vec<_>>()
+    };
+    let (view, cdp, first) = visit("one").await;
+    let to = json!({"targetId": on_site(&first)[0], "flatten": true});
+    let on = cdp.call(None, "Target.attachToTarget", to).await.unwrap();
+    let sets = json!({"expression": "document.cookie = 'brief=yes'"});
+    let set = cdp.call(on["sessionId"].as_str(), "Runtime.evaluate", sets);
+    set.await.unwrap();
+    view.end().await.unwrap();
+
+    for which in ["second", "third"] {
+        for (id, kept) in [("one", true), ("two", false)] {
+            asked.lock().unwrap().clear();
+            let (view, _, pages) = visit(id).await;
+            assert_eq!(pages.len(), first.len(), "{which}, {id}: {pages:?}");
+            let asked = std::mem::take(&mut *asked.lock().unwrap());
+            assert_eq!(asked.len(), 1, "{which}, {id}: {asked:?}");
+            assert_eq!(asked[0].contains("brief=yes"), kept, "{which}, {id}");
+            view.end().await.unwrap();
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

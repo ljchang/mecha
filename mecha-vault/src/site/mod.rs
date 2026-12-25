@@ -338,10 +338,17 @@ impl Browser {
         });
         let told = Inside {
             browser,
-            args: [format!("--force-device-scale-factor={DOTS}")]
-                .into_iter()
-                .chain(flags::browser_args(RELAY_PORT, PROFILE, no_sandbox))
-                .collect(),
+            args: [
+                format!("--force-device-scale-factor={DOTS}"),
+                // Cookies that end with the browser are kept for the next
+                // visit. With no window at the start, the old tabs are not
+                // opened again with them (a test holds both).
+                "--restore-last-session".to_string(),
+                "--no-startup-window".to_string(),
+            ]
+            .into_iter()
+            .chain(flags::browser_args(RELAY_PORT, PROFILE, no_sandbox))
+            .collect(),
             probe: !no_sandbox,
             dictionaries,
         };
