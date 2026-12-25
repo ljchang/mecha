@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { revealTask, fitSheet, taskSummary, pendingRows, dateChoice, sections, dropIndex, taskChanges, readFolds, writeFolds, projectChoices, taskForm } from '../src/lib/projects.js';
 
+// Two cards with one id break the list as soon as they meet in a section.
+const demo = (await import('../src/demo/fixtures.js')).tasks.items.map(t => t.id);
+assert.equal(new Set(demo).size, demo.length);
+
 assert.equal(dateChoice(7, new Date(2026, 11, 26)), "2027-01-02");
 const now = Date.parse('2026-12-25T00:00:00Z');
 const old = '2026-11-25 00:00:00.000';

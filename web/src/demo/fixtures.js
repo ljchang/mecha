@@ -965,7 +965,7 @@ export const tasks = {
       run: null,
     },
     {
-      id: 'tsk-3402', ...projectFields('p-lamp'), name: 'Which form does the lamp order need?', status: 'next',
+      id: 'tsk-3408', ...projectFields('p-lamp'), name: 'Which form does the lamp order need?', status: 'next',
       shape: 'look-up', lane: 'mecha', offer: taskOffers['look-up'],
       notes: null, now: false, session: null, waiting_on: null,
     },

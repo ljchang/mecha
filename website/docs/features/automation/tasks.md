@@ -49,8 +49,10 @@ tasks. **Bring back** returns one to its previous status.
 Choose **Add task** in a section to fill in the project, or **New task**
 to start with none. Only the name is required. Choose **Me** to keep it
 yours. **mecha** and **Together** start a background run when you add the
-task. If the run cannot start, the task stays and you see why. Together
-doesn't by itself require a plan. Sends still wait in Drafts for review.
+task. If the run cannot start, the task stays and you see why. With
+Together, mecha is told to show you a plan before it starts work, unless
+it already knows the task is a look-up or a message to someone. Sends
+still wait in Drafts for review.
 **Mine** and **mecha’s** both include shared tasks.
 
 Tap a task to see its card, then **Edit** to change its details. Changing

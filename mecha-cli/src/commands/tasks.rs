@@ -6016,6 +6016,9 @@ fn work_prompt_with_delivery(
         Some("assemble-and-draft") if reach.propose_plan => p.push_str("This is a task to gather material and write a draft. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait. After the answer, do your steps and stage the draft for the owner. Send nothing.\n"),
         Some("look-up") => p.push_str("This is a look-up: find the answer and say where you found it.\n"),
         Some("reach-someone") => p.push_str("This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n"),
+        // Together means the owner has a part in it. A task just added has
+        // no shape yet, so the lane alone must ask for the plan.
+        _ if field("lane") == Some("shared") && reach.propose_plan => p.push_str("The owner wants to do this together with you. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait.\n"),
         _ => {}
     }
     for (key, label) in [
@@ -7151,6 +7154,26 @@ mod tests {
                 "{shape}"
             );
         }
+    }
+
+    #[test]
+    fn a_task_done_together_opens_with_a_plan_before_it_has_a_shape() {
+        let together = "The owner wants to do this together with you. Before anything else, call `propose_plan`";
+        for shape in [Value::Null, json!("unknown"), json!("decide")] {
+            for (lane, asks) in [("shared", true), ("mecha", false), ("yours", false)] {
+                let task = json!({"name":"lamp","shape":shape,"lane":lane});
+                let p = work_prompt(&task, "", None, true, &reach());
+                assert_eq!(p.contains(together), asks, "{shape} {lane}");
+            }
+        }
+        // A shape with its own words keeps them, and says them alone.
+        for shape in ["look-up", "reach-someone", "assemble-and-draft"] {
+            let task = json!({"name":"lamp","shape":shape,"lane":"shared"});
+            assert!(!work_prompt(&task, "", None, true, &reach()).contains(together));
+        }
+        let bare = Reach::of(&mecha_core::tool::Registry::new());
+        let task = json!({"name":"lamp","lane":"shared"});
+        assert!(!work_prompt(&task, "", None, true, &bare).contains("propose_plan"));
     }
 
     #[test]

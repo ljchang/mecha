@@ -7327,7 +7327,8 @@ Notes travel on stdin and stay out of the receipt and start instruction.
 After creation the web handler calls `task_work` for mecha or Together.
 A refusal is part of a successful capture response so the form closes and
 the owner sees why the task did not start. Editing a lane never starts work.
-A shared lane alone does not trigger the plan instruction in `work_prompt`.
+A shared lane asks for the plan by itself in `work_prompt`: a task just
+added has no shape yet, and Together says the owner has a part in it.
 
 **A filing changes no status.** `TaskBoard` uses one pointer capture and
 edge scroller for Projects and Board. A folded project keeps its drop target.
