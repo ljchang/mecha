@@ -2437,6 +2437,7 @@ mecha features disable <id>...
 | `invoices` | Needs the vault and its relay, which root installs: `sudo scripts/vault/install.sh --binary target/release/mecha-vault --relay target/release/mecha-vault-relay` (on a Mac, `scripts/vault/install-macos.sh` with the same arguments), then `mecha features enable invoices` writes the `[[mcp]]` entry. mecha builds and fetches nothing for it. Defaults off. |
 | `browser` | Linux only. Install Chrome or Chromium and `bubblewrap`, then run `mecha features enable browser`. Defaults off. |
 | `github` | Needs the GitHub CLI on `PATH`, logged in (`gh auth login`), and `~/.mecha/github/repos.toml`; install `scripts/mecha-github-collect.{service,timer}` to [collect](#github) on a schedule. Defaults off. |
+| `work_notes` | Requires `memory`, a `memory-prototype` build and a local chat provider. If there is no store yet, run `mecha memory-session init`; then `mecha features enable memory work_notes`. Defaults off. |
 
 Every optional feature has a switch in the global `config.toml`'s `[features]`
 table (see [Configuration](/docs/reference/configuration#features)), and the
@@ -2452,10 +2453,6 @@ authorised. **unknown** means a store could not be read,
 which is a finding, never the same as off. Parts of a feature (`tasks` under
 `graph`, `ocr` under `documents`) are indented under it and have no switch of
 their own.
-
-| Feature | How to start |
-|---|---|
-| `work_notes` | Use a `memory-prototype` build and a local chat provider. If there is no store yet, run `mecha memory-session init`. Then run `mecha features enable memory work_notes`. |
 
 A feature whose switch is unanswered but which this install has set up — a
 mail server in `[[mcp]]`, an `[image]` table, a persona in the store — is
