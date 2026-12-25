@@ -153,50 +153,12 @@ pub mod mdform;
 #[cfg(feature = "memory-prototype")]
 pub mod memory;
 #[cfg(feature = "memory-prototype")]
-pub mod memory_action_runtime;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_atomic_workflow;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_bridge_trial;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_concept_workflow;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_decision_runtime;
-#[cfg(feature = "memory-prototype")]
 pub mod memory_experience_bridge;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_factual_support;
 pub mod memory_home;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_hybrid_workflow;
-#[cfg(feature = "memory-prototype")]
-mod memory_native_completion;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_native_workflow;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_outcome_reappraisal;
 #[cfg(feature = "memory-prototype")]
 pub mod memory_runtime;
 #[cfg(feature = "memory-prototype")]
 pub mod memory_session;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_situated_appraisal;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_situated_needs;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_situated_workflow;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_support_atomic;
-#[cfg(feature = "memory-prototype")]
-mod memory_support_evidence;
-#[cfg(feature = "memory-prototype")]
-mod memory_support_reasoning;
-#[cfg(feature = "memory-prototype")]
-mod memory_support_wire;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_support_workflow;
-#[cfg(feature = "memory-prototype")]
-pub mod memory_trial_provider;
 pub mod message;
 pub mod notification;
 pub mod office;
