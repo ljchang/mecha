@@ -6,7 +6,8 @@ which decisions are ruled, and §13 which steps are built.** Since
 2026-12-18 this design and `AUTOPILOT-DESIGN.md` are built as one
 sequence, on the owner's word; §13 is that sequence. §9.1, how work on
 a mail thread is agreed before it starts, was added on 2026-12-19 with
-decisions W10 to W23, the last of them ruled on 2026-12-20.
+decisions W10 to W23, the last of them ruled on 2026-12-20. W24 to W28
+were ruled on 2026-12-25, once most of Autopilot was in use.
 
 It follows four web research passes (what AI assistants call a project,
 the evidence on tags against folders, thirty years of systems that
@@ -345,14 +346,17 @@ work".
   - **By structure first.** A reply carries its thread's project, a run
     its task's, a draft its run's, a step its task's. Structural links
     were the reliable signal in every system that tried this.
-  - **By suggestion where there is no structure.** Up to three, never
-    one: a short list was right far more often than a single guess. Or
-    nothing.
+  - **By reading where there is no structure, applied and not asked**
+    (W24). One clear match is applied. Two that could both be right, or
+    none, leave the item unlabelled. A label the owner removed is never
+    applied to that item again.
   - **Always shown, one tap to change.** The measured accuracy of
     automatic assignment was about four in five. That was tolerable only
     where a wrong label was visible and fixed in one step.
   - **Never a prompt, and never a mode.** No "current project" to set.
     Opening a project's view is the switch.
+- **Their order keeps itself** (W26): most recently worked on first. A
+  project the owner drags is pinned where they put it.
 - **A list is a project drawn as a checklist.** Groceries needs no new
   object.
 - **Where it lives.** The graph has `project`, `goal`, `area` and `topic`
@@ -1012,6 +1016,40 @@ clean start, as any prompt the owner read and accepted has today,
 armed when the job first reads the thread: a model-written prompt
 would then run for a turn with nothing refused.
 
+**Rulings of 2026-12-25.** The premise of all five: what waits for the
+owner to file, tag or tap it goes unused, so each needs nothing of them.
+
+**W24. How does a label reach an item with no structure to go by?**
+**Ruled 2026-12-25: mecha applies it when one project clearly matches, shows it, and leaves the item alone when unsure.**
+It replaces §8's list of up to three to tap. The label is a harness word
+over a quarantined reading, chosen from the owner's own projects, and
+changes nothing about what a run may read or send. How often the owner
+corrects it is counted from the first one applied.
+
+**W25. What happens to a task nobody has touched?**
+**Ruled 2026-12-25: after 60 days with no activity and no date ahead, the harness moves it to Someday.**
+Someday is out of the main view, a filter away, and one tap from coming
+back. It is not a closure: nothing is dropped, deleted or counted as
+finished. A task waiting on somebody, held by a run, stopped on an ask,
+marked "now" or pinned in the owner's order is never moved. One brought
+back starts its 60 days again. Open tasks made before the capture reading
+are read once, a few at a time.
+
+**W26. Who ranks the projects?**
+**Ruled 2026-12-25: nobody has to. Recent activity orders them, and a drag pins one.**
+W2 stands: the task inherits its project's place.
+
+**W27. When do the old Tasks sub-tabs go?**
+**Ruled 2026-12-25: with projects, not after discovery.**
+One page: what needs the owner at the top, then the items, filtered by
+project and by whose work it is. Schedules stay beside it.
+
+**W28. Is the dashboard next?**
+**Ruled 2026-12-25: no. It and discovery wait until the log holds enough to show a pattern.**
+Until then the morning briefing carries a short summary once a week: what
+was finished, what is stuck, what mecha did. Counts and task names only,
+from the logs, with no model.
+
 **Earlier rulings this changes:**
 
 | Ruling | Said | Becomes |
@@ -1026,6 +1064,8 @@ would then run for a turn with nothing refused.
 | D5, D6, `AUTOPILOT-DESIGN.md` | open | §5 |
 | §6, this design | what mecha wrote in a run that held outside content sits behind a warning | W22: in a mail job's brief the steps and done-when take a provenance mark; text about to leave keeps the warning. The marked fields are also the run's seed (the D4 row below) |
 | `AUTOPILOT-DESIGN.md` §3 | "job" is kept only for `jobs.rs` | §9.1 uses it as shorthand for a task and its runs, in this document's prose only; no label and no symbol takes it |
+| §8, this design | up to three labels suggested, to tap | W24: one clear match is applied |
+| W2, this design | the owner ranks projects | W26: recent activity does, and the owner may pin |
 | D4, `TASK-AGENT-DESIGN.md` | no model writes a run's seed | W10 and W23: a job started from a brief is seeded by it; the owner approved the brief and the run starts armed (§9.1). Unchanged for every other run |
 
 Unchanged, and relied on: the owner's own accept of a proposed job in
@@ -1125,13 +1165,22 @@ that design, it says so, and it is built once.
    staged reply brings it back, as does a missed date, once. Sending,
    recording an outside reply or dropping the task ends the obligation.
    The holding reply remains later work.
-9. **Projects**: create, rank, label by structure, the project's view,
+9. **Projects**: create, order, label by structure, the project's view,
    the checklist layout. With them, the `list-item` shape, and the log
-   lines for a label applied and corrected.
-10. **The dashboard**, once the log holds some weeks.
+   lines for a label applied and corrected. In this order, each its own
+   pull request:
+   1. The store, in mecha-graph: the owner's projects, their order, the
+      label's log lines, and Someday.
+   2. The one page (W27), with the project filter, making and pinning a
+      project, the chip on a card, runs labelled from their task or
+      schedule, and the checklist.
+   3. Someday (W25) and the reading of older tasks.
+   4. Labels by reading (W24), and a list item offered to its list.
+   5. The weekly summary (W28).
+10. **The dashboard**, once the log holds enough (W28).
 11. **Discovery**, and manager changes through the gate.
 12. **Retire the old Tasks sub-tabs**, which is step 8 of the Autopilot
-    design.
+    design. Moved into step 9 (W27).
 
 §9.1 adds to steps 6 to 8 and is built with them, in this order, each
 its own pull request:
