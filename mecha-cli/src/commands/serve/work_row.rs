@@ -298,14 +298,16 @@ impl Progress {
             let drafts = &active.drafts;
             let running =
                 w.state == "running" && w.runner_pid.is_some_and(mecha_core::process_alive);
-            if !running {
-                if let Some(recovery) = item.recovery(drafts)? {
+            let stopped = item.stopped
+                || w.wait
+                    .as_ref()
+                    .is_some_and(|a| a.planned() && a.state == mecha_core::wait::State::Cancelled);
+            if !running && !stopped {
+                if let Some((row, recovery)) = item.recovery(drafts)? {
                     p["state"] = json!("failed");
-                    p["address"] = json!(item
-                        .approved
-                        .as_ref()
-                        .and_then(|b| b.people_to_ask.first())
-                        .map(|r| &r.to.address));
+                    p["address"] = json!(row.to.address);
+                    p["person"] = json!(row.label());
+                    p["version"] = json!(format!("{}.{}", item.version(), row.id));
                     p["request"] = match recovery {
                         Recovery::Retry => json!("retry"),
                         Recovery::Sent => json!("sent"),
@@ -315,6 +317,14 @@ impl Progress {
                         }
                     };
                     return Ok(p);
+                }
+                if let Some(wait) = &w.wait {
+                    if let Some(id) = wait.pending_reminder(drafts)? {
+                        p["state"] = json!("approve");
+                        p["reminder"] = json!(true);
+                        p["draft"] = json!(id);
+                        return Ok(p);
+                    }
                 }
             }
             let mut pending = None;
@@ -326,7 +336,14 @@ impl Progress {
                 }
             }
             let question = active.questions.get(task);
-            if let Some(d) = pending {
+            if stopped
+                && question.is_none()
+                && pending
+                    .as_ref()
+                    .is_none_or(|d| d.work_review().is_some_and(|r| r.request.is_some()))
+            {
+                "stopped"
+            } else if let Some(d) = pending {
                 p["draft"] = json!(d.id);
                 if d.work_review().is_some_and(|r| r.request.is_some()) {
                     // A request can never be approved later from the draft card.
@@ -347,7 +364,10 @@ impl Progress {
                 q
             } else if let Some(mut wait) = w.wait.filter(|w| w.open()) {
                 wait.refresh_release(task);
-                if let Some(reply) = &wait.reply {
+                if let Some(line) = wait.people() {
+                    p["line"] = json!(line);
+                    "person"
+                } else if let Some(reply) = &wait.reply {
                     if reply.problem().is_some() || reply.awaiting_send() {
                         "failed"
                     } else {
@@ -368,8 +388,6 @@ impl Progress {
                 }
             } else if running {
                 "working"
-            } else if item.stopped {
-                "stopped"
             } else {
                 "failed"
             }
@@ -397,7 +415,14 @@ fn view(store: &Store, key: &Thread, dir: &Path, plans: Option<&LivePlans>) -> R
         if item.status == Status::Started
             || (item.status == Status::Dropped && !item.runs.is_empty())
         {
-            view["progress"] = Progress::default().of(&item)?;
+            match Progress::default().of(&item) {
+                Ok(p) => view["progress"] = p,
+                Err(e) => {
+                    tracing::warn!("Cannot read work status: {e:#}");
+                    view["broken"] = json!(true);
+                    view["notice"] = json!("Cannot read this job's progress.");
+                }
+            }
             return Ok(view);
         }
         if let Some(id) = item
@@ -589,7 +614,11 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
         }
         Action::Continue { ref version } | Action::Start { ref version } => {
             let continuing = matches!(action, Action::Continue { .. });
-            let version = version.clone();
+            let (version, selected) = version
+                .split_once('.')
+                .map_or((version.clone(), None), |(v, id)| {
+                    (v.to_owned(), Some(id.to_owned()))
+                });
             let item = current.context("No plan.")?;
             ensure!(
                 !item.ended()
@@ -603,8 +632,15 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
             if let Some(reason) = state.gate.refusal(Feature::Tasks).await {
                 bail!("{}", reason.why);
             }
+            ensure!(
+                selected.is_some() == (item.status == Status::Started),
+                "Refresh the thread."
+            );
             if item.status == Status::Started || continuing {
-                let state = item.recovery(&super::super::outbox::open_store()?)?;
+                let state = item
+                    .recovery(&super::super::outbox::open_store()?)?
+                    .filter(|(r, _)| Some(&r.id) == selected.as_ref())
+                    .map(|(_, state)| state);
                 ensure!(
                     matches!(
                         (continuing, state),
@@ -637,7 +673,18 @@ async fn dispatch(state: WebState, body: Request) -> Result<Value> {
                 item
             };
             let task = agreed.task_id.as_deref().context("Missing mail task.")?;
-            super::board::start_brief(&state, task, &agreed.version()).await?;
+            let mut token = agreed.version();
+            if let Some(row) = selected {
+                token.push('.');
+                token.push_str(&row);
+            }
+            super::board::start_brief(
+                &state,
+                task,
+                &token,
+                agreed.runs.last().map(|r| r.session_id.as_str()),
+            )
+            .await?;
         }
         Action::Plan | Action::Take | Action::Revise { .. } => {
             let (item, text) = if let Action::Revise { version, text } = action {

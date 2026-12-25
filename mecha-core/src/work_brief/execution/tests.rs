@@ -395,6 +395,9 @@ async fn request_is_harness_mail_with_exact_arguments_and_a_real_reply_wait() ->
         json!({"to":"room@example.test","subject":"Place","account":"mint","body_markdown":"Which room?"})
     );
     row.check_draft(account, &draft)?;
+    let mut changed = draft.clone();
+    changed.args_before["bcc"] = json!("else@example.test");
+    assert!(row.check_draft(account, &changed).is_err());
     for (key, value) in [
         ("subject", json!("Changed")),
         ("body_markdown", json!("Changed")),
@@ -409,7 +412,7 @@ async fn request_is_harness_mail_with_exact_arguments_and_a_real_reply_wait() ->
     let mail = crate::wait::MailRoute::for_run(route, agent.registry(), None).unwrap();
     let mut wait =
         crate::wait::Wait::planned_request("tile-task", "pine", &mail, &draft.id, &row.to.address)?;
-    assert!(wait.reply.as_ref().unwrap().awaiting_send());
+    assert!(wait.due_at().is_none());
     route.store.begin_delivery(&draft.id)?;
     let sent = route.store.resolve_with_receipt(
         &draft.id,
@@ -425,8 +428,8 @@ async fn request_is_harness_mail_with_exact_arguments_and_a_real_reply_wait() ->
         }),
     )?;
     wait.refresh_release("tile-task");
-    assert!(!wait.reply.as_ref().unwrap().awaiting_send());
-    assert!(wait.reply.as_ref().unwrap().problem().is_none());
+    assert!(wait.due_at().is_some());
+    assert!(wait.line().contains("Waiting for"));
     assert!(!f.item.confirmed(&sent));
     Ok(())
 }
@@ -533,11 +536,7 @@ fn a_saved_agreement_allows_only_the_named_owner_fill_before_start() -> Result<(
         .unwrap()
     };
     many.approved.as_mut().unwrap().people_to_ask = vec![person("oak"), person("elm")];
-    assert!(many
-        .startable()
-        .unwrap_err()
-        .to_string()
-        .contains("one person"));
+    assert_eq!(many.startable()?.people_to_ask.len(), 2);
     Ok(())
 }
 
@@ -704,7 +703,7 @@ async fn a_request_can_only_be_replaced_when_known_unsent() -> Result<()> {
             run_id: "leaf".into(),
         });
         let store = &route.store;
-        assert_eq!(item.recovery(store)?, Some(Recovery::Retry));
+        assert_eq!(item.recovery(store)?.map(|(_, r)| r), Some(Recovery::Retry));
         let d = row
             .stage(&item, &Fake("mail_send"), route, agent.context())
             .await?;
@@ -712,24 +711,25 @@ async fn a_request_can_only_be_replaced_when_known_unsent() -> Result<()> {
         if let Some(outcome) = outcome {
             store.begin_delivery(&d.id)?;
             assert_eq!(
-                item.recovery(store)?,
+                item.recovery(store)?.map(|(_, r)| r),
                 Some(Recovery::Uncertain(d.id.clone()))
             );
-            assert!(item.supersede_request(store).is_err());
+            assert!(item.supersede_request(store, &row).is_err());
             store.reconcile_delivery(&d.id, outcome, "Checked Sent.", Actor::Owner)?;
             if outcome == DeliveryOutcome::Delivered {
-                assert_eq!(item.recovery(store)?, Some(Recovery::Sent));
-                assert!(item.supersede_request(store).is_err());
+                assert_eq!(item.recovery(store)?.map(|(_, r)| r), Some(Recovery::Sent));
+                assert!(item.supersede_request(store, &row).is_err());
+                item.without.insert(row.id.clone());
                 item.runs.push(Run {
                     session_id: "fern".into(),
                     run_id: "next".into(),
                 });
-                assert_eq!(item.recovery(store)?, None);
+                assert_eq!(item.recovery(store)?.map(|(_, r)| r), None);
                 continue;
             }
         }
-        assert_eq!(item.recovery(store)?, Some(Recovery::Retry));
-        item.supersede_request(store)?;
+        assert_eq!(item.recovery(store)?.map(|(_, r)| r), Some(Recovery::Retry));
+        item.supersede_request(store, &row)?;
         assert_eq!(store.item(&d.id)?.status, "rejected");
     }
     Ok(())
@@ -737,3 +737,231 @@ async fn a_request_can_only_be_replaced_when_known_unsent() -> Result<()> {
 
 #[path = "measure_tests.rs"]
 mod measure_tests;
+
+fn person(id: &str) -> Request {
+    serde_json::from_value(json!({
+        "id":id,"to":{"address":format!("{id}@example.test"),"display_name":id},
+        "subject":id,"body":format!("Which room, {id}?"),"attachments":[]
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn several_requests_recover_only_the_failed_row_even_before_the_thread_was_saved(
+) -> Result<()> {
+    use crate::{closure::Actor, outbox::DeliveryOutcome};
+    for failed in 0..3 {
+        let mut f = Fixture::new()?;
+        let agent = f.agent(vec![])?;
+        let route = agent.context().outbox.as_ref().unwrap();
+        route.set_session_id("pine");
+        let rows = ["Ana", "Bo", "Cy"].map(person);
+        f.item.approved.as_mut().unwrap().people_to_ask = rows.to_vec();
+        f.item.status = Status::Started;
+        f.item.runs.push(Run {
+            session_id: "pine".into(),
+            run_id: "leaf".into(),
+        });
+        assert_eq!(f.item.startable()?.people_to_ask.len(), 3);
+        let out = &route.store;
+        for (i, row) in rows.iter().enumerate() {
+            let d = row
+                .stage(&f.item, &Fake("mail_send"), route, agent.context())
+                .await?;
+            assert_eq!(d.args, row.arguments("mint"));
+            assert!(rows[(i + 1) % 3].check_draft("mint", &d).is_err());
+            let mut extra = d.clone();
+            extra.args["bcc"] = json!("extra@example.test");
+            extra.args_before = extra.args.clone();
+            assert!(row.check_draft("mint", &extra).is_err());
+            f.item.drafts.push(d.id.clone());
+            out.begin_delivery(&d.id)?;
+            if i != failed {
+                out.resolve_with_receipt(
+                    &d.id,
+                    "sent",
+                    None,
+                    None,
+                    Actor::Owner,
+                    Some(MailReceipt {
+                        account: "mint".into(),
+                        thread_id: format!("t{i}"),
+                        message_id: format!("m{i}"),
+                        recipients: vec![row.to.address.clone()],
+                    }),
+                )?;
+                // Crash after the durable receipt but before Act::Outreach.
+            }
+        }
+        let id = &f.item.drafts[failed];
+        assert_eq!(
+            f.item.recovery(out)?.map(|(r, reason)| {
+                assert_eq!(r.id, rows[failed].id);
+                reason
+            }),
+            Some(Recovery::Uncertain(id.clone()))
+        );
+        assert!(f.item.supersede_request(out, &rows[failed]).is_err());
+        out.reconcile_delivery(
+            id,
+            DeliveryOutcome::NotDelivered,
+            "Checked Sent.",
+            Actor::Owner,
+        )?;
+        assert_eq!(
+            f.item.recovery(out)?.map(|(r, reason)| {
+                assert_eq!(r.id, rows[failed].id);
+                reason
+            }),
+            Some(Recovery::Retry)
+        );
+        f.item.supersede_request(out, &rows[failed])?;
+        for (i, id) in f.item.drafts.iter().enumerate() {
+            assert_eq!(
+                out.item(id)?.status,
+                if i == failed { "rejected" } else { "sent" }
+            );
+        }
+        std::fs::write(out.root().join(format!("{id}.json")), b"{")?;
+        assert!(f.item.recovery(out).is_err());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn several_requests_block_the_preview_and_only_the_named_answer_fills_it() -> Result<()> {
+    let f = Fixture::new()?;
+    let mut wire = serde_json::to_value(&f.item)?;
+    for key in ["approved", "proposed"] {
+        wire[key]["people_to_ask"] = json!([person("Ana"), person("Bo")]);
+        wire[key]["preview"]["blanks"][0]["source"] = json!({"kind":"outreach","request_id":"Bo"});
+    }
+    std::fs::write(f.store.path(&f.item.thread), serde_json::to_vec(&wire)?)?;
+    let key = &f.item.thread;
+    f.store.record(
+        key,
+        Act::Run(Run {
+            session_id: "pine".into(),
+            run_id: "leaf".into(),
+        }),
+    )?;
+    Session::create(
+        &f.dir.join("sessions"),
+        SessionMeta {
+            id: "pine".into(),
+            ..f.session()?.meta.clone()
+        },
+    )?;
+    let thread = |name: &str| Thread {
+        account: "mint".into(),
+        thread_id: format!("thread-{name}"),
+    };
+    for name in ["Ana", "Bo"] {
+        f.store.record(
+            key,
+            Act::Outreach {
+                request_id: name.into(),
+                thread: thread(name),
+            },
+        )?;
+    }
+    let mut item = f.store.record(
+        key,
+        Act::Answer {
+            thread: thread("Ana"),
+            message: "one".into(),
+        },
+    )?;
+    let reply = || json!({"thread_id":"spruce"});
+    assert!(item.prepare("mail_reply", &mut reply()).is_err());
+    assert!(item.opening()?.contains("Ana answered. Waiting for Bo."));
+
+    item.without.insert("Bo".into());
+    let mut args = reply();
+    let review = item.prepare("mail_reply", &mut args)?;
+    assert!(args["body_markdown"]
+        .as_str()
+        .unwrap()
+        .contains("{{count}}"));
+    assert!(review
+        .check_blanks(args["body_markdown"].as_str().unwrap())
+        .is_err());
+    f.store.record(
+        key,
+        Act::Answer {
+            thread: thread("Bo"),
+            message: "two".into(),
+        },
+    )?;
+    let session = f.session()?;
+    for (n, who, answer, ok) in [
+        ("first", "Ana", "one", false),
+        ("second", "Bo", "one", false),
+        ("third", "Bo", "two", true),
+    ] {
+        f.attempt(
+            &session,
+            n,
+            vec![
+                fetch(),
+                call(
+                    n,
+                    "mail_get_thread",
+                    json!({"account":"mint","thread_id":thread(who).thread_id,"answer_id":answer}),
+                ),
+                call(
+                    &format!("fill-{n}"),
+                    "fill_blank",
+                    json!({"name":"count","value":"seven","call_id":n}),
+                ),
+            ],
+        )
+        .await?;
+        assert_eq!(f.store.get(key)?.unwrap().fills.contains_key("count"), ok);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn several_requests_end_with_the_brief_or_its_planning_session() -> Result<()> {
+    use crate::workflow::{Workflow, WorkflowStore};
+    for action in ["drop", "task", "plan", "run"] {
+        let f = Fixture::new()?;
+        let now = chrono::Utc::now();
+        f.store.record(
+            &f.item.thread,
+            Act::Run(Run {
+                session_id: "pine".into(),
+                run_id: "one".into(),
+            }),
+        )?;
+        let flows = WorkflowStore::at(f.dir.join("workflows"));
+        let mut w = Workflow::new("tile-task".into(), "Tiles".into(), f.dir.to_path_buf(), now);
+        w.task_id = Some(w.id.clone());
+        w.session_id = Some("pine".into());
+        w.state = "waiting".into();
+        let rows=["Ana","Bo"].map(|name|json!({
+            "draft":name,"request":name,"item":f.item.item_id,"name":name,"since":now,"deadline":now,
+            "reply":{"from":format!("{name}@example.test"),"days":5,"root":f.dir.join("outbox"),"server":"mail","release":"pending"},
+            "problems":0,"without":false
+        }));
+        w.wait = Some(serde_json::from_value(
+            json!({"id":"wait","kind":"reply","what":"Ana","then":"Read","session":"pine","state":"waiting","since":now,"deadline":now,"outreach":rows}),
+        )?);
+        flows.create(w)?;
+        match action {
+            "drop" => {
+                f.store.apply(&f.item.thread, Act::DropTask, None).await?;
+            }
+            "task" => {
+                f.store.forget_task("tile-task")?;
+            }
+            _ => {
+                f.store
+                    .forget_session(if action == "plan" { "plan" } else { "pine" }, &[], &[])?;
+            }
+        }
+        assert!(flows.get("tile-task")?.wait.is_none(), "{action}");
+    }
+    Ok(())
+}

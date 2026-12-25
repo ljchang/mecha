@@ -261,6 +261,9 @@ pub struct Item {
     reads: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     answers: BTreeMap<String, String>,
+    /// Only an owner decision can leave these outreach blanks for review.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    without: BTreeSet<String>,
     /// Request id to the provider's account-scoped thread.
     pub outreach: BTreeMap<String, Thread>,
     pub drafts: Vec<String>,

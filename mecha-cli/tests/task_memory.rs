@@ -573,11 +573,8 @@ fn only_fresh_contact_and_draft_tasks_receive_earlier_evidence() {
         ("reach-someone", None),
         ("look-up", None),
         ("", None),
-        ("reach-someone", Some("count the lamps reach someone")),
-        (
-            "assemble-and-draft",
-            Some("count the lamps assemble and draft"),
-        ),
+        ("reach-someone", Some("count the lamps")),
+        ("assemble-and-draft", Some("count the lamps")),
     ] {
         board.task("Count the lamps", (!shape.is_empty()).then_some(shape));
         let (seal, records) = board.fresh();

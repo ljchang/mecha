@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **mecha hands over earlier work only when it is about the same thing.**
+  A chat or a task used to begin with whatever earlier passage came
+  nearest, which was mostly unrelated, marked the conversation private and
+  could stop a task from opening web pages. An earlier passage now has to
+  share at least two uncommon words with what you asked, or every word of
+  a task's name, so a task you repeat still finds its last run. Notices mecha
+  wrote itself are no longer kept as things you said.
+
 - **A forward from Outlook whose confirmation is lost stays in Sent.**
   mecha deleted that message and then asked you to check Sent for it. Now
   nothing is deleted once sending has begun, and a forward that fails
@@ -49,6 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decisions, findings, finished work and open questions from idle sessions.
   Notes stay out of chat and recall. The writer ships off and requires a
   `memory-prototype` build with `memory` and `work_notes` enabled.
+- **A mail plan can ask up to twelve people.** Start sends each reviewed
+  request separately. The row names who answered, who is still to answer
+  and whose request needs a retry or a check in Sent.
+- **Draft a reminder** at a missed deadline. You review and send each
+  reply separately. Each request gets at most one reminder.
 
 - **Schedules can run only when something changes.** In Autopilot,
   try a read-only check and see how often it found no change. The
@@ -125,6 +138,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   incognito chat's browse is not recorded and cannot be watched.
 
 ### Changed
+
+- **Qwen4 writes a few percent faster.** Its draft model now samples its
+  guesses the way the main model does, so more of them are kept. A router
+  already running picks this up when it restarts.
 
 - A task’s web chat and background runs now share saved steps when
   memory and planning are on. Picking up a list carries its writers’

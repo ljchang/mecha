@@ -40,10 +40,9 @@ A wait belongs to the task's workflow (`workflow.rs`) and holds:
 | checked | the last check's time and its closed result: `not yet`, `fired`, `cannot check` |
 | state | `waiting`, `fired`, `expired`, `cancelled` |
 
-**One open wait for each task.** A task waits for one thing at a time and
-may set the next wait when it wakes. Waiting on several people at once is
-the mail work row's (`WORK-MANAGER-DESIGN.md` §9.1), which needs several
-references, and it extends this record when it is built.
+**One open wait and one runner per task.** A brief's reply wait holds
+one entry per request. Each keeps its draft, account, thread, address,
+release time, deadline and first answer. Older single replies still run.
 
 `then` is a model's text. It is shown under the card's existing warning
 when the session that wrote it read outside content.
@@ -68,7 +67,9 @@ build that does not know the word reads `unknown`, which is shown as
 from the person asked wakes the work, once for each request, compared by
 whole address, case-insensitively. Ignore the owner's own messages.
 An automatic reply or a message from someone else joins one open
-question. The task stops watching when the first matching answer arrives.
+question per thread. In a brief, keep checking the other threads while
+answers are outstanding. A second answer can join a question but cannot
+earn another automatic wake.
 
 **A custom check** (part 2) is a program the run writes, for what nobody
 planned for. It runs in code mode's interpreter (`tool/code.rs`) with
@@ -163,6 +164,10 @@ with a fixed number of looks. That is a schedule's run and is not in parts
 - **It yields**: the background seat (`permit.rs`), a few wakes a pass,
   oldest first. **Pause all** holds wakes as it holds schedules, and what
   came due fires after Resume.
+- **Claim the poll once.** Carry all new answers into the same armed
+  run. The next poll reads from each original release, including mail
+  received during the run. A brief can wake once per request even when
+  it asks more than five people.
 - **A cap on wakes.** After five wakes with no act of the owner's on the
   task (an answer, a comment, a released draft, a Start), the next one asks
   and does not run. A wait can set a wait, and this is what bounds the
@@ -173,6 +178,17 @@ with a fixed number of looks. That is a schedule's run and is not in parts
 - **A task that is done, dropped or cancelled** cancels its wait.
 
 ## 5. The deadline
+
+**Ask once about the people whose deadlines passed.** Hold the list
+fixed until the owner answers or a reply changes it. Keep waiting
+renews only their clocks. Go on leaves their blanks for the owner.
+Stop ends the whole wait.
+
+**Draft a reminder sends nothing.** Offer it once a check finds no
+answer by the deadline. Stage a separate reply to each person shown.
+Keep checking while the owner reviews it. Rejection returns to the
+question. A release renews only that clock and ends the offer for
+that request. The first answer still earns the same single wake.
 
 A deadline raises one question in the question store, in harness words, on
 the task: what it was waiting for, since when, and three answers: keep

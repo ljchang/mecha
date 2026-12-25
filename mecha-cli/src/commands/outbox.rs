@@ -1499,9 +1499,62 @@ impl Surface {
 
 /// Only the invocation bearing the reviewed version can enter this path.
 /// Persist the wait before dispatch. A crash must never invite a second send.
-pub(super) async fn release_request(
+pub(super) async fn release_requests(
     global: &GlobalOpts,
     prepared: &setup::Prepared,
+    item: &mecha_core::work_brief::Item,
+    rows: &[mecha_core::work_brief::Request],
+    items: &mecha_core::work_brief::Store,
+    flows: &mecha_core::workflow::WorkflowStore,
+    markers: &mecha_core::runmarker::RunMarkers,
+) -> Result<()> {
+    let surface = Surface::build(global, Some(&prepared.workspace)).await?;
+    let zone = prepared.config.agent.timezone();
+    release_rows(
+        &surface,
+        &prepared.agent,
+        zone,
+        item,
+        rows,
+        items,
+        flows,
+        markers,
+    )
+    .await
+}
+
+/// Each row in turn. One that fails leaves the rest to go, and the first
+/// failure is the one said. A stop sends nothing after it.
+#[allow(clippy::too_many_arguments)]
+async fn release_rows(
+    surface: &Surface,
+    agent: &mecha_core::agent::Agent,
+    zone: Option<chrono_tz::Tz>,
+    item: &mecha_core::work_brief::Item,
+    rows: &[mecha_core::work_brief::Request],
+    items: &mecha_core::work_brief::Store,
+    flows: &mecha_core::workflow::WorkflowStore,
+    markers: &mecha_core::runmarker::RunMarkers,
+) -> Result<()> {
+    let task = item.task_id.as_deref().context("Missing task.")?;
+    let mut result = Ok(());
+    for row in rows {
+        if markers.cancel_requested(task) {
+            break;
+        }
+        if let Err(e) = release_request(surface, agent, zone, item, row, items, flows).await {
+            if result.is_ok() {
+                result = Err(e.context(format!("Check the request to {}.", row.label())));
+            }
+        }
+    }
+    result
+}
+
+async fn release_request(
+    surface: &Surface,
+    agent: &mecha_core::agent::Agent,
+    zone: Option<chrono_tz::Tz>,
     item: &mecha_core::work_brief::Item,
     row: &mecha_core::work_brief::Request,
     items: &mecha_core::work_brief::Store,
@@ -1511,21 +1564,18 @@ pub(super) async fn release_request(
         wait::{MailRoute, Wait},
         work_brief::{Act, Thread},
     };
-    let cx = prepared.agent.context();
+    let cx = agent.context();
     let route = cx.outbox.as_ref().context("Missing outbox.")?;
     let task = item.task_id.as_deref().context("Missing task.")?;
     let session = route.session_id().context("Missing request session.")?;
-    let tool =
-        setup::find_tool(prepared.agent.registry(), "mail_send").context("Mail unavailable.")?;
-    let mail = MailRoute::for_run(
-        route,
-        prepared.agent.registry(),
-        prepared.config.agent.timezone(),
-    )
-    .context("No reply wait route.")?;
-    let surface = Surface::build(global, Some(&prepared.workspace)).await?;
+    let tool = setup::find_tool(agent.registry(), "mail_send").context("Mail unavailable.")?;
+    let mail = MailRoute::for_run(route, agent.registry(), zone).context("No reply wait route.")?;
+    // Asked here and not only of the caller: a request that went, or may
+    // have gone, is refused before anything is staged in its place.
+    item.supersede_request(&route.store, row)?;
     let draft = row.stage(item, tool.as_ref(), route, cx).await?;
-    let wait = Wait::planned_request(task, &session, &mail, &draft.id, &row.to.address)?;
+    let mut wait = Wait::planned_request(task, &session, &mail, &draft.id, &row.to.address)?;
+    wait.name_request(row.label());
     items
         .apply(&item.thread, Act::Stage(draft.id.clone()), None)
         .await?;
@@ -1533,10 +1583,12 @@ pub(super) async fn release_request(
     let store = &route.store;
     let _lock = store.lock()?;
     anyhow::ensure!(
-        items
-            .get(&item.thread)?
-            .is_some_and(|i| i.status == mecha_core::work_brief::Status::Started
-                && i.item_id == item.item_id),
+        items.get(&item.thread)?.is_some_and(|i| i.status
+            == mecha_core::work_brief::Status::Started
+            && i.item_id == item.item_id
+            && !i.ended()
+            && !i.outreach.contains_key(&row.id))
+            && !super::tasks::markers()?.cancel_requested(task),
         "The task stopped."
     );
     surface
@@ -1626,14 +1678,20 @@ fn log_reply(store: &OutboxStore, item: &OutboxItem, configured: Option<&Path>) 
             (None, Some(home)) => triaged_account(&home, thread),
             _ => None,
         };
-        log.append(&[Line::replied(
+        let mut line = Line::replied(
             account.or(found.as_deref()),
             thread,
             item.author().as_str(),
             item.edited(),
             &item.id,
             &chrono::Utc::now().to_rfc3339(),
-        )])
+        );
+        // A reminder follows our own message, so it answers nobody.
+        if item.work_review().is_some_and(|w| w.reminder.is_some()) {
+            line.event = mecha_core::mail_events::NUDGED.into();
+            line.message_id = item.mail_receipt.as_ref().map(|r| r.message_id.clone());
+        }
+        log.append(&[line])
     });
     if let Err(e) = written {
         eprintln!("mecha: the reply was sent, and the mail events log was not written: {e:#}");
@@ -2849,6 +2907,7 @@ mod tests {
             task: "task-oak".into(),
             server: "mail".into(),
             work: Some(Review {
+                reminder: None,
                 item: "oak".into(),
                 request: Some("room".into()),
                 done_when: None,
@@ -2889,6 +2948,195 @@ mod tests {
             .release_checked(&store, &draft, Actor::Owner, None, &[], start)
             .await
             .is_err());
+        Ok(())
+    }
+
+    /// Start's whole loop, over a scripted mail server: one failure leaves
+    /// the others alone, every request goes to its own person exactly once,
+    /// and a stop during the first send lets nothing after it go.
+    #[tokio::test]
+    async fn start_sends_every_other_request_past_a_failure_and_none_past_a_stop() -> Result<()> {
+        use mecha_core::{
+            agent::Agent,
+            config::PermissionMode,
+            message::{CompletionRequest, CompletionResponse},
+            notification::StartedBy,
+            outbox::{MailReceipt, OutboxRoute},
+            provider::{Provider, StreamSink},
+            tool::{ModeApprover, Registry, ToolCtx, ToolOutput},
+            work_brief::{Act, Run, Store, Thread},
+            workflow::WorkflowStore,
+        };
+        struct Silent;
+        #[async_trait::async_trait]
+        impl Provider for Silent {
+            fn local(&self) -> bool {
+                true
+            }
+            fn id(&self) -> &str {
+                "silent"
+            }
+            fn default_model(&self) -> &str {
+                "silent"
+            }
+            async fn complete(
+                &self,
+                _: &CompletionRequest,
+                _: Option<&StreamSink>,
+            ) -> Result<CompletionResponse> {
+                bail!("Sending a request needs no model.")
+            }
+        }
+        struct Send {
+            got: Arc<Mutex<Vec<String>>>,
+            fails: &'static str,
+            stops: bool,
+        }
+        #[async_trait::async_trait]
+        impl mecha_core::tool::Tool for Send {
+            fn name(&self) -> &str {
+                "mail__mail_send"
+            }
+            fn description(&self) -> &str {
+                "Fixture"
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type":"object"})
+            }
+            fn mcp_server(&self) -> Option<&str> {
+                Some("mail")
+            }
+            fn carried_files_arg(&self) -> Option<&'static str> {
+                Some("attachments")
+            }
+            async fn call(&self, args: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+                let to = args["to"].as_str().unwrap().to_owned();
+                self.got.lock().unwrap().push(to.clone());
+                if self.stops {
+                    assert!(crate::commands::tasks::markers()?.request_cancel("task-elm")?);
+                }
+                if to.starts_with(self.fails) {
+                    bail!("The connection dropped.");
+                }
+                let _ = ctx.mail_receipt.as_ref().unwrap().set(MailReceipt {
+                    account: "mint".into(),
+                    thread_id: format!("thread-{to}"),
+                    message_id: format!("message-{to}"),
+                    recipients: vec![to],
+                });
+                Ok(ToolOutput::ok("sent"))
+            }
+        }
+
+        for stops in [false, true] {
+            let home = crate::testenv::HomeGuard::new("brief-loop");
+            let items = Store::in_home(&home.dir);
+            let key = Thread {
+                account: "mint".into(),
+                thread_id: "leaf".into(),
+            };
+            let person = |id: &str| {
+                json!({"id":id,"to":{"address":format!("{id}@example.test")},
+                    "subject":"Place","body":"Which room?","attachments":[]})
+            };
+            let brief = serde_json::from_value(json!({
+                "deliverable":"reply","goes_to":{"addresses":[{"address":"elm@example.test"}]},
+                "preview":{"text":"Thank you.","blanks":[]},
+                "steps":[{"by":"mecha","text":"Prepare the reply."}],
+                "people_to_ask":[person("ash"),person("oak"),person("fir")],
+                "done_when":{"kind":"reply_sent","id":"leaf"}
+            }))?;
+            let plan = Act::Plan {
+                session_id: "plan".into(),
+                take: false,
+            };
+            items.apply(&key, plan, None).await?;
+            let propose = Act::Propose {
+                session_id: "plan".into(),
+                brief,
+            };
+            items.apply(&key, propose, None).await?;
+            let version = items
+                .apply(&key, Act::AgreeUnder("task-elm".into()), None)
+                .await?
+                .version();
+            items.apply(&key, Act::Agree { version }, None).await?;
+            let flows = WorkflowStore::default_store()?;
+            let guard = flows.start_task(
+                "task-elm",
+                "Reply",
+                "elm",
+                &home.dir,
+                StartedBy::Owner,
+                chrono::Utc::now(),
+            )?;
+            let run = Run {
+                session_id: "elm".into(),
+                run_id: guard.run_id().into(),
+            };
+            let item = items.apply(&key, Act::Run(run), None).await?;
+
+            let got = Arc::new(Mutex::new(vec![]));
+            let mail = || Send {
+                got: got.clone(),
+                fails: if stops { "nobody" } else { "oak" },
+                stops,
+            };
+            let mut registry = Registry::new();
+            registry.insert(Arc::new(mail()));
+            let mut agent = Agent::new(
+                Box::new(Silent),
+                registry,
+                Arc::new(ModeApprover {
+                    mode: PermissionMode::ReadOnly,
+                }),
+                ToolCtx {
+                    workspace: home.dir.clone(),
+                    ..Default::default()
+                },
+                Default::default(),
+                None,
+            )?;
+            let route = OutboxRoute::new(
+                OutboxStore::open(home.dir.join("outbox"))?,
+                ["mail__mail_send".to_string()],
+                [],
+            );
+            assert!(route.task.set("task-elm".into()).is_ok());
+            route.set_session_id("elm");
+            agent.set_outbox(Arc::new(route));
+            let mut surface = empty_surface();
+            surface.tools.registry.insert(Arc::new(mail()));
+            let markers = crate::commands::tasks::markers()?;
+            markers.mark_running_for("task-elm", None, Some("elm"))?;
+
+            let rows = item.approved.as_ref().unwrap().people_to_ask.clone();
+            let result = release_rows(
+                &surface, &agent, None, &item, &rows, &items, &flows, &markers,
+            )
+            .await;
+            let after = items.get(&key)?.unwrap();
+            let sent: Vec<_> = after.outreach.keys().map(String::as_str).collect();
+            if stops {
+                assert_eq!(*got.lock().unwrap(), ["ash@example.test"]);
+                continue;
+            }
+            let said = format!("{:#}", result.unwrap_err());
+            assert!(said.contains("oak"), "{said}");
+            assert_eq!(
+                *got.lock().unwrap(),
+                ["ash@example.test", "oak@example.test", "fir@example.test"]
+            );
+            assert_eq!(sent, ["ash", "fir"]);
+            // A second pass sends nobody anything again, the failed one
+            // included, since it may have arrived.
+            let again = release_rows(
+                &surface, &agent, None, &after, &rows, &items, &flows, &markers,
+            )
+            .await;
+            assert!(again.is_err());
+            assert_eq!(got.lock().unwrap().len(), 3);
+        }
         Ok(())
     }
 
@@ -3060,6 +3308,38 @@ mod tests {
             unheld_args(&json!("text"), &["expect_recipients"]),
             json!("text")
         );
+    }
+
+    /// A reminder answers nobody, so its release is a nudge on the log and
+    /// not a reply. It is logged where it is sent, so one released after its
+    /// task's wait has ended is on the record too.
+    #[test]
+    fn a_released_reminder_is_logged_as_a_nudge() {
+        let store = temp_store();
+        let mut item = store
+            .stage_by_harness(
+                "mail__mail_reply",
+                json!({"account":"mint","thread_id":"leaf","message_id":"first"}),
+            )
+            .unwrap();
+        item.task_mail = Some(
+            serde_json::from_value(json!({"task":"task-elm","server":"mail","work":{
+                "item":"elm","allowed":["oak@example.test"],"outside":[],"blanks":[],"located":[],
+                "reminder":{"original":"request","question":"asked"}}}))
+            .unwrap(),
+        );
+        item.mail_receipt = Some(mecha_core::outbox::MailReceipt {
+            account: "mint".into(),
+            thread_id: "leaf".into(),
+            message_id: "second".into(),
+            recipients: vec!["oak@example.test".into()],
+        });
+        log_reply(&store, &item, None);
+        let lines = reply_log(&store, None).unwrap().0.load().unwrap().lines;
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].event, mecha_core::mail_events::NUDGED);
+        assert_eq!(lines[0].message_id.as_deref(), Some("second"));
+        assert_eq!(lines[0].outbox_item.as_deref(), Some(item.id.as_str()));
     }
 
     /// A released reply is one line on the mail events log: the thread,

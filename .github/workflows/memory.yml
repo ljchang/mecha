@@ -27,6 +27,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # The core and CLI test builds compile together, and with full debug info
+  # the runner ran out of memory and killed rustc before a test ran, twice
+  # on 2026-12-25. Backtraces keep their lines.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_BUILD_JOBS: "2"
 
 jobs:
   memory:
