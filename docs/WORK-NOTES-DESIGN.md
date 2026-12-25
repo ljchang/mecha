@@ -234,7 +234,7 @@ a new idea beside it.
 Left alone on purpose: concepts, recomposition, promotion and the screen.
 Each needs more history than there is.
 
-## 12. One system: the consolidation (proposed 2026-12-25)
+## 12. One system: the consolidation (agreed 2026-12-25)
 
 The owner's aim: "something very clean, that works well, and is reliable, and
 useful". Work notes are the first piece built to the shape below, and not a
@@ -287,7 +287,7 @@ what it replaces in the same pull request.
 | Step | Do | Delete |
 |---|---|---|
 | A | Notes in shadow (§9 step 1); lessons on related tools pool | Nothing yet |
-| B | Remove the experiment-only code | About 20,000 lines. The owner's plan of 2026-11-14, held until integration was finished; it needs their word |
+| B | Remove the experiment-only code | About 20,000 lines. The owner's plan of 2026-11-14, approved 2026-12-25 |
 | C | One hand-over door: notes, passages and past attempts through one search | The task-only opening search; the separate attempts hand-over; the unused episode and concept hand-overs |
 | D | Give chat step lists their own binding | The per-turn copy of web chats |
 | E | Lessons move into agent memory and are handed over when relevant | The learned-rules files, the always-on rules block, the nightly replay and its ledgers |
