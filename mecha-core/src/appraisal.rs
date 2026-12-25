@@ -2901,6 +2901,19 @@ mod tests {
             revision: digest(&audit),
         };
         assert_eq!(authority.check(&binding), SourceStatus::Checked);
+
+        // A cost summary can follow the sealed prefix. A changed record,
+        // altered audit or withdrawn source cannot keep the old authority.
+        fs::write(root.join("session"), format!("{transcript}{{}}\n")).unwrap();
+        assert_ne!(authority.check(&binding), SourceStatus::Checked);
+        fs::write(root.join("session"), &transcript).unwrap();
+        let path = store.join(format!("{}.audit", binding.locator));
+        fs::write(&path, format!("{audit} ")).unwrap();
+        assert_ne!(authority.check(&binding), SourceStatus::Checked);
+        fs::write(&path, &audit).unwrap();
+        assert_eq!(authority.check(&binding), SourceStatus::Checked);
+        authority.withdraw(&binding.locator).unwrap();
+        assert_eq!(authority.check(&binding), SourceStatus::Withheld);
         fs::remove_dir_all(root).unwrap();
     }
 
