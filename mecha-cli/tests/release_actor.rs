@@ -11,6 +11,8 @@
 // The shell case needs the `/proc` walk; off Linux its helper is unused.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
+mod owner_command;
+
 use mecha_core::agent::Taint;
 use mecha_core::closure::{Actor, RunPosture};
 use mecha_core::outbox::{OutboxKind, OutboxStore, Provenance};
@@ -18,7 +20,7 @@ use mecha_core::session::{Record, RunStats, SessionKind, SessionMeta};
 use mecha_core::shell_registry::{Registration, ShellRegistry};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
 const SESSION: &str = "20260927T090000-northwind";
 const BODY: &str = "Hi Sam,\n\nThursday at 2pm works for the Northwind Labs visit.\n\nDana";
@@ -88,13 +90,16 @@ impl Fixture {
     }
 
     fn mecha(&self, args: &[&str]) -> Output {
-        let out = Command::new(env!("CARGO_BIN_EXE_mecha"))
+        self.run(args, &[])
+    }
+
+    fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let out = owner_command::mecha()
             .args(args)
+            .envs(env.iter().copied())
             .current_dir(self.root.join("work"))
             .env("MECHA_HOME", self.root.join("home"))
-            .env("MECHA_SESSION_KIND", "test")
             .env_remove("MECHA_SESSION_DIR")
-            .env_remove("MECHA_OUTBOX_DIR")
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENAI_API_KEY")
             .env_remove(mecha_core::closure::POSTURE_ENV)
@@ -142,6 +147,17 @@ fn an_owners_unchanged_release_is_a_success() {
     let set = f.successes();
     assert_eq!(set["by_kind"]["sent_unchanged"], 1, "{set:#}");
     assert_eq!(set["exemplars"]["count"], 1, "{set:#}");
+}
+
+#[test]
+fn a_coding_agents_approval_earns_no_owner_exemplar() {
+    let (f, id) = Fixture::new();
+    f.run(
+        &["outbox", "approve", &id, "-y"],
+        &[("CODEX_SESSION_ID", "fixture")],
+    );
+    assert_eq!(f.resolved_by(&id), Some(Actor::OwnerApproved));
+    assert_eq!(f.successes()["exemplars"]["count"], 0);
 }
 
 /// The forge: a run's `shell` that runs `mecha outbox approve -y` on its own

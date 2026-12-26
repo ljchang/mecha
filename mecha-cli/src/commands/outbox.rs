@@ -354,23 +354,27 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
     }
 }
 
-/// Who is resolving items in this process — decided once, before anything
-/// is resolved, the way `mecha tasks set` decides who closes a task
-/// (`APPRAISAL-WIRING-DESIGN.md` R16a's ruling D3; `closure::attribute`).
-///
-/// `owner` only where no registered `shell` and no live delegated or
-/// scheduled run is above this process and the posture variable is absent
-/// — the owner's terminal, or a surface's own child (the web review, the
-/// TUI's `/outbox`, a Slack tap, voice's release). `owner-approved` under an
-/// interactive run's registered shell: a model ran this behind the
-/// approver. Everything else — another posture, a claimed variable, a
-/// redirected home, a registry or marker directory that cannot be read — is
-/// `unknown`, and a resolve is **stamped, not refused**: rejecting a draft
-/// sends nothing, and the stamp is what keeps the words from reading as the
-/// owner's. A marker directory that cannot be read is `unknown` rather than
-/// an error for the same reason.
-pub(crate) use super::actor::acting_actor;
-use super::actor::acting_actor_explained;
+/// Only the outbox checks for other agents. The owner can delegate task
+/// commands, but an agent's edits and reasons are never owner corrections.
+pub(crate) fn acting_actor() -> Actor {
+    acting_actor_explained().0
+}
+
+fn acting_actor_explained() -> (Actor, Option<String>) {
+    let reading = super::actor::acting_actor_explained();
+    if reading.0 != Actor::Owner {
+        return reading;
+    }
+    match mecha_core::closure::coding_agent_shell(|key| std::env::var_os(key)) {
+        Some(marker) => (
+            Actor::OwnerApproved,
+            Some(format!(
+                "this command inherited {marker} from a coding agent's shell"
+            )),
+        ),
+        None => reading,
+    }
+}
 
 /// What a demotion note is about.
 #[derive(Clone, Copy)]

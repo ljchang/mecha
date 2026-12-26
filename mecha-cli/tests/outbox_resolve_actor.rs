@@ -10,6 +10,8 @@
 // The shell cases need the `/proc` walk; off Linux their helpers are unused.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
+mod owner_command;
+
 use mecha_core::agent::Taint;
 use mecha_core::closure::{Actor, RunPosture};
 use mecha_core::outbox::{OutboxItem, OutboxKind, OutboxStore, Provenance, Rejection};
@@ -57,39 +59,30 @@ impl Fixture {
             .unwrap()
     }
 
-    /// `mecha outbox reject <id> --reason …`, with `env` exported the way
-    /// a model's `bash -lc` could export it.
-    fn reject(&self, id: &str, env: &[(&str, &str)]) -> Output {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_mecha"));
-        c.args(["outbox", "reject", id, "--reason", REASON])
-            .current_dir(self.root.join("work"))
+    fn command(&self, env: &[(&str, &str)]) -> Command {
+        let mut c = owner_command::mecha();
+        c.current_dir(self.root.join("work"))
             .env("MECHA_HOME", self.root.join("home"))
-            .env("MECHA_SESSION_KIND", "test")
-            .env_remove("MECHA_OUTBOX_DIR")
-            .env_remove(mecha_core::closure::POSTURE_ENV);
-        for (k, v) in env {
-            c.env(k, v);
-        }
-        c.output().unwrap()
+            .env_remove(mecha_core::closure::POSTURE_ENV)
+            .envs(env.iter().copied());
+        c
     }
 
-    /// `mecha outbox edit <id> --body-file …` — the web review's own path —
-    /// with `env` exported as for [`Self::reject`].
+    fn reject(&self, id: &str, env: &[(&str, &str)]) -> Output {
+        self.command(env)
+            .args(["outbox", "reject", id, "--reason", REASON])
+            .output()
+            .unwrap()
+    }
+
     fn edit(&self, id: &str, body: &str, env: &[(&str, &str)]) -> Output {
         let file = self.root.join(format!("{id}.md"));
         std::fs::write(&file, body).unwrap();
-        let mut c = Command::new(env!("CARGO_BIN_EXE_mecha"));
-        c.args(["outbox", "edit", id, "--body-file"])
-            .arg(&file)
-            .current_dir(self.root.join("work"))
-            .env("MECHA_HOME", self.root.join("home"))
-            .env("MECHA_SESSION_KIND", "test")
-            .env_remove("MECHA_OUTBOX_DIR")
-            .env_remove(mecha_core::closure::POSTURE_ENV);
-        for (k, v) in env {
-            c.env(k, v);
-        }
-        c.output().unwrap()
+        self.command(env)
+            .args(["outbox", "edit", id, "--body-file"])
+            .arg(file)
+            .output()
+            .unwrap()
     }
 
     fn resolved(&self, id: &str) -> OutboxItem {
@@ -133,6 +126,116 @@ fn a_reject_at_the_owners_own_door_is_the_owners() {
     assert_eq!(done.status, "rejected");
     assert_eq!(done.resolved_by, Some(Actor::Owner));
     assert_eq!(done.rejection_reason(), Some(REASON));
+}
+
+#[test]
+fn a_coding_agents_reason_is_never_the_owners_correction() {
+    let f = Fixture::new();
+    for marker in [
+        "CLAUDECODE",
+        "AI_AGENT",
+        "CODEX_THREAD_ID",
+        "CODEX_SESSION_ID",
+        "CODEX_TOOL_CALL_ID",
+    ] {
+        let item = f.staged();
+        let out = f.reject(&item.id, &[(marker, "1")]);
+        ok(&out);
+        let done = f.resolved(&item.id);
+        assert_eq!(done.resolved_by, Some(Actor::OwnerApproved), "{marker}");
+        assert_eq!(done.rejection_reason(), None);
+        let note = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            note.contains("note: the reason is recorded as owner-approved")
+                && note.contains(marker),
+            "{note}"
+        );
+    }
+    let item = f.staged();
+    ok(&f.reject(&item.id, &[("CLAUDECODE", ""), ("AI_AGENT", "")]));
+    assert_eq!(f.resolved(&item.id).resolved_by, Some(Actor::Owner));
+}
+
+#[test]
+fn a_coding_agents_edit_is_not_the_owners_writing() {
+    let f = Fixture::new();
+    let item = f.staged();
+    let out = f.edit(
+        &item.id,
+        "Use the large spool.",
+        &[("AI_AGENT", "claude-code_fixture")],
+    );
+    ok(&out);
+    let edited = f.resolved(&item.id);
+    assert_eq!(edited.edited_by, Some(Actor::OwnerApproved));
+    let note = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        note.contains("note: the edit is recorded as owner-approved") && note.contains("AI_AGENT"),
+        "{note}"
+    );
+    assert!(!note.contains("claude-code_fixture"));
+}
+
+#[test]
+fn reconciling_from_an_agent_shell_keeps_the_agent_stamp() {
+    let f = Fixture::new();
+    let item = f.staged();
+    f.store().begin_delivery(&item.id).unwrap();
+    let out = f
+        .command(&[("CODEX_THREAD_ID", "fixture")])
+        .args([
+            "outbox",
+            "reconcile",
+            &item.id,
+            "--outcome",
+            "delivered",
+            "--evidence",
+            "fixture receipt",
+        ])
+        .output()
+        .unwrap();
+    ok(&out);
+    assert_eq!(f.resolved(&item.id).resolved_by, Some(Actor::OwnerApproved));
+}
+
+#[test]
+fn an_agents_review_stamps_its_rejection() {
+    let f = Fixture::new();
+    let item = f.staged();
+    let input = f.root.join("answer");
+    std::fs::write(&input, "r\n").unwrap();
+    let out = f
+        .command(&[("CLAUDECODE", "1")])
+        .args(["outbox", "review", &item.id])
+        .stdin(std::fs::File::open(input).unwrap())
+        .output()
+        .unwrap();
+    ok(&out);
+    assert_eq!(f.resolved(&item.id).resolved_by, Some(Actor::OwnerApproved));
+}
+
+#[test]
+fn an_agents_poll_pick_is_an_outbox_edit() {
+    let f = Fixture::new();
+    let home = f.root.join("home");
+    std::fs::write(home.join("config.toml"), "[features]\nfrontdoor = true\n").unwrap();
+    let dir = home.join("factory/polls");
+    std::fs::create_dir_all(&dir).unwrap();
+    let item = f
+        .store()
+        .stage_by_harness("calendar_create_event", serde_json::json!({}))
+        .unwrap();
+    let poll = serde_json::json!({"poll_id":"spool","participants":[],"lifecycle":{
+        "pick_item":item.id, "ranked":[{"start":"2030-01-01T10:00:00Z","end":"2030-01-01T11:00:00Z"}]
+    }});
+    std::fs::write(dir.join("spool.json"), poll.to_string()).unwrap();
+    let out = f
+        .command(&[("AI_AGENT", "fixture")])
+        .args(["polls", "pick", "spool", "1"])
+        .output()
+        .unwrap();
+    ok(&out);
+    assert_eq!(f.resolved(&item.id).edited_by, Some(Actor::OwnerApproved));
 }
 
 /// The forge: a reject arriving through a model's `shell` is never stamped
@@ -210,7 +313,10 @@ fn a_claimed_posture_with_no_registered_shell_is_not_the_owner() {
     let f = Fixture::new();
     for stamp in ["interactive", "delegated"] {
         let item = f.staged();
-        ok(&f.reject(&item.id, &[("MECHA_RUN_POSTURE", stamp)]));
+        ok(&f.reject(
+            &item.id,
+            &[("MECHA_RUN_POSTURE", stamp), ("AI_AGENT", "fixture")],
+        ));
         let done = f.resolved(&item.id);
         assert_eq!(done.resolved_by, Some(Actor::Unknown), "{stamp}");
         assert_eq!(done.rejection_reason(), None, "{stamp}");

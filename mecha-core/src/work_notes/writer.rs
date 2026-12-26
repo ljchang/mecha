@@ -13,11 +13,15 @@ greetings and things a tool can simply read. Never record whether a draft is
 waiting, superseded or sent. The outbox tracks draft status. Reply with JSON only.
 {"operations":[]} if nothing merits a note. Otherwise return individual operations like
 {"operations":[{"op":"add","name":"Build cache","summary":"Cache layout","kind":"decided","text":"Use a shared cache","source":{"message":0,"quote":"use a shared cache"}}]}
-Use topic_id instead of name and summary for an existing topic. To replace an entry
-use op supersede and target its entry id in "target". To resolve an open item use
-op close with its target and a new done entry. Keep text under 600 characters.
-Kinds: decided requires an exact quote from the owner, learned records a finding,
-done a completed action, open an unfinished item. Always cite the message number.
+Pick a topic by subject. Use its topic_id or start a new one if none fits.
+Check current entries before adding. If these messages settle, change or repeat
+one, replace it instead of adding beside it. Use op supersede for any kind,
+or close for open items with a new done entry. Give the entry id in "target"
+and up to eight more in "also" (a list of ids from the same topic).
+For decided, quote the owner exactly and write only what the owner said in
+that message. What the assistant worked out is learned. Use done for finished
+work and open for unfinished work. Keep text under 600 characters.
+Always cite the message number.
 For a tool call include its id in source.call. Never return a rewritten note."#;
 
 pub fn eligible(kind: Option<SessionKind>) -> bool {
@@ -76,6 +80,8 @@ struct Operation {
     name: Option<String>,
     summary: Option<String>,
     target: Option<String>,
+    #[serde(default)]
+    also: Vec<Value>,
     kind: Kind,
     text: String,
     source: Source,
@@ -188,6 +194,16 @@ impl Snapshot {
                 note.entries.retain(|e| e.origin == Origin::Clean);
             }
             topics.retain(|n| !n.entries.is_empty());
+        } else {
+            // Ranking, rendering and near-name matching use the same label.
+            for note in &mut topics {
+                if note.topic.name == UNLABELLED {
+                    if let Some(name) = note.outside_name.take() {
+                        note.topic.name = name;
+                        note.topic.summary = std::mem::take(&mut note.outside_summary);
+                    }
+                }
+            }
         }
         let mut writer = Writer {
             pass: Pass {
@@ -228,13 +244,35 @@ impl Writer {
                 n.entries.last().map(|e| e.created_at),
             ))
         });
+        // Spend the block newest first, then show it in store order.
+        // Even six full entries on the best match cost only 3,600.
+        let mut left = 24_000;
         for note in candidates.into_iter().take(8) {
-            let from = note.entries.len().saturating_sub(6);
-            self.shown.push(Note {
-                topic: note.topic.clone(),
-                outside_name: None,
-                entries: note.entries[from..].to_vec(),
-            });
+            let mut entries = Vec::new();
+            for (age, entry) in note.entries.iter().rev().enumerate() {
+                if age >= 6 && !matches!(entry.kind, Kind::Open | Kind::Decided) {
+                    continue;
+                }
+                let size = entry.text.chars().count();
+                if size > left {
+                    left = 0;
+                    break;
+                }
+                left -= size;
+                entries.push(entry.clone());
+            }
+            if !entries.is_empty() {
+                entries.reverse();
+                self.shown.push(Note {
+                    topic: note.topic.clone(),
+                    outside_name: None,
+                    outside_summary: String::new(),
+                    entries,
+                });
+            }
+            if left == 0 {
+                break;
+            }
         }
         // Include earlier failures, but never a fix from a future window.
         let messages = &self.messages[..self.pass.through];
@@ -298,6 +336,7 @@ impl Writer {
                 name: Some(format!("{} calls", episode.tool)),
                 summary: Some("Failed calls and what worked".into()),
                 target: None,
+                also: vec![],
                 kind: Kind::Learned,
                 text,
                 source: Source {
@@ -406,7 +445,23 @@ impl Writer {
         Ok(())
     }
 
-    fn apply(&self, mut op: Operation, now: DateTime<Utc>) -> Check<Record> {
+    fn target(&self, id: &str) -> Check<&Entry> {
+        if self
+            .pass
+            .records
+            .iter()
+            .any(|r| r.entry.targets().any(|t| t == id))
+        {
+            return Err("target");
+        }
+        self.shown
+            .iter()
+            .flat_map(|n| &n.entries)
+            .find(|e| e.id == id)
+            .ok_or("target")
+    }
+
+    fn apply(&mut self, mut op: Operation, now: DateTime<Utc>) -> Check<Record> {
         if self.pass.records.len() >= 64 {
             return Err("limit");
         }
@@ -418,28 +473,12 @@ impl Writer {
         }
         self.check_source(&mut op)?;
         let target = match (op.op.as_str(), op.target.as_deref()) {
-            ("add", None) => None,
-            ("close" | "supersede", Some(id)) => {
-                let old = self
-                    .shown
-                    .iter()
-                    .flat_map(|n| &n.entries)
-                    .find(|e| e.id == id)
-                    .ok_or("target")?;
-                if self
-                    .pass
-                    .records
-                    .iter()
-                    .any(|r| r.entry.target() == Some(id))
-                {
-                    return Err("target");
-                }
-                Some(old)
-            }
+            ("add", None) if op.also.is_empty() => None,
+            ("close" | "supersede", Some(id)) => Some(self.target(id)?),
             _ => return Err("operation"),
         };
         let topic = self.topic(&op, target)?;
-        let entry = Entry {
+        let mut entry = Entry {
             id: id(&format!(
                 "{}:{}:{}:{}",
                 self.pass.session,
@@ -456,11 +495,34 @@ impl Writer {
             source: op.source,
             supersedes: op.target.clone().filter(|_| op.op == "supersede"),
             closes: op.target.filter(|_| op.op == "close"),
+            also: vec![],
         };
         if target.is_some_and(|e| !entry.can_replace(e)) {
             return Err("protected_target");
         }
+        for (i, value) in op.also.into_iter().enumerate() {
+            if let Err(why) = self.add_target(&mut entry, i, value) {
+                *self.pass.dropped.entry(why.into()).or_default() += 1;
+            }
+        }
         Ok(Record { topic, entry })
+    }
+
+    fn add_target(&self, entry: &mut Entry, index: usize, value: Value) -> Check<()> {
+        if index >= MAX_ALSO {
+            return Err("limit");
+        }
+        let Value::String(id) = value else {
+            return Err("target");
+        };
+        if entry.targets().any(|t| t == id) {
+            return Err("target");
+        }
+        if !entry.can_replace(self.target(&id)?) {
+            return Err("protected_target");
+        }
+        entry.also.push(id);
+        Ok(())
     }
 
     fn topic(&self, op: &Operation, target: Option<&Entry>) -> Check<Topic> {

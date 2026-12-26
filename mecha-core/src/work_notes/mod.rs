@@ -59,11 +59,23 @@ pub struct Entry {
     pub source: Source,
     pub supersedes: Option<String>,
     pub closes: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
+const MAX_ALSO: usize = 8;
+
 impl Entry {
-    fn target(&self) -> Option<&str> {
-        self.supersedes.as_deref().or(self.closes.as_deref())
+    fn targets(&self) -> impl Iterator<Item = &str> {
+        self.supersedes
+            .as_ref()
+            .or(self.closes.as_ref())
+            .into_iter()
+            .flat_map(|first| {
+                std::iter::once(first)
+                    .chain(self.also.iter().take(MAX_ALSO))
+                    .map(String::as_str)
+            })
     }
 
     fn can_replace(&self, earlier: &Entry) -> bool {
@@ -81,9 +93,9 @@ pub struct Record {
 
 pub type Counts = BTreeMap<String, usize>;
 
-// Version zero read only the ends of a long chat. Keep its evidence
-// of outside content, but read the chat again from the beginning.
-const VERSION: u32 = 1;
+// Earlier writers missed the middle of chats or lost sight of old decisions.
+// Keep their evidence of outside content and reread from the beginning.
+const VERSION: u32 = 2;
 
 /// A failed attempt carries no entries. The next attempt at this same
 /// endpoint replaces it.
@@ -117,10 +129,11 @@ pub struct Stats {
 #[derive(Debug, Clone, Serialize)]
 pub struct Note {
     pub topic: Topic,
-    /// What the last quarantined entry called this topic, for the owner's
-    /// readout alone. No writer is shown it: `topic` is what they get.
+    /// Kept apart from the clean label for the owner and quarantined writers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outside_name: Option<String>,
+    #[serde(skip)]
+    outside_summary: String,
     pub entries: Vec<Entry>,
 }
 
@@ -228,9 +241,10 @@ impl Kept {
                 let note = notes.entry(entry.topic_id.clone()).or_insert_with(|| Note {
                     topic: Topic::unlabelled(entry.topic_id.clone(), topic.board.clone()),
                     outside_name: None,
+                    outside_summary: String::new(),
                     entries: Vec::new(),
                 });
-                if let Some(id) = entry.target() {
+                for id in entry.targets() {
                     note.entries
                         .retain(|old| old.id != id || !entry.can_replace(old));
                 }
@@ -240,6 +254,7 @@ impl Kept {
                 // An entry added by topic id carries the placeholder it was shown.
                 if entry.origin != Origin::Clean && topic.name != UNLABELLED {
                     note.outside_name = Some(topic.name.clone());
+                    note.outside_summary.clone_from(&topic.summary);
                 }
                 note.entries.push(entry);
             }
