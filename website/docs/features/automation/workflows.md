@@ -11,8 +11,8 @@ waiting work into one readout. It includes pending drafts and unanswered
 questions even when you have not created a workflow. A source that cannot be
 read is reported as unavailable.
 
-In the web interface the workflows themselves are a view of the task board —
-**Tasks → workflows** — and the home page's **Follow-through** line opens it.
+In the web interface the workflows themselves are at
+**Tasks → Schedules**, under **Follow-ups**, and the home page's **Follow-through** line opens it.
 Review drafts in **Mail → Drafts**, or open **Drafts** on Home even with
 Mail off. Answer or dismiss questions in **Tasks → Needs you**.
 
@@ -83,7 +83,7 @@ are not tied to a task, so a cancelled workflow does not stop one.
 Cancellation does not claim success and requires an active runner to be stopped
 first. Closing a workflow leaves graph task closure to `mecha tasks set`.
 
-In the web interface, open **Tasks → workflows**, expand **Finished workflows**
+In the web interface, open **Tasks → Schedules**, expand **Finished workflows**
 at the bottom and choose **Reopen workflow** to continue a finished or cancelled
 task conversation.
 This preserves the launch gates while making completion reversible from a phone.

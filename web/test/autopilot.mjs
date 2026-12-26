@@ -146,7 +146,13 @@ test('an unread failure outside the run window cannot give an all-clear', () => 
   const past = alert(schedule(1, 'failed'));
   const missing = runsOf(feed(), [], bell(past));
   assert.ok(activityLine({ ...missing, checks: [] }, null, 0).warning);
-  assert.match(missing.gaps.join(' '), /bell/i);
+  assert.match(activityLine({ ...missing, checks: [] }, null, 0).text, /1 unread alert in the bell/);
+  // Every store answered, so nothing may claim a read failed.
+  assert.deepEqual(missing.gaps, []);
+  const open = { items: [{ source: 'draft', id: 'd', session: 's', task: 't' }], gaps: [] };
+  const staged = { id: 'n', source: 'task', name: 't', session: 's', staged: true, read: false, conclusion: 'needs-you' };
+  assert.deepEqual(autopilotView(feed(), { items: [], gaps: [] }, bell(staged), true).strays, ['n']);
+  assert.deepEqual(autopilotView(feed(), open, bell(staged), true).strays, []);
   assert.deepEqual(runsOf(feed(), [], bell(alert(parked))).gaps, []);
   assert.deepEqual(runsOf(feed(), [], bell({ ...past, read: true })).gaps, []);
 });
@@ -645,8 +651,11 @@ test('a read bell item still targets the open draft, and only ids carry projects
   const byId = tasksById([{ id: 't', name: 'Same', project: 'Glaze' }]);
   assert.equal(byId.get('t').project, 'Glaze');
   assert.equal(byId.get('Same'), undefined);
-  assert.equal(askHeading({ ...draft, task: 't' }, byId).subtitle, 'Draft to release · Glaze');
+  assert.equal(askHeading({ ...draft, task: 't' }, byId).subtitle, 'Draft to release · sweep · Glaze');
   assert.doesNotMatch(askHeading({ question: { question: 'outside words', tainted: true } }, byId).title, /outside words/);
+  assert.equal(askHeading({ ...draft, schedule: 'morning', blocks: 'overdue' }, new Map()).subtitle.includes('Overdue'), true);
+  const asked = { source: 'question', schedule: 'morning', question: { question: 'Which week?', tainted: false } };
+  assert.equal(askHeading(asked, new Map()).subtitle, 'Question · morning');
 });
 
 test('the demo has a real plan, a draft and a live task with a project', () => {
@@ -677,4 +686,13 @@ test('an editor opened during a partial read survives the next gap until a compl
   assert.deepEqual(retainedAsks(held, null, open), [a]);
   assert.deepEqual(retainedAsks(held, { items: [b], gaps: ['questions'] }, open), [a]);
   assert.deepEqual(retainedAsks(held, { items: [b], gaps: [] }, open), []);
+});
+
+test('showing more of one day leaves the other days folded', () => {
+  const at = (day, n) => ({ key: `${day}-${n}`, kind: 'trigger', name: `job ${n}`, state: 'done', questions: [], finished_at: new Date(2026, 8, day, 9, n).toISOString() });
+  const finished = [3, 4].flatMap(day => Array.from({ length: RECENT + 2 }, (_, n) => at(day, n)));
+  const runs = { checks: [], running: [], waits: [], finished };
+  const now = new Date(2026, 8, 4, 12).getTime();
+  const open = activityView(runs, { expanded: new Set([new Date(2026, 8, 3).getTime()]) }, now).days;
+  assert.deepEqual(open.map(d => d.groups.length), [RECENT, RECENT + 2]);
 });

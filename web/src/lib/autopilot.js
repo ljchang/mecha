@@ -261,13 +261,12 @@ export function runsOf(body, questions, listing, boardOn = true) {
   }
   // The bell outlives the run window. An old question can be checked
   // against the open store, but an old failure can still need attention.
+  // It is not a gap: every store answered.
   const matched = new Set(needs.map((r) => r.key));
-  if (items.some((n) => !n.read && !n.question && interrupts.has(n.conclusion) &&
-    (boardOn || n.source !== 'task') && !matched.has(n.id))) {
-    gaps.push('Some unread alerts have no matching run here. Check the bell.');
-  }
+  const strays = items.filter((n) => !n.read && !n.question && interrupts.has(n.conclusion) &&
+    (boardOn || n.source !== 'task') && !matched.has(n.id)).map((n) => n.id);
   for (const rows of [needs, running, waits, finished]) rows.sort((a, b) => time(b) - time(a));
-  return { needs, running, waits, finished, gaps };
+  return { needs, running, waits, finished, gaps, strays };
 }
 
 // Jobs' last.status accounts for a slot. Only a matching run says how
@@ -339,10 +338,11 @@ export function autopilotView(body, list, notices, boardOn) {
     match(n.id, n.question, n.staged, n.session, n.source === 'task' && n.name,
       n.source === 'schedule' && n.name, n.source === 'follow-up');
   }
-  return { ...runs, checks, targets, gaps };
+  // An alert whose ask is open is already under Needs you.
+  return { ...runs, checks, targets, gaps, strays: runs.strays.filter(id => !targets.has(id)) };
 }
 
-function dayOf(row) {
+export function dayOf(row) {
   const date = new Date(time(row));
   return Number.isFinite(date.valueOf()) ? date.setHours(0, 0, 0, 0) : -Infinity;
 }
@@ -369,7 +369,7 @@ export function activityView(runs, filters, now) {
   const days = [];
   let count = checks.length + running.length + waits.length;
   for (const day of [...byDay.keys()].sort((a, b) => b - a)) {
-    const view = finishedView(byDay.get(day), filters);
+    const view = finishedView(byDay.get(day), { ...filters, expanded: filters.expanded?.has(day) });
     if (!view.count) continue;
     count += view.count;
     days.push({ ...view, day, label: dayLabel(day, now) });
@@ -384,14 +384,15 @@ export function activityLine(runs, pause, now) {
   const finished = runs.finished.filter(r => dayOf(r) === today);
   const problems = runs.checks.length + finished.filter(r => priority(r) > 1 || r.state === 'unknown').length;
   const summary = problems ? `${problems} problem${problems === 1 ? '' : 's'}`
+    : runs.strays.length ? `${runs.strays.length} unread alert${runs.strays.length === 1 ? '' : 's'} in the bell`
     : runs.running.length ? `${runs.running.length} running` : `${finished.length} finished`;
   if (runs.gaps.length) {
     const known = problems || runs.running.length ? ' ' + summary : '';
     return { text: prefix + 'Runs could not be read in full.' + known, warning: true };
   }
-  const older = runs.checks.some(r => dayOf(r) !== today);
+  const older = (!problems && runs.strays.length) || runs.checks.some(r => dayOf(r) !== today);
   return {
     text: prefix + (older ? 'mecha’s activity: ' : 'mecha’s activity today: ') + summary,
-    warning: !!(problems || pause),
+    warning: !!(problems || runs.strays.length || pause),
   };
 }

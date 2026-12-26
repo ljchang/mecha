@@ -176,6 +176,15 @@
     <button aria-pressed={schedules} onclick={() => navigate('autopilot/schedules')}>Schedules</button>
   </div>
 
+  <!-- An answer can fail after the owner has moved to another view. -->
+  {#if error || replies.continued.length}
+    <div class="notes">
+      {#if error}<p class="warn" role="alert">{error}</p>{/if}
+      {#each replies.continued as c (c.id)}
+        <p role="status">Your answer continues in the chat. <button onclick={() => navigate(chatHref(c.session).slice(1))}>Open chat</button></p>
+      {/each}
+    </div>
+  {/if}
   {#if tab === 'review'}
     <div class="back">
       <button onclick={() => navigate('tasks')}>‹ Back to {boardOn ? 'List' : 'Activity'}</button>
@@ -190,10 +199,6 @@
       {#if asks !== undefined}
         {#each askGaps(asks) as gap}<p class="warn">{gap}</p>{/each}
       {/if}
-      {#if error}<p class="warn" role="alert">{error}</p>{/if}
-      {#each replies.continued as c (c.id)}
-        <p role="status">Your answer continues in the chat. <button onclick={() => navigate(chatHref(c.session).slice(1))}>Open chat</button></p>
-      {/each}
       <Needs {asks} {actions} {tasks} {now} refresh={refreshAsks} target={route.ask} active={home} />
     </div>
     {#if boardOn}
@@ -260,6 +265,9 @@
   .tabs button { font-size: 15px; text-align: left; padding: 0; color: var(--text-muted); border: none; border-radius: 0; border-bottom: 2px solid transparent; }
   .tabs button[aria-pressed=true] { border-color: var(--accent-400); color: var(--text); }
   main { flex: 1; min-height: 0; overflow-y: auto; padding: 16px var(--gutter) 80px; }
+  /* The list behind an open sheet stays still. */
+  main:has(:global(dialog[open])) { overflow: hidden; }
+  .notes { padding: 0 var(--gutter); }
   .line { width: 100%; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; text-align: left; margin-bottom: 6px; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent-400); }
   .hazard { background: var(--hazard); }

@@ -23,11 +23,11 @@
   <button class="summary" aria-expanded={open} onclick={toggle}>
     <span class="dot {badge.cls}"></span>
     <span class="title"><bdi>{finishedTitle(row)}</bdi>
-      {#if group?.rows.length > 1} · {group.rows.length} runs{/if}
-      {#if group?.worst && group.worst !== row}<span class="broke"> · earlier {runBadge(group.worst).word}</span>{/if}
+      {#if group?.rows.length > 1}{' · '}{group.rows.length} runs{/if}
+      {#if group?.worst && group.worst !== row}<span class="broke">{' · '}earlier {runBadge(group.worst).word}</span>{/if}
     </span>
     <span class="when">{live ? 'now' : at ? new Date(at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : ''}</span>
-    <span class="line {badge.cls}">{resultLine(row)}{#if task?.project} · <bdi>{task.project}</bdi>{/if}</span>
+    <span class="line {badge.cls}">{resultLine(row)}{#if task?.project}{' · '}<bdi>{task.project}</bdi>{/if}</span>
     {#if unread || taint || group?.rows.some(r => r.result?.unread)}
       <span class="flags">
         {#if unread}Unread{:else if group?.rows.some(r => r.result?.unread)}Earlier unread{/if}

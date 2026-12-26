@@ -3,7 +3,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { apiFetch as fetch } from './api.js';
   import { runVerb, verbOf, HOLD_MS } from './keymap.js';
-  import { activityView, bellTargetTracker, scheduleNames, pruneOpenRows, finishedTitle } from './autopilot.js';
+  import { activityView, dayOf, bellTargetTracker, scheduleNames, pruneOpenRows, finishedTitle } from './autopilot.js';
   import { openChatHref } from './background.js';
   import { resultIndex } from './results.js';
   import { browsesOfRun } from './browser-view.js';
@@ -15,7 +15,8 @@
   let outcome = $state('All');
   let schedule = $state('');
   let query = $state('');
-  let expanded = $state(false);
+  // By day: showing more of one day must not unfold the others.
+  const expanded = new SvelteSet();
   const rows = $derived([...runs.checks, ...runs.running, ...runs.waits, ...runs.finished]);
   const names = $derived(scheduleNames(rows));
   const feed = $derived(activityView(runs, { outcome, schedule, query, expanded }, now));
@@ -87,7 +88,7 @@
     const key = active && target;
     if (!arriving(key, ready && rows.some(r => r.key === key))) return;
     clearFilters();
-    expanded = true;
+    expanded.add(dayOf(rows.find(r => r.key === key)));
     openRows.add(key);
     tick().then(() => document.getElementById('run-' + encodeURIComponent(key))?.scrollIntoView({ block: 'center' }));
   });
@@ -165,6 +166,7 @@
     <p>Reading the runs…</p>
   {:else}
     {#each runs.gaps as gap}<p class="warn">{gap}</p>{/each}
+    {#if runs.strays.length}<p>Some unread alerts have no matching run here. Check the bell.</p>{/if}
     {#if route.missing && !route.ask}
       <p class="warn">This run is outside the available list.
         {#if fallback}<button onclick={() => navigate(fallback.slice(1))}>Open chat</button>{/if}
@@ -199,8 +201,9 @@
         {/each}
       </div>
       {#if day.older}
-        <button class="more" aria-expanded={expanded} onclick={() => expanded = !expanded}>
-          {expanded ? 'Hide' : 'Show'} {day.older} older {day.older === 1 ? 'run' : 'runs'}
+        <button class="more" aria-expanded={expanded.has(day.day)}
+          onclick={() => expanded.has(day.day) ? expanded.delete(day.day) : expanded.add(day.day)}>
+          {expanded.has(day.day) ? 'Hide' : 'Show'} {day.older} older {day.older === 1 ? 'run' : 'runs'}
         </button>
       {/if}
     {/each}

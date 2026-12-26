@@ -73,7 +73,7 @@
         </button>
         {#if open}
           <div class="content">
-            <AskRow {ask} {actions} {refresh} {now} />
+            <AskRow {ask} {actions} {refresh} {now} titled draftShown={!!drafts[ask.id]?.detail} />
             {#if ask.source === 'draft'}
               {@const draft = drafts[ask.id]}
               {#if draft?.detail}

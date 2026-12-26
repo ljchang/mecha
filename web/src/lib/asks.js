@@ -40,8 +40,9 @@ export function askHeading(ask, tasks) {
       'follow-up': 'Follow-up proposal' })[ask.source] ?? ask.kind;
   // The warning belongs before outside words, even when the row is folded.
   const question = q?.kind !== 'plan' && q?.tainted === false && q.question;
+  const title = question || task?.name || ask.name || ask.schedule || ask.handle || kind;
   return {
-    title: question || task?.name || ask.name || ask.schedule || ask.handle || kind,
-    subtitle: [kind, task?.project].filter(Boolean).join(' · '),
+    title,
+    subtitle: [kind, ask.blocks === 'overdue' && 'Overdue', ask.schedule !== title && ask.schedule, task?.project].filter(Boolean).join(' · '),
   };
 }
