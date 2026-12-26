@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Outbox actions from Claude Code and Codex shells now count as
+  `owner-approved`.** This includes taps on a surface started from that
+  shell. The nightly learner had turned an agent's rejection reason into
+  a rule as if you had written it.
+
 - **Work notes revisit older decisions and open items.** The writer
   rereads chats and can replace several entries at once. The last six
   entries alone left settled questions open, and identical labels mixed
