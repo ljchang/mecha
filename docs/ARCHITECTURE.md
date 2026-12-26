@@ -15407,6 +15407,11 @@ the router probe. No agent, tool or recall path reads its output.
 - **Drop a bad link and keep a sourced entry if its topic resolves.**
   Guessing an unseen topic is still forbidden. A missing target and
   variations in the shape of `also` cost the writer whole decisions.
+- **Have the server enforce the JSON where it can.** With a fixed
+  seed a retry tends to repeat itself: in a trial, one window's three
+  tries ended at the same length, none could be read, and the walk
+  skipped it. The schema stops at the envelope. Code
+  still checks each operation and drops a bad one alone.
 - **A replacement belongs to the later session.** It names the earlier
   entry and up to eight others by shown id. A store dependency would erase
   the replacement when its predecessor was forgotten. Editing the

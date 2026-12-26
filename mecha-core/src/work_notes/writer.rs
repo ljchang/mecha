@@ -25,6 +25,18 @@ work and open for unfinished work. Keep text under 600 characters.
 Always cite the message number.
 For a tool call include its id in source.call. Never return a rewritten note."#;
 
+/// Hold the reply to a list in JSON, no more. With a fixed seed a retry can
+/// repeat an unreadable reply until the window is skipped. The shape of an
+/// operation is left to `finish`, which drops a bad one alone.
+pub(super) fn envelope() -> Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {"operations": {"type": "array", "items": {"type": "object"}}},
+        "required": ["operations"],
+        "additionalProperties": false
+    })
+}
+
 pub fn eligible(kind: Option<SessionKind>) -> bool {
     matches!(
         kind,
