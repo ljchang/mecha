@@ -254,20 +254,24 @@ mod tests {
     }
 
     #[test]
-    fn work_notes_forget_covers_both_versions_at_the_same_offset() -> Result<()> {
+    fn work_notes_forget_covers_all_versions_at_the_same_offset() -> Result<()> {
         let home = crate::work::tests::HomeGuard::new();
         let memory =
             SessionMemory::open_for_recovery(&crate::memory_home::initialize(home.dir())?)?;
         let mut old = read("early", &Kept::default(), None);
+        let mut previous = old.clone();
+        previous.version = 1;
+        previous.origin = crate::work_notes::Origin::Quarantined;
+        previous.records[0].entry.origin = previous.origin;
         old.version = 0;
         old.through = 0;
-        old.origin = crate::work_notes::Origin::Quarantined;
-        old.records[0].entry.origin = old.origin;
+        memory.retain_notes(&previous)?;
         memory.retain_notes(&old)?;
         let kept = memory.notes_kept()?;
         assert!(kept.current().is_empty());
         let current = read("early", &kept, None);
-        assert_eq!(current.origin, old.origin);
+        assert_eq!(current.origin, previous.origin);
+        assert_eq!(current.through, previous.through);
         memory.retain_notes(&current)?;
         let kept = memory.notes_kept()?;
         assert_eq!(kept.passes.len(), 2);
@@ -275,6 +279,7 @@ mod tests {
         memory.forget_session("early")?;
         assert!(memory.notes_kept()?.passes.is_empty());
         assert!(memory.retain_notes(&old).is_err());
+        assert!(memory.retain_notes(&previous).is_err());
         assert!(memory.retain_notes(&current).is_err());
         Ok(())
     }

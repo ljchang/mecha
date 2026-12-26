@@ -216,8 +216,178 @@ fn a_clean_writer_never_sees_outside_words_or_labels() {
         let text = r.messages[0].text();
         assert!(text.contains("Measure the width"));
         assert_eq!(text.contains("hidden-body"), q);
-        assert!(!text.contains("hidden-title") && !text.contains("hidden-summary"));
+        assert_eq!(text.contains("hidden-title"), q);
+        assert_eq!(text.contains("hidden-summary"), q);
     }
+}
+
+fn shown(kept: &Kept, session: &str) -> Value {
+    let text = transcript(false) + &lines(vec![Message::user("Check the rim")], false);
+    let req = Writer::new(session, &text, kept)
+        .unwrap()
+        .request("m")
+        .unwrap();
+    serde_json::from_str(req.messages[0].text().lines().nth(1).unwrap()).unwrap()
+}
+
+#[test]
+fn old_open_items_and_decisions_stay_in_reach_in_store_order() {
+    let mut done = op();
+    done["kind"] = json!("done");
+    let mut decision = op();
+    decision["kind"] = json!("decided");
+    decision["source"]["quote"] = json!("blue spool");
+    let mut ops = vec![op(), done.clone(), decision];
+    ops.extend(vec![done; 6]);
+    let kept = Kept {
+        passes: vec![write(&Kept::default(), "a", &transcript(false), ops)],
+    };
+    let ids = |i: usize| &kept.passes[0].records[i].entry.id;
+    let topics = shown(&kept, "b");
+    let entries = topics[0]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 8);
+    for (entry, i) in entries.iter().zip([0, 2, 3, 4, 5, 6, 7, 8]) {
+        assert_eq!(entry["id"], *ids(i));
+    }
+    let mut hidden = change("supersede", &kept);
+    hidden["target"] = json!(ids(1));
+    let p = write(
+        &kept,
+        "b",
+        &transcript(false),
+        vec![hidden, change("close", &kept)],
+    );
+    assert_eq!(p.dropped["target"], 1);
+    assert_eq!(p.records.len(), 1);
+}
+
+#[test]
+fn the_entry_budget_goes_to_the_best_topic_then_the_newest_entries() {
+    let mut full = op();
+    full["text"] = json!("ø".repeat(600));
+    let mut other = full.clone();
+    other["name"] = json!("Wheels");
+    let mut kept = Kept {
+        passes: vec![write(
+            &Kept::default(),
+            "a",
+            &transcript(false),
+            vec![full; 45],
+        )],
+    };
+    kept.passes
+        .push(write(&kept, "b", &transcript(false), vec![other; 7]));
+    // A later window of a ranks a ahead of the more recent b.
+    let topics = shown(&kept, "a");
+    assert_eq!(topics.as_array().unwrap().len(), 1);
+    let entries = topics[0]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 40);
+    assert_eq!(entries[0]["id"], kept.passes[0].records[5].entry.id);
+    assert_eq!(entries[39]["id"], kept.passes[0].records[44].entry.id);
+    let topics = shown(&kept, "c");
+    assert_eq!(topics[0]["entries"].as_array().unwrap().len(), 7);
+    assert_eq!(topics[1]["entries"].as_array().unwrap().len(), 33);
+}
+
+#[test]
+fn only_an_outside_writer_matches_an_outside_name() {
+    let kept = Kept {
+        passes: vec![write(&Kept::default(), "a", &transcript(true), vec![op()])],
+    };
+    let mut typo = op();
+    typo["name"] = json!("Spool size");
+    let clean = write(&kept, "b", &transcript(false), vec![typo.clone()]);
+    let outside = write(&kept, "b", &transcript(true), vec![typo]);
+    let original = &kept.passes[0].records[0].topic;
+    assert_ne!(clean.records[0].topic.id, original.id);
+    assert_eq!(clean.records[0].topic.name, "Spool size");
+    assert_eq!(outside.records[0].topic.id, original.id);
+    assert_eq!(outside.records[0].topic.summary, original.summary);
+}
+
+#[test]
+fn a_bad_extra_target_costs_only_itself() {
+    let mut other = op();
+    other["name"] = json!("Wheels");
+    let mut done = op();
+    done["kind"] = json!("done");
+    let mut kept = Kept {
+        passes: vec![write(
+            &Kept::default(),
+            "a",
+            &transcript(false),
+            vec![op(), op(), done, other, op(), op()],
+        )],
+    };
+    let id = |i: usize| &kept.passes[0].records[i].entry.id;
+    let mut close = change("close", &kept);
+    close["also"] = json!([id(0), id(1), id(1), id(2), id(3), "missing", 42, id(4)]);
+    let mut repeat = close.clone();
+    repeat["target"] = json!(id(1));
+    let mut replace = change("supersede", &kept);
+    replace["target"] = json!(id(5));
+    replace["also"] = json!([id(4), id(2)]);
+    let p = write(&kept, "b", &transcript(false), vec![close, repeat, replace]);
+    assert_eq!(p.records.len(), 2);
+    assert_eq!(p.dropped.values().sum::<usize>(), 8);
+    kept.passes.push(p);
+    let remaining = kept
+        .current()
+        .into_iter()
+        .flat_map(|n| n.entries)
+        .filter(|e| e.session == "a")
+        .count();
+    assert_eq!(remaining, 1);
+    // The replacing session grew to hold outside content.
+    kept.passes[1].origin = Origin::Quarantined;
+    assert_eq!(
+        kept.current()
+            .iter()
+            .map(|n| n.entries.len())
+            .sum::<usize>(),
+        8
+    );
+}
+
+#[test]
+fn an_outside_writer_cannot_replace_a_clean_entry_through_also() {
+    let mut kept = first();
+    kept.passes
+        .push(write(&kept, "b", &transcript(true), vec![op(), op()]));
+    let mut replace = change("supersede", &kept);
+    replace["target"] = json!(kept.passes[1].records[0].entry.id);
+    replace["also"] = json!([
+        kept.passes[0].records[0].entry.id,
+        kept.passes[1].records[1].entry.id
+    ]);
+    let p = write(&kept, "c", &transcript(true), vec![replace]);
+    assert_eq!(p.dropped["protected_target"], 1);
+    kept.passes.push(p);
+    let entries = &kept.current()[0].entries;
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].session, "a");
+}
+
+#[test]
+fn at_most_eight_extra_targets_survive_the_round_trip() {
+    let mut kept = Kept {
+        passes: vec![write(
+            &Kept::default(),
+            "a",
+            &transcript(false),
+            vec![op(); 10],
+        )],
+    };
+    let mut close = change("close", &kept);
+    close["also"] = json!(kept.passes[0].records[1..]
+        .iter()
+        .map(|r| &r.entry.id)
+        .collect::<Vec<_>>());
+    let p = write(&kept, "b", &transcript(false), vec![close]);
+    assert_eq!(p.records.len(), 1);
+    assert_eq!(p.dropped.values().sum::<usize>(), 1);
+    kept.passes.push(serde_json::from_value(json!(p)).unwrap());
+    assert_eq!(kept.current()[0].entries.len(), 2);
 }
 
 fn change(action: &str, kept: &Kept) -> Value {
@@ -527,6 +697,11 @@ fn the_prompt_leaves_draft_status_to_the_outbox_and_keeps_owner_choices() {
         "accounts",
         "people",
         "recurring job",
+        "by subject",
+        "settle, change or repeat",
+        "also",
+        "only what the owner said",
+        "assistant worked out",
     ] {
         assert!(system.contains(term), "{term}");
     }

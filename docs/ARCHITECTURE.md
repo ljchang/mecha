@@ -15373,13 +15373,22 @@ the router probe. No agent, tool or recall path reads its output.
 - **Oldest first, across nights.** `Kept::current` takes store order for
   time. Read newest first, a backlog would put an old open item on top of
   the later entry that finished it.
+- **Show what can go stale.** Include current decisions and open items
+  alongside each topic's last six entries. Spend 24,000 characters of
+  entry text in rank order, newest first within a topic, then show them
+  in store order. In a 48-entry topic the last six alone hid both a
+  settled question and a decision the writer kept twice.
+- **Only a quarantined writer may use an outside label.** Give it the
+  name and summary before matching or showing topics. Identical
+  placeholders mixed unrelated work and hid near duplicates.
 - **A replacement belongs to the later session.** It names the earlier
-  entry by id. A store dependency would erase the replacement when its
-  predecessor was forgotten. Editing the predecessor would lose it when
-  the replacement was forgotten. `Kept::current` folds in store order,
+  entry and up to eight others by shown id. A store dependency would erase
+  the replacement when its predecessor was forgotten. Editing the
+  predecessor would lose it when the replacement was forgotten.
+  `Kept::current` folds in store order,
   after withdrawing marked sessions. It checks origin again because a
   session can grow or a saved word can be unknown to this build. Only a
-  clean entry can name a topic or displace another clean entry.
+  clean entry can supply the clean label or displace another clean entry.
 
 ## Recall
 
