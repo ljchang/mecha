@@ -16,7 +16,8 @@ cannot close the task.
 In **Needs you**, open a schedule, follow-up or browse and choose **Reject**,
 or open a draft and choose **Discard**. You have five seconds to **Undo**.
 Closing the card or switching views commits the decision. **Say why** stops
-the timer so you can add an optional reason. **Back** cancels the decision.
+the timer so you can add an optional reason. Leaving then still rejects it, with
+what you typed. **Back** cancels the decision.
 
 ## The board
 

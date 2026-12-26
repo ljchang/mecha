@@ -318,6 +318,15 @@ for (const route of ROUTES) {
     await check('', 'Not needed', '');
     await page.clock.fastForward(5100);
     await check('', 'Not needed', '');
+
+    // Leaving while saying why is still the reject, with the words typed.
+    await page.evaluate(() => location.hash = '#tasks');
+    await start();
+    await press('Say why');
+    await reason.fill('Too often');
+    await page.evaluate(() => location.hash = '#home');
+    await row.waitFor({state: 'detached'});
+    await check('', 'Not needed', '', 'Too often');
   } catch (e) {
     failures.push(`reject a schedule: ${String(e.message).split('\n')[0]}`);
   }

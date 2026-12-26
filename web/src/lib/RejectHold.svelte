@@ -64,8 +64,10 @@
     }
   }
 
+  // Reject was already pressed: only Undo and Back take it back.
   function flush(keepalive = false) {
     if (phase === 'hold') submit('', keepalive);
+    else if (phase === 'reason') submit(reason, keepalive);
   }
 
   $effect(() => {
