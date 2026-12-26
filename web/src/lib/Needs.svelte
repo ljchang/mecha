@@ -13,6 +13,7 @@
   const newTarget = bellTargetTracker();
   let last = $state.raw([]);
   let note = $state('');
+  let noteEl = $state();
 
   // A failed poll cannot close an editor. Keep missing rows inert until
   // their store answers again.
@@ -53,17 +54,26 @@
     const timer = setTimeout(() => { note = ''; }, 8000);
     return () => clearTimeout(timer);
   });
+  // The decided card closes, which can leave the page far below the list. Say
+  // what happened where the owner can see it.
+  function decided(line) {
+    note = line;
+    tick().then(() => noteEl?.scrollIntoView({ block: 'center' }));
+  }
   function changed(detail, message) {
     drafts[detail.id] = { detail };
-    note = message || (detail.status === 'sent' ? 'Sent.' : detail.status === 'rejected' ? 'Discarded.' : '');
-    if (detail.status !== 'pending') {
+    const line = message || (detail.status === 'sent' ? 'Sent.' : detail.status === 'rejected' ? 'Discarded.' : '');
+    if (detail.status === 'pending') note = line;
+    else {
+      opened.delete('draft:' + detail.id);
+      decided(line);
       refreshDraftCount();
       refresh();
     }
   }
 </script>
 
-{#if note}<p role="status">{note}</p>{/if}
+{#if note}<p role="status" bind:this={noteEl}>{note}</p>{/if}
 {#if rows.length || missing.length}
   <section class="needs" aria-label="Needs you">
     <h2>Needs you</h2>
@@ -78,7 +88,7 @@
         </button>
         {#if open}
           <div class="content">
-            <AskRow {ask} {actions} {refresh} {now} titled draftShown={!!drafts[ask.id]?.detail} />
+            <AskRow {ask} {actions} {refresh} {now} titled ondecided={decided} draftShown={!!drafts[ask.id]?.detail} />
             {#if ask.source === 'draft'}
               {@const draft = drafts[ask.id]}
               {#if draft?.detail}
