@@ -18,8 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Outbox actions from Claude Code and Codex shells now count as
   `owner-approved`.** This includes taps on a surface started from that
-  shell. Release permissions stay the same. The nightly learner had turned
-  an agent's rejection reason into a rule as if you had written it.
+  shell. You can still have an agent send a draft, but not one whose
+  recipients the agent changed. The nightly learner had turned an agent's
+  rejection reason into a rule as if you had written it.
 
 - **Work notes revisit older decisions and open items.** The writer
   rereads chats, reuses board topics by name and keeps sourced notes

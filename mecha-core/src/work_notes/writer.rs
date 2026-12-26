@@ -28,6 +28,7 @@ For a tool call include its id in source.call. Never return a rewritten note."#;
 /// Hold the reply to a list in JSON, no more. With a fixed seed a retry can
 /// repeat an unreadable reply until the window is skipped. The shape of an
 /// operation is left to `finish`, which drops a bad one alone.
+#[cfg(feature = "memory-prototype")]
 pub(super) fn envelope() -> Value {
     serde_json::json!({
         "type": "object",
