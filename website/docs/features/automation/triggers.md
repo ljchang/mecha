@@ -588,7 +588,7 @@ the model to stay quiet. A run you start by hand still delivers its
 answer. When such a run has nothing to share, what you receive is the
 sentence "Nothing to report."
 
-A quiet run keeps its `ok` slot. It skips `notify`, the bell and Results.
+A quiet run keeps its `ok` slot. It skips `notify`, the bell and unread results.
 Tasks → Activity lists it as read in **Finished**. `mecha trigger runs`
 and `show` say **nothing to report**. With `carry_last_answer` on, the
 next run gets the last real answer. The doctor still checks for a run

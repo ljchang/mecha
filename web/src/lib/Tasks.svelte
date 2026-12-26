@@ -786,8 +786,9 @@
       let quiet = 0;
       for (let i = 0; i < 240; i++) {
         await new Promise((r) => setTimeout(r, 5000));
-        if (left || !active) break;
-        if (document.hidden) continue;
+        if (left) break;
+        // Leaving the view must not forget a run that has yet to announce itself.
+        if (!active || document.hidden) continue;
         await load({ poll: true });
         // An open card follows the steps. A collapsed card uses only
         // the presence of a plan to tell planning from working.

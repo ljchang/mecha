@@ -100,20 +100,23 @@
     reload: () => reload(),
   });
   let held = $state.raw(null);
-  let timer;
   function hold(row) {
     if (held) commit();
     held = row;
-    timer = setTimeout(commit, HOLD_MS);
   }
   function undo() {
-    clearTimeout(timer);
     held = null;
   }
   function commit() {
     if (held) controls.seen(held);
     undo();
   }
+  // Count down only while Undo is on screen.
+  $effect(() => {
+    if (!held || !active) return;
+    const timer = setTimeout(commit, HOLD_MS);
+    return () => clearTimeout(timer);
+  });
   onDestroy(commit);
 
   function onKey(e) {
@@ -125,24 +128,24 @@
     }
     const verb = runVerb(e);
     if (!verb) return;
-    const cards = [...page.querySelectorAll('article[id^=run-]')];
-    const current = cards.indexOf(document.activeElement?.closest('article'));
+    const articles = [...page.querySelectorAll('article[id^=run-]')];
+    const current = articles.indexOf(document.activeElement?.closest('article'));
     if (verb === 'primary') {
       if (current < 0) return;
-      const row = rows.find(r => cards[current].id === 'run-' + encodeURIComponent(r.key));
+      const row = rows.find(r => articles[current].id === 'run-' + encodeURIComponent(r.key));
       const href = row && openChatHref(row);
       if (href) {
         controls.seen(row);
         navigate(href.slice(1));
       } else {
-        cards[current].querySelector('.summary')?.click();
+        articles[current].querySelector('.summary')?.click();
       }
       return;
     }
-    if (!cards.length) return;
+    if (!articles.length) return;
     e.preventDefault();
-    const index = Math.max(0, Math.min(cards.length - 1, current + (verb === 'next' ? 1 : -1)));
-    cards[index].focus();
+    const index = Math.max(0, Math.min(articles.length - 1, current + (verb === 'next' ? 1 : -1)));
+    articles[index].focus();
   }
 </script>
 

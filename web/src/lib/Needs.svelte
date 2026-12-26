@@ -48,6 +48,11 @@
     }
   });
 
+  $effect(() => {
+    if (!note) return;
+    const timer = setTimeout(() => { note = ''; }, 8000);
+    return () => clearTimeout(timer);
+  });
   function changed(detail, message) {
     drafts[detail.id] = { detail };
     note = message || (detail.status === 'sent' ? 'Sent.' : detail.status === 'rejected' ? 'Discarded.' : '');
