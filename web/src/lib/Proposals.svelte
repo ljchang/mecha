@@ -1,5 +1,6 @@
 <script>
   import { untrack } from 'svelte';
+  import RejectHold from './RejectHold.svelte';
   import WatchProposal from './WatchProposal.svelte';
   import { features } from './features.svelte.js';
   import { refuses } from './features.js';
@@ -14,7 +15,7 @@
   // Accepting a proposal off a
   // one-line title is the failure this queue exists to prevent. The server
   // refuses an unread decision too — a greyed button is only a suggestion.
-  let { store = 'rules', onstore = () => {}, single = null, onclose, ondecide } = $props();
+  let { store = 'rules', onstore = () => {}, single = null, onclose, ondecide, active = true, pending } = $props();
 
   // Short enough to sit three-across on a phone. The store's own word for
   // itself ("rule proposals") comes from the API and heads the list.
@@ -26,10 +27,7 @@
   let error = $state(null);
   let busy = $state(false);
   let toast = $state(null);
-  // Which confirmation is open: null, 'reject', or 'accept'. Accept needs
-  // one too on the entities store — see `noUndo`.
-  let sheet = $state(null);
-  let reason = $state('');
+  let confirming = $state(false);
 
   const dash = (v) => (v === null || v === undefined ? '—' : v);
 
@@ -70,6 +68,7 @@
     from;
     if (only) { const id = only; untrack(() => open({ id })); return; }
     reading = null;
+    confirming = false;
     loadList();
   });
 
@@ -93,7 +92,7 @@
       if (reading !== opened) return;
       if (typeof card?.text !== 'string' || !card.text.trim()) throw new Error('Could not read this proposal.');
       if (store === 'proposedjobs' && card.id !== row.id) throw new Error('Proposal id changed.');
-      reading = { row, text: card.text, card: store === 'proposedjobs' && card.edit ? card : null };
+      reading = { row, store, pending: card.pending !== false, text: card.text, card: store === 'proposedjobs' && card.edit ? card : null };
       error = null;
     } catch (e) {
       if (reading !== opened) return;
@@ -105,37 +104,39 @@
   function back() {
     if (single) return onclose();
     reading = null;
-    sheet = null;
-    reason = '';
+    confirming = false;
     loadStores();
     loadList();
   }
 
-  async function decide(accepting) {
+  function decided(line, opened) {
+    if (single) return ondecide(line);
+    if (reading !== opened) {
+      if (!reading && store === opened.store) loadList();
+      return;
+    }
+    toast = line;
+    setTimeout(() => (toast = null), 5000);
+    back();
+  }
+
+  async function decide(accepting, reason = '', keepalive = false, opened = reading) {
     busy = true;
+    error = null;
     try {
       const verb = accepting ? 'accept' : 'reject';
       const res = await fetch(
-        `/api/proposals/${store}/${encodeURIComponent(reading.row.id)}/${verb}`,
+        `/api/proposals/${opened.store}/${encodeURIComponent(opened.row.id)}/${verb}`,
         {
-          method: 'POST',
+          method: 'POST', keepalive,
           headers: { 'content-type': 'application/json' },
-          // `read` is the page saying it rendered `show`, which it only ever
-          // does from inside this view.
-          body: JSON.stringify({ reason: reason.trim(), read: reading.text !== null }),
+          body: JSON.stringify({ reason, read: opened.text !== null }),
         },
       );
-      const text = await res.text();
-      if (!res.ok) throw new Error(text.trim());
-      // The child's own first line: an accept can *apply* something —
-      // a merge — and what it did is the child's to say.
-      const out = JSON.parse(text);
-      if (single) return ondecide(out.said || (accepting ? 'Accepted.' : 'Rejected.'));
-      toast = out.said || `${verb}ed`;
-      setTimeout(() => (toast = null), 5000);
-      error = null;
-      back();
+      if (!res.ok) throw new Error((await res.text()).trim());
+      decided((await res.json()).said || (accepting ? 'Accepted.' : 'Rejected.'), opened);
     } catch (e) {
+      if (!accepting) throw e;
       error = String(e?.message ?? e);
     } finally {
       busy = false;
@@ -147,20 +148,7 @@
   // use. Rule proposals are the harness's own account
   // of its own runs — marking those would say something untrue about where
   // the words came from.
-  const thirdParty = $derived(store === 'entities');
-  // `mecha-graph proposals reject` takes no `--reason`, so for the entities
-  // store a typed reason goes nowhere — the server does not forward it and
-  // the graph records none. Asking for one anyway, and blocking the button
-  // until it is typed, collects a sentence into a bin and tells the owner it
-  // is "the record". Ask where it is kept; say so where it is not.
-  const reasonKept = $derived(store !== 'entities');
-  // Accepting an entity proposal runs `mecha-graph proposals accept`, and for
-  // a merge candidate that applies the merge — there is no unmerge. So the
-  // phone's least reversible action must not also be its cheapest gesture:
-  // before this, Accept was one un-confirmed tap while Reject — the
-  // recoverable one — got the whole sheet, which is the asymmetry backwards.
-  // The graph tab's own merge form, on the same verb, already says "no undo".
-  const noUndo = $derived(store === 'entities');
+  const entity = $derived(store === 'entities');
   const current = $derived((stores ?? []).find((s) => s.store === store) ?? null);
   // A depth of null is "could not look", which is not a disagreement with
   // anything — only two real numbers that differ are worth a line.
@@ -240,34 +228,26 @@
         <div class="empty">reading the candidate…</div>
       {:else if reading.card}
         {#key reading.card.id}
-          <WatchProposal card={reading.card} ondecide={(line) => {
-            if (single) return ondecide(line);
-            toast = line;
-            setTimeout(() => (toast = null), 5000);
-            back();
-          }} />
+          {@const opened = reading}
+          <WatchProposal card={opened.card} {active} {pending} ondecide={line => decided(line, opened)} />
         {/key}
-      {:else if thirdParty}
+      {:else if entity}
         <div class="quoted"><span class="gutter"></span><div class="qtext">{reading.text}</div></div>
       {:else}
         <div class="qtext">{reading.text}</div>
       {/if}
     </div>
-    {#if reading.text !== null && !reading.card && !sheet}
+    {#if reading.text !== null && !reading.card && !confirming && reading.pending}
       <div class="actionbar">
-        <button
-          class="abtn primary"
-          disabled={busy}
-          onclick={() => (noUndo ? (sheet = 'accept') : decide(true))}
-        >
-          {noUndo ? 'Accept…' : 'Accept'}
-        </button>
-        <button class="abtn" disabled={busy} onclick={() => { sheet = 'reject'; reason = ''; }}>
-          Reject…
-        </button>
+        <RejectHold item={reading} label={reading.row.title || reading.row.id} {active} {pending} disabled={busy}
+          explain={!entity} onreject={(...args) => decide(false, ...args)}>
+          <button class="abtn primary" disabled={busy} onclick={() => (entity ? (confirming = true) : decide(true))}>
+            {entity ? 'Accept…' : 'Accept'}
+          </button>
+        </RejectHold>
       </div>
       <div class="barnote">
-        {#if noUndo}
+        {#if entity}
           Accepting applies the proposal to the graph. A merge cannot be undone.
         {:else if store === 'followups'}
           Accepting schedules it: at its time a reminder appears in Tasks → Workflows, with a
@@ -284,7 +264,7 @@
       </div>
     {/if}
 
-    {#if sheet === 'accept'}
+    {#if confirming}
       <div class="sheet">
         <div class="sheet-grip"></div>
         <div class="sheet-text">Accept this proposal?</div>
@@ -296,37 +276,8 @@
           </span>
         </div>
         <div class="btnrow">
-          <button class="abtn" onclick={() => (sheet = null)}>Back</button>
+          <button class="abtn" onclick={() => (confirming = false)}>Back</button>
           <button class="abtn primary" disabled={busy} onclick={() => decide(true)}>Accept</button>
-        </div>
-      </div>
-    {/if}
-
-    {#if sheet === 'reject'}
-      <div class="sheet">
-        <div class="sheet-grip"></div>
-        <div class="sheet-text">
-          {reasonKept
-            ? 'Why? The reason is the record.'
-            : 'Reject this proposal? The graph keeps no reason, so anything typed here is not stored.'}
-        </div>
-        {#if reasonKept}
-          <textarea use:focusSingle
-            class="editbox"
-            rows="3"
-            bind:value={reason}
-            placeholder="the prediction does not follow from the evidence"
-          ></textarea>
-        {/if}
-        <div class="btnrow">
-          <button class="abtn" onclick={() => (sheet = null)}>Back</button>
-          <button
-            class="abtn primary"
-            disabled={busy || (reasonKept && !reason.trim())}
-            onclick={() => decide(false)}
-          >
-            Reject
-          </button>
         </div>
       </div>
     {/if}
@@ -338,7 +289,7 @@
 <style>
   .single .sheet { position: static; }
   .single .scroll { padding: 10px 0; overflow: visible; }
-  .single .actionbar { padding: 6px 0; flex-wrap: wrap; }
+  .single .actionbar { padding: 6px 0; }
   .page { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
   .chips { display: flex; gap: 8px; padding: 12px var(--gutter) 0; overflow-x: auto; }
   .chipbtn { flex-shrink: 0; display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 13px; background: var(--bg); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); color: var(--text-muted); font-family: var(--mono); font-size: 12px; cursor: pointer; }
@@ -361,14 +312,13 @@
   .quoted { display: flex; gap: 10px; }
   .gutter { width: 2px; background: var(--hazard); flex-shrink: 0; }
   .qtext { font-family: var(--mono); font-size: 12px; line-height: 1.6; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .actionbar { display: flex; gap: 8px; overflow-x: auto; padding: 10px 20px 4px; border-top: 1px solid var(--accent-900); background: var(--bg); }
+  .actionbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 20px 4px; border-top: 1px solid var(--accent-900); background: var(--bg); }
   .abtn { flex-shrink: 0; min-height: 44px; padding: 0 16px; background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius); color: var(--text); font-size: 14px; cursor: pointer; white-space: nowrap; }
   .abtn.primary { background: var(--accent-400); color: var(--void); font-weight: 500; border: none; }
   .abtn:disabled { opacity: 0.5; }
   .barnote { font-size: 10px; color: var(--text-muted); text-align: center; padding: 4px 20px 8px; background: var(--bg); line-height: 1.5; }
   .btnrow { display: flex; gap: 10px; }
   .btnrow .abtn { flex: 1; }
-  .editbox { width: 100%; background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius); color: var(--text); font-family: var(--sans); font-size: 15px; line-height: 1.5; padding: 12px 14px; resize: vertical; box-sizing: border-box; }
   .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--accent-500); border-radius: 16px 16px 0 0; padding: 14px var(--gutter) 28px; display: flex; flex-direction: column; gap: 12px; z-index: 6; }
   .sheet-grip { width: 36px; height: 4px; border-radius: 2px; background: var(--accent-900); align-self: center; }
   .sheet-text { font-size: 15px; font-weight: 500; }

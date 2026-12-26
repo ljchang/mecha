@@ -15,6 +15,7 @@
   import { apiFetch as fetch } from './api.js';
   import { features } from './features.svelte.js';
   import { isShown } from './features.js';
+  import RejectHold from './RejectHold.svelte';
   import MailBody from './MailBody.svelte';
   import FileViewer from './FileViewer.svelte';
   import ReplyRecipients from './ReplyRecipients.svelte';
@@ -24,7 +25,7 @@
   import { reviewTask, fillRequest, draftCard, discardRequest, editRequest, attachRequest, reconcileRequest } from './draft-card.js';
   import {
     eventFields, eventArgs, inclusiveEnd, whenLabel, eventZone, ago, localZone, unreadableAccounts,
-    unreadableNote, threadOf, toolSuffix, heldFiles, msgWhen, REJECT_REASONS,
+    unreadableNote, threadOf, toolSuffix, heldFiles, msgWhen,
     liveThread, sinceDrafted, shouldReread, demotionLine, withNotes, editedLabel,
   } from './outbox-view.js';
 
@@ -44,7 +45,7 @@
   // a card, so a draft folded and opened again is not read again at once.
   // onwrite tells the page a write to this draft is about to be sent, so
   // a page that keeps a copy can drop it whatever the answer is.
-  let { detail, onchange, onhold, desk, live: threads, onwrite, onlater, footnote, active = true, ask } = $props();
+  let { detail, onchange, onhold, desk, live: threads, onwrite, onlater, footnote, active = true, ask, pending } = $props();
   const mailOn = $derived(isShown(features.rows, 'mail'));
   const wide = $derived(desk?.wide);
   const id = untrack(() => detail.id);
@@ -82,11 +83,12 @@
   } = $derived(draftCard(detail, heldNow, accepted));
 
   // What the draft pane is doing.
-  let mode = $state('read'); // read | prose | event | reject
+  let mode = $state('read'); // read | prose | event
   let editDraft = $state('');
   let ev = $state(null); // the event editor's fields
   let evError = $state(null);
-  let rejectReason = $state('');
+  let discard = $state();
+  const discarding = $derived(discard?.running());
   // The message a draft answers is always shown; the rest of the thread
   // and the verbatim read wait for a click.
   // With no thread to show as mail, the reads are what there is to see.
@@ -105,16 +107,24 @@
   // The outbox owns the keymap. It asks the same card the buttons do,
   // including when a recipient edit has put the buttons away.
   export function reading() {
-    return mode === 'read' && !heldNow?.editing && !busy;
+    return mode === 'read' && !heldNow?.editing && !busy && !discarding;
   }
+  /** A discard is counting down: moving on makes it, as with a held send. */
+  export function holding() { return !!discard?.holding(); }
   export function shortcut(verb, reason) {
     if (busy || stale) return false;
+    if (discarding) {
+      if (verb === 'undo') return discard.undo();
+      if (verb === 'cancel') return discard.back();
+      if (verb !== 'reject') return false;
+      discard.submit(reason);
+      return true;
+    }
     if (verb === 'cancel' && mode !== 'read') mode = 'read';
-    else if (verb === 'reject' && mode === 'reject') reject(reason);
     else if (!reading()) return false;
     else if (verb === 'primary' && canDiscard) approve();
     else if (verb === 'edit' && canEdit) startEdit();
-    else if ((verb === 'done' || verb === 'remove') && canDiscard) startReject();
+    else if ((verb === 'done' || verb === 'remove') && canDiscard) discard.start();
     else return false;
     return true;
   }
@@ -262,22 +272,13 @@
     await reload();
   }
 
-  // The reasons are one press each (1, 2, 3 at a desk); the box is for
-  // anything else, so it is not focused until you click into it.
-  function startReject() {
-    mode = 'reject';
-  }
-  async function reject(reason = rejectReason) {
-    // The outbox can select a neighbour before the answer comes back.
-    // The decision belongs to the draft that was open at the press.
-    const draft = detail;
-    const text = await act(discardRequest(draft, reason));
-    if (text !== null) {
-      rejectReason = '';
-      // A reason the harness could not attribute to you is said, never
-      // swallowed: it will not be read as your correction.
-      onchange({ ...draft, status: 'rejected' }, demotionLine(text));
-    }
+  async function reject(reason, keepalive = false, draft = detail) {
+    const action = discardRequest(draft, reason);
+    if (!action) return;
+    onwrite?.(draft.id);
+    action.request.keepalive = keepalive;
+    const text = await submit(action);
+    onchange({ ...draft, status: 'rejected' }, demotionLine(text));
   }
   function startEdit() {
     if (!canEdit) return;
@@ -325,7 +326,7 @@
   // words are not touched, and the card shows the files as the outbox now
   // holds them.
   // Files change only on a draft still waiting, and not mid-edit.
-  const isPending = $derived(canAttach && mode === 'read' && !stale);
+  const isPending = $derived(canAttach && mode === 'read' && !stale && !discarding);
   let filePicker = $state(null);
   let fileNote = $state('');
   async function addFiles(e) {
@@ -480,14 +481,14 @@
         <p class="check-work" role="status">Found <bdi>{file}</bdi> but it isn’t attached.</p>
       {/each}
       {#each extras as address}
-        <label class="check-work"><input type="checkbox" bind:group={accepted} value={address} disabled={busy || !!stale} />
+        <label class="check-work"><input type="checkbox" bind:group={accepted} value={address} disabled={busy || discarding || !!stale} />
           <span>Outside Goes to · allow <bdi dir="ltr">{address}</bdi></span>
         </label>
       {/each}
       {#each blanks as name}
         <div class="check-work">
-          <label>Fill {name.replaceAll('_',' ')} <input bind:value={values[name]} disabled={busy || !!stale} /></label>
-          <button class="btn" disabled={busy || !!stale || !values[name]?.trim()} onclick={() => fillOne(name)}>Fill blank</button>
+          <label>Fill {name.replaceAll('_',' ')} <input bind:value={values[name]} disabled={busy || discarding || !!stale} /></label>
+          <button class="btn" disabled={busy || discarding || !!stale || !values[name]?.trim()} onclick={() => fillOne(name)}>Fill blank</button>
         </div>
       {/each}
     {/if}
@@ -639,7 +640,7 @@
       {#if replyingTo}<div class="hrow"><span class="hkey">drafted in reply to</span><span class="hval">{replyingTo}</span></div>{/if}
       <ReplyRecipients
         draft={detail}
-        disabled={busy || stale || mode !== 'read'}
+        disabled={busy || stale || discarding || mode !== 'read'}
         stamp={heldStamp}
         onread={(read, id) => (heldRead = { id, read })}
         onsaved={(updated) => { failure = ''; notice = ''; onchange(updated); }}
@@ -892,30 +893,17 @@
              of a scrolled pane looked like the button doing nothing. -->
         <div class="barerr" role="alert">{@render hazardGlyph()}<span>{error}</span></div>
       {/if}
-      {#if mode === 'reject'}
-        <div class="rejectbox">
-          <div class="reasons">
-            {#each REJECT_REASONS as reason, i}
-              <button class="btn reason" disabled={busy || stale} onclick={() => reject(reason)}>{reason}{#if wide}<kbd>{i + 1}</kbd>{/if}</button>
-            {/each}
-          </div>
-          <form class="rejectrow" onsubmit={(e) => { e.preventDefault(); reject(); }}>
-            <input bind:value={rejectReason} placeholder="Or say why" aria-label="Reason" />
-            <button class="btn" type="button" onclick={() => (mode = 'read')}>Cancel{#if wide}<kbd>esc</kbd>{/if}</button>
-            <button class="btn danger" type="submit" disabled={busy || !rejectReason.trim()}>Discard</button>
-          </form>
-        </div>
-      {:else if mode === 'read'}
+      <RejectHold bind:this={discard} draft item={detail} label={title || id} onreject={reject}
+        disabled={busy} {wide} {active} {pending}>
         {#if onlater}<button class="btn" disabled={busy} onclick={onlater}>Later</button>{/if}
         <button class="btn primary big" disabled={busy || stale || !send} onclick={() => approve()}>
           {busy ? 'working…' : approveLabel}{#if wide}<kbd>↵</kbd>{/if}
         </button>
         {#if !doc || canEdit}<button class="btn" disabled={busy || !canEdit} onclick={startEdit}>Edit{#if wide}<kbd>e</kbd>{/if}</button>{/if}
-        <button class="btn" disabled={busy} onclick={startReject}>Discard…{#if wide}<kbd>a</kbd>{/if}</button>
-      {/if}
+      </RejectHold>
     </div>
   {/if}
-  {#if mode === 'read' && canDiscard}{@render footnote?.()}{/if}
+  {#if mode === 'read' && canDiscard && !discarding}{@render footnote?.()}{/if}
 </section>
 
 {#if viewing}
@@ -1002,8 +990,8 @@
   .frow { display: flex; gap: 10px; flex-wrap: wrap; }
   .frow > .field, .frow > input { flex: 1; min-width: 130px; }
   .field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-muted); }
-  .field input, .field select, .field textarea, .frow input, .rejectrow input { box-sizing: border-box; padding: 8px 10px; border: 1px solid #2a2a38; border-radius: var(--radius-chip); background: var(--void); color: var(--text); font: inherit; font-size: 14px; color-scheme: dark; }
-  .field input:focus, .field select:focus, .field textarea:focus, .rejectrow input:focus, .frow input:focus { outline: none; border-color: var(--accent-500); }
+  .field input, .field select, .field textarea, .frow input { box-sizing: border-box; padding: 8px 10px; border: 1px solid #2a2a38; border-radius: var(--radius-chip); background: var(--void); color: var(--text); font: inherit; font-size: 14px; color-scheme: dark; }
+  .field input:focus, .field select:focus, .field textarea:focus, .frow input:focus { outline: none; border-color: var(--accent-500); }
   .field textarea { resize: vertical; line-height: 1.5; }
   .check { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text); }
   .check input { accent-color: var(--accent-500); }
@@ -1037,24 +1025,19 @@
   /* ---- the decision bar ---- */
   .bar { flex-shrink: 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px var(--gutter) calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid #2a2a38; background: var(--bg); }
   .wide .bar { padding: 12px max(28px, calc((100% - 820px) / 2)); }
-  .btn { min-height: 40px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; background: var(--surface); border: 1px solid #2a2a38; border-radius: var(--radius-chip); font-size: 14px; }
+  .btn { min-height: 44px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; background: var(--surface); border: 1px solid #2a2a38; border-radius: var(--radius); font-size: 14px; }
   .btn:hover:not(:disabled) { border-color: var(--accent-700); }
   .btn:disabled { opacity: 0.45; cursor: default; }
   .btn.primary { background: var(--accent-500); border-color: var(--accent-500); color: var(--void); font-weight: 600; }
   .btn.primary:hover:not(:disabled) { background: var(--accent-400); }
   .btn.primary kbd { color: var(--void); border-color: rgba(18, 20, 31, 0.3); }
   .btn.big { flex: 1; min-width: 200px; }
-  .btn.danger { background: #d4526e; border-color: #d4526e; color: var(--void); font-weight: 600; }
   .btnrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
   .barerr { width: 100%; display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.45; color: var(--hazard); overflow-wrap: anywhere; }
   .btnrow.start { justify-content: flex-start; }
   .newmail { display: flex; gap: 8px; align-items: flex-start; padding: 9px 12px; border: 1px solid var(--hazard); border-radius: var(--radius); font-size: 13px; line-height: 1.45; color: var(--text-muted); }
   .newmail strong { color: var(--hazard); font-weight: 600; }
   .hint.ok { color: #7fc4b8; }
-  .rejectbox { width: 100%; display: flex; flex-direction: column; gap: 8px; }
-  .reasons { display: flex; gap: 8px; flex-wrap: wrap; }
-  .reason { flex: 1; min-width: 150px; }
-  .rejectrow { width: 100%; display: flex; gap: 8px; flex-wrap: wrap; }
   .document .backbtn { min-width: 44px; min-height: 44px; }
   .document .btn, .document .disclose, .document .linkish { min-height: 44px; border-radius: var(--radius); }
   .document .linkish { font: inherit; font-size: 14px; }
@@ -1072,7 +1055,6 @@
   .diff del { color: #d4526e; text-decoration: line-through; overflow-wrap: anywhere; }
   .diff ins { color: #7fc4b8; text-decoration: none; overflow-wrap: anywhere; }
 
-  .rejectrow input { flex: 1; min-width: 220px; }
   .pad.btnrow { padding: 10px 16px 14px; }
 
   @media (max-width: 999px) {

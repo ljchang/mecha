@@ -1,7 +1,7 @@
 <script>
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
-  import { readDrafts } from './draft-count.svelte.js';
+  import { readDrafts, refreshDraftCount } from './draft-count.svelte.js';
   import DraftCard from './DraftCard.svelte';
   import { liveThread, threadOf, toolSuffix } from './outbox-view.js';
   import { threadDrafts, placeDrafts, AFTER_THREAD } from './thread-drafts.js';
@@ -10,6 +10,7 @@
   // matters on a queue refresh: the queue gets new objects every minute.
   let { thread, messages, read, live, session, children, onSent } = $props();
   let details = $state.raw([]);
+  let pending = new Set();
   let error = $state('');
   let notice = $state('');
   const places = $derived(placeDrafts(details, thread, messages));
@@ -27,6 +28,7 @@
         error = list.error;
         return;
       }
+      pending = new Set(list.rows.map(row => row.id));
       const results = await Promise.allSettled(list.rows.map(async ({ id }) => {
         const res = await fetch(`/api/outbox/${encodeURIComponent(id)}`, { signal });
         if (!res.ok) throw new Error();
@@ -64,7 +66,7 @@
   });
 
   function changed(updated, note) {
-    if (request.signal.aborted) return;
+    if (request.signal.aborted) return refreshDraftCount();
     // Never leave the old copy sendable while the list is in flight, or
     // if the read fails. Keep other cards mounted through their edits.
     details = details.map((d) => d.id === updated.id ? updated : d);
@@ -77,7 +79,8 @@
 {#snippet cards(at)}
   {#each places.get(at) ?? [] as detail (detail.id)}
     <div data-own-keys>
-      <DraftCard {detail} {live} onchange={changed} />
+      <DraftCard {detail} {live} onchange={changed}
+        pending={d => pending.has(d.id) && !details.some(item => item.id === d.id && (item.status !== 'pending' || item.delivery_uncertain))} />
     </div>
   {/each}
 {/snippet}

@@ -270,7 +270,7 @@ fn reject(store: &LearningStore, id: &str, reason: Option<String>) -> Result<()>
     store.mark_reflexions_processed(&p.reflexion_ids, &p.id)?;
     p.status = "rejected".into();
     p.resolved_at = Some(chrono::Utc::now().to_rfc3339());
-    p.reason = reason;
+    p.reason = reason.filter(|r| !r.trim().is_empty());
     store.write_proposal(&p)?;
     store.log_pass(&format!("reject[{}]: proposal {}", p.domain, p.id));
     println!("rejected; its reflections will not be re-argued");

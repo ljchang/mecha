@@ -21,6 +21,10 @@ export const askKey = a => a.source + ':' + a.id;
 export const askCount = list => list && !list.gaps.length ? list.items.length : null;
 export const tasksById = items => new Map((items ?? []).map(t => [t.id, t]));
 
+export function stillAsked(list, ask) {
+  return !list || list.gaps.length > 0 || list.items.some(a => askKey(a) === askKey(ask));
+}
+
 // Retain only open editors. A partial answer can update a row but cannot
 // establish that a missing ask was resolved.
 export function retainedAsks(previous, list, opened) {

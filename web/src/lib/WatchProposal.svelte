@@ -1,15 +1,14 @@
 <script>
+  import RejectHold from './RejectHold.svelte';
   import WebAddress from './WebAddress.svelte';
   import { apiFetch as fetch } from './api.js';
   import { scheduleWords } from './jobs.js';
   import { reviewAddress, watchDecision, watchEdit } from './watch-proposal.js';
   import { untrack } from 'svelte';
 
-  let { card, ondecide = () => {} } = $props();
+  let { card, active = true, pending, ondecide = () => {} } = $props();
   let fields = $state(untrack(() => structuredClone($state.snapshot(card.edit))));
   let editing = $state(false);
-  let rejecting = $state(false);
-  let reason = $state('');
   let error = $state('');
   let busy = $state(false);
   let result = $state('');
@@ -20,19 +19,20 @@
     || fields.program !== card.edit.program || fields.name !== card.edit.name
     || fields.tools.length !== card.edit.tools.length));
 
-  async function decide(accepting) {
-    if (busy || !card.pending) return;
+  async function decide(accepting, reason = '', keepalive = false, opened = card) {
+    if (busy || !opened.pending) return;
     busy = true;
     error = '';
     try {
-      const { url, body } = watchDecision(card, fields, accepting, reason);
+      const { url, body } = watchDecision(opened, fields, accepting, reason);
       const res = await fetch(url, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        method: 'POST', keepalive, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
       if (!res.ok) throw new Error((await res.text()).trim());
       result = (await res.json()).said || (accepting ? 'Watch accepted.' : 'Watch rejected.');
       ondecide(result);
     } catch (e) {
+      if (!accepting) throw e;
       error = e.message;
     } finally {
       busy = false;
@@ -86,23 +86,19 @@
     {#if error}<p class="warning" role="alert">{error}</p>{/if}
     {#if !card.pending}
       <p>Already decided.</p>
-    {:else if rejecting}
-      <label>Reason for declining<textarea rows="2" bind:value={reason}></textarea></label>
-      <div class="actions">
-        <button disabled={busy} onclick={() => rejecting = false}>Back</button>
-        <button disabled={busy || !reason.trim()} onclick={() => decide(false)}>Reject</button>
-      </div>
     {:else}
       <div class="actions">
-        <button class="primary" disabled={busy || (!address && !fields.tools.length)} onclick={() => decide(true)}>
-          {busy ? 'Saving…' : editing ? 'Accept edits' : 'Accept'}
-        </button>
-        {#if editing}
-          <button disabled={busy} onclick={() => { fields = structuredClone($state.snapshot(card.edit)); editing = false; error = ''; }}>Cancel edits</button>
-        {:else}
-          <button disabled={busy} onclick={() => editing = true}>Edit</button>
-          <button disabled={busy} onclick={() => rejecting = true}>Reject…</button>
-        {/if}
+        <RejectHold item={card} label={card.edit.name} {active} {pending} disabled={busy} show={!editing}
+          onreject={(...args) => decide(false, ...args)}>
+          <button class="primary" disabled={busy || (!address && !fields.tools.length)} onclick={() => decide(true)}>
+            {busy ? 'Saving…' : editing ? 'Accept edits' : 'Accept'}
+          </button>
+          {#if editing}
+            <button disabled={busy} onclick={() => { fields = structuredClone($state.snapshot(card.edit)); editing = false; error = ''; }}>Cancel edits</button>
+          {:else}
+            <button disabled={busy} onclick={() => editing = true}>Edit</button>
+          {/if}
+        </RejectHold>
       </div>
     {/if}
   </article>
@@ -121,7 +117,7 @@
   input:not([type=checkbox]), textarea { display: block; width: 100%; box-sizing: border-box; padding: 9px; background: var(--bg); color: inherit; border: 1px solid var(--accent-700); border-radius: 6px; }
   .choice, .actions { display: flex; align-items: center; gap: 8px; }
   .actions { flex-wrap: wrap; }
-  button { font: inherit; padding: 8px 15px; min-height: 44px; border: 1px solid var(--accent-700); color: inherit; border-radius: 10px; background: transparent; cursor: pointer; }
+  button { font: inherit; padding: 8px 15px; min-height: 44px; border: 1px solid var(--accent-700); color: inherit; border-radius: var(--radius); background: transparent; cursor: pointer; }
   .primary { background: var(--accent-400); color: var(--bg); font-weight: 600; }
   button:disabled { opacity: .55; }
 </style>

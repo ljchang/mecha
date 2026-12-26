@@ -1039,6 +1039,10 @@ are read once, a few at a time.
 **Ruled 2026-12-25: nobody has to. Recent activity orders them, and a drag pins one.**
 W2 stands: the task inherits its project's place.
 
+**Rejecting an ask (ruled 2026-12-26).** Reject on a proposal and Discard
+on a draft need no reason. Each offers five seconds to undo. Say why pauses
+the decision for an optional explanation. Back cancels it.
+
 **W27. When do the old Tasks sub-tabs go?**
 **Ruled 2026-12-25.** The owner compared two mock-ups and chose
 **One page**. Tasks absorbs Autopilot when projects land. Its views are

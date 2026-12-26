@@ -79,13 +79,14 @@ run's `shell` made is recorded as `owner-approved` or `unknown` and never
 mined, and neither is an edit from before who made it was recorded) — and a
 message draft you rejected **with a reason** (`mecha outbox reject <id>
 --reason "…"`) yields a `behavior`-domain reflection (trigger `reject`) from
-your words — when the reject was yours: made at your terminal, the web
-review, the TUI or Slack. A reject a mecha run's `shell` made, even one you
+your words when you gave the reason at your terminal, on the web or in the
+TUI. A reject a mecha run's `shell` made, even one you
 approved, is recorded as `owner-approved` or `unknown` beside its reason and
 is never mined, and so is every reject from before who made it was recorded.
 When the draft was written while third-party content was in the
 conversation, the reflector sees only your reason and the tool name, never the
-draft.
+draft. A rejection without a reason still counts as your decision. It gives
+the reflector no words to learn from.
 
 ### Reading the lessons before they are consolidated
 
@@ -254,7 +255,7 @@ probe before a human ever sees it, and stages what survives as a proposal.
 mecha proposals                  # list
 mecha proposals show <id>        # the rules diff beside the gate's evidence
 mecha proposals accept <id>      # apply, with the lineage a direct learn leaves
-mecha proposals reject <id> --reason "too narrow"
+mecha proposals reject <id> [--reason "too narrow"]
 ```
 
 Accepting checks that the live rules still match what the candidate was measured

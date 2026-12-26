@@ -77,6 +77,7 @@ t('an edit sends the whole definition without the sample', JSON.stringify(save.b
 const two = { ...watch, edit: { ...watch.edit, tools: ['a', 'b'] } };
 t('reticking a read is not an edit', !watchDecision(two, { ...two.edit, tools: ['b', 'a'] }, true).body.edit);
 t('dropping a read is an edit', watchDecision(two, { ...two.edit, tools: ['b'] }, true).body.edit.tools.join() === 'b');
+t('reject needs no reason and sends no edits', JSON.stringify(watchDecision(watch, edited, false).body) === '{"read":true,"reason":""}');
 const reject = watchDecision(watch, edited, false, '  stop  ');
 t('reject sends only a reason and read flag', reject.body.reason === 'stop' && !reject.body.edit);
 t('both views share the card and chat fetches the proposal', ['Chat.svelte','Proposals.svelte'].every(file => source(file).includes('<WatchProposal')) &&

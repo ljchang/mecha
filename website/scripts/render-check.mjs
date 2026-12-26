@@ -226,30 +226,32 @@ for (const route of ROUTES) {
 // The page rereads what is waiting every few seconds. A schedule card being
 // rejected must keep its reason through that, then send it and say so in view.
 {
-  const context = await browser.newContext({viewport: {width: 390, height: 844}, hasTouch: true});
+  const context = await browser.newContext({viewport: {width: 360, height: 844}, hasTouch: true});
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   try {
+    await page.clock.install();
     await page.goto(`${base}#home`, {waitUntil: 'networkidle'});
     await page.evaluate(() => {
       const id = 'job-demo-watch';
       const real = globalThis.fetch;
       const edit = {name: 'tide-watch', description: 'Watch the tide table', watching: 'The tide table', address: '',
         schedule: '0 * * * *', timezone: 'UTC', prompt: 'Say what changed.\n'.repeat(40), program: 'print(1)', tools: ['fs_read']};
-      window.reads = {asks: 0, card: 0, sent: null};
+      window.reads = {asks: 0, card: 0, sent: [], pending: true};
       globalThis.fetch = async (url, init) => {
         const answer = (body) => new Response(JSON.stringify(body), {headers: {'content-type': 'application/json'}});
         const path = String(url).split('?')[0];
         if (path === '/api/asks') {
           window.reads.asks += 1;
-          return answer({gaps: [], items: window.reads.sent ? [] : [{source: 'job', id, kind: 'accept', name: 'tide-watch', schedule: 'tide-watch', tainted: false}]});
+          return answer({gaps: [], items: !window.reads.pending ? [] : [{source: 'job', id, kind: 'accept', name: 'tide-watch', schedule: 'tide-watch', tainted: false}]});
         }
         if (path === `/api/proposals/proposedjobs/${id}`) {
           window.reads.card += 1;
           return answer({id, text: 'tide-watch', pending: true, edit, reads: 'Files', reading: 'high at noon'});
         }
         if (path === `/api/proposals/proposedjobs/${id}/reject`) {
-          window.reads.sent = JSON.parse(init.body);
+          window.reads.sent.push(JSON.parse(init.body));
+          window.reads.pending = false;
           return answer({ok: true, said: 'Rejected tide-watch.'});
         }
         return real(url, init);
@@ -257,27 +259,65 @@ for (const route of ROUTES) {
       location.hash = '#tasks';
     });
     const row = page.locator('.needs article').filter({hasText: 'tide-watch'}).first();
-    await row.locator('.summary').tap();
-    await row.getByRole('button', {name: 'Review proposal', exact: true}).tap();
-    await row.getByRole('button', {name: 'Reject…', exact: true}).tap();
-    const reason = row.getByLabel('Reason for declining');
-    await reason.fill('Not needed');
-    const before = await page.evaluate(() => window.reads.asks);
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await page.waitForFunction((n) => window.reads.asks > n, before);
-    await page.waitForTimeout(300);
-    if (await reason.count() !== 1 || await reason.inputValue() !== 'Not needed') {
-      throw new Error('a refresh threw away the reason being typed');
+    const press = name => row.getByRole('button', {name, exact: true}).tap();
+    async function refresh() {
+      const before = await page.evaluate(() => window.reads.asks);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForFunction(n => window.reads.asks > n, before);
     }
-    if (await page.evaluate(() => window.reads.card) !== 1) throw new Error('a refresh reloaded the open card');
-    await row.getByRole('button', {name: 'Reject', exact: true}).tap();
+    async function start() {
+      await page.evaluate(() => window.reads.pending = true);
+      await refresh();
+      const summary = row.locator('.summary');
+      if (await summary.getAttribute('aria-expanded') !== 'true') await summary.tap();
+      await press('Review proposal');
+      await press('Reject');
+      await row.getByText('Rejecting in 5 seconds.', {exact: true}).waitFor();
+      if (await row.evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error('hold overflows the phone');
+    }
+    async function check(...reasons) {
+      const sent = await page.evaluate(() => window.reads.sent);
+      if (sent.length !== reasons.length || sent.some((b, i) => b.reason !== reasons[i] || b.read !== true || b.edit)) {
+        throw new Error('unexpected decisions ' + JSON.stringify(sent));
+      }
+    }
+    await start();
+    await page.clock.fastForward(3000);
+    await refresh();
+    await check();
+    await page.clock.fastForward(2100);
+    await row.waitFor({state: 'detached'});
+    await check('');
+
+    await start();
+    await press('Undo');
+    await page.clock.fastForward(5100);
+    await check('');
+    await press('Reject');
+    await press('Say why');
+    const reason = row.getByLabel('Reason for declining');
+    if (!await reason.evaluate(el => el === document.activeElement)) throw new Error('reason did not get focus');
+    await reason.fill('Not needed');
+    await refresh();
+    await page.clock.fastForward(5100);
+    if (await reason.inputValue() !== 'Not needed' || await page.evaluate(() => window.reads.card) !== 2) {
+      throw new Error('a refresh replaced the open card');
+    }
+    await check('');
+    await press('Reject');
     const said = page.getByText('Rejected tide-watch.', {exact: true});
     await said.waitFor();
     await row.waitFor({state: 'detached'});
     const box = await said.boundingBox();
     if (!box || box.y < 0 || box.y > 700) throw new Error('the result of the reject is out of view');
-    const sent = await page.evaluate(() => window.reads.sent);
-    if (sent.reason !== 'Not needed' || sent.read !== true) throw new Error('the reject did not carry the reason');
+    await check('', 'Not needed');
+
+    await start();
+    await page.evaluate(() => location.hash = '#home');
+    await row.waitFor({state: 'detached'});
+    await check('', 'Not needed', '');
+    await page.clock.fastForward(5100);
+    await check('', 'Not needed', '');
   } catch (e) {
     failures.push(`reject a schedule: ${String(e.message).split('\n')[0]}`);
   }

@@ -348,7 +348,7 @@ impl LearningModal {
   proposals     a rewritten rule set waiting on a decision.
 
                 a   accept — applies it to the live rules.
-                r   reject — the reason is recorded and mined.
+                r   reject the proposal.
 
   tab / shift-tab   move between panes      Enter   read one in full
   Esc               back, then close        ?       this

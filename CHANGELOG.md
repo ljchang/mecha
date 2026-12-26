@@ -182,6 +182,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- You can reject proposals and discard drafts without giving a reason.
+  On the web, you have five seconds to undo or choose **Say why**.
+  `mecha proposed-jobs reject`, `followups reject` and `browses reject`
+  now accept an optional `--reason`.
+
 - Tasks now includes List, Activity and Schedules. The badge counts open
   asks. Review questions, plans and drafts in Needs you. Activity shows
   run problems and unread answers. Find Pause all, system timers and

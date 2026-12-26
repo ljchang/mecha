@@ -3,7 +3,7 @@
 //! The TUI-modal split, unchanged: **store reads for display, every mutation
 //! a `mecha …` child process** — `outbox approve --yes` (the page owns the
 //! confirmation, exactly as the TUI modal does before it shells out),
-//! `outbox reject --reason`, `outbox edit --body-file`. One implementation
+//! `outbox reject [--reason TEXT]`, `outbox edit --body-file`. One implementation
 //! per verb; nothing reachable from a browser that a script cannot do.
 //!
 //! The reviewable-object rules travel with the surface: the detail endpoint
@@ -1108,6 +1108,7 @@ pub(crate) async fn json_child_reply<T: serde::de::DeserializeOwned>(
 
 #[derive(serde::Deserialize)]
 pub struct RejectBody {
+    #[serde(default)]
     pub reason: String,
 }
 
@@ -1386,18 +1387,22 @@ pub async fn reconcile(
     .await
 }
 
-/// POST /api/outbox/{id}/reject — a reason is required: it returns to the
-/// store as the record of the refusal, and the learning miner reads it.
+fn reject_argv<'a>(id: &'a str, reason: &'a str) -> Vec<&'a str> {
+    let mut args = vec!["outbox", "reject"];
+    let reason = reason.trim();
+    if !reason.is_empty() {
+        args.extend(["--reason", reason]);
+    }
+    args.extend(["--", id]);
+    args
+}
+
 pub async fn reject(
     State(state): St,
     UrlPath(id): UrlPath<String>,
     Json(body): Json<RejectBody>,
 ) -> Response {
-    let reason = body.reason.trim();
-    if reason.is_empty() {
-        return (StatusCode::BAD_REQUEST, "a reject needs a reason\n").into_response();
-    }
-    verb(&state, &["outbox", "reject", &id, "--reason", reason]).await
+    verb(&state, &reject_argv(&id, &body.reason)).await
 }
 
 /// The list the page names. The mail server checks each mailbox again at
@@ -1732,6 +1737,21 @@ pub fn review_state(config: &mecha_core::config::Config) -> Result<ReviewState> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_discard_keeps_an_optional_reason() {
+        let body: super::RejectBody = serde_json::from_str("{}").unwrap();
+        for reason in [body.reason.as_str(), "  "] {
+            assert_eq!(
+                super::reject_argv("--all", reason),
+                ["outbox", "reject", "--", "--all"]
+            );
+        }
+        assert_eq!(
+            super::reject_argv("id", " no "),
+            ["outbox", "reject", "--reason", "no", "--", "id"]
+        );
+    }
+
     /// The web edit's temp file: a fresh random name every call, owner-only,
     /// and never written through a path that already exists — which is what
     /// a planted symlink is (found on #258's review, pass 7).

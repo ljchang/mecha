@@ -1,4 +1,5 @@
 <script>
+  import { getContext } from 'svelte';
   import RunQuestion from './RunQuestion.svelte';
   import Proposals from './Proposals.svelte';
   import { approvalLabel, planAnswers, proposalGate } from './task-view.js';
@@ -6,6 +7,7 @@
   import { chatHref } from './question-resume.js';
 
   let { ask, actions, refresh, now = Date.now(), more = 0, onTask = false, titled = false, draftShown = false, ondecided } = $props();
+  const review = getContext('askReview');
   const stores = { job: 'proposedjobs', browse: 'browses', 'follow-up': 'followups' };
   const names = { job: 'schedule', browse: 'browse', 'follow-up': 'follow-up', draft: 'draft' };
   const q = $derived(ask.question);
@@ -70,7 +72,7 @@
       {#if ask.session && !onTask}<a href={chatHref(ask.session)}>Open chat</a>{/if}
     </div>
     {#if reading}
-      <Proposals store={stores[ask.source]} single={ask.id} onclose={() => reading = false}
+      <Proposals store={stores[ask.source]} single={ask.id} active={review.active} pending={() => review.pending(ask)} onclose={() => reading = false}
         ondecide={(line) => { reading = false; ondecided?.(line); refresh(); }} />
     {/if}
   {/if}

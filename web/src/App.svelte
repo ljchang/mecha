@@ -1,4 +1,5 @@
 <script>
+  import { lateFailures } from './lib/RejectHold.svelte';
   import LinkedThread from './lib/LinkedThread.svelte';
   import { onMount } from 'svelte';
   import Home from './lib/Home.svelte';
@@ -196,6 +197,12 @@
        column: Home laid its header out *beside* its content. So the shell
        owns the frame and the views keep their shape inside it. -->
   <div class="viewport">
+    {#each lateFailures as line, i}
+      <div class="featurebar warn" role="alert">
+        <span>{line}</span>
+        <button class="dismiss" aria-label="Dismiss error" onclick={() => lateFailures.splice(i, 1)}>×</button>
+      </div>
+    {/each}
     {#if hiddenNotice && view === 'home'}
       <div class="featurebar">
         <span>{hiddenNotice.text}{#if hiddenNotice.next}{' — '}<code>{hiddenNotice.next}</code>{/if}</span>
@@ -317,8 +324,9 @@
     font: inherit;
     font-size: 16px;
     cursor: pointer;
-    min-width: 32px;
-    min-height: 32px;
+    border-radius: var(--radius);
+    min-width: 44px;
+    min-height: 44px;
   }
   .gear {
     position: absolute;

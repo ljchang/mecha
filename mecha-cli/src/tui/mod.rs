@@ -6086,13 +6086,6 @@ fn handle_queues_key(app: &mut App, key: KeyEvent) -> Result<()> {
             let base = if accepting { &src.accept } else { &src.reject };
             let mut argv: Vec<String> = base.clone();
             argv.push(id.clone());
-            // `mecha proposals reject` wants a
-            // reason, and a reason nobody typed is worse than none — say
-            // where it came from rather than inventing a justification.
-            if !accepting && !src.graph {
-                argv.push("--reason".into());
-                argv.push("rejected from /queues".into());
-            }
             let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
             let out = if src.graph {
                 graph_cli_raw(&refs)
@@ -6987,11 +6980,7 @@ fn handle_learning_key(app: &mut App, key: KeyEvent) -> Result<()> {
             learning_act(app, "accept", &[])
         }
         KeyCode::Char('r') if modal.pane == learning::Pane::Proposals => {
-            // `mecha proposals reject` wants a reason and the help text here
-            // promises one is recorded — `/queues`' own rule for the same
-            // command: a reason nobody typed is worse than none, so say
-            // where it came from rather than inventing a justification.
-            learning_act(app, "reject", &["--reason", "rejected from /learning"])
+            learning_act(app, "reject", &[])
         }
         _ => {}
     }

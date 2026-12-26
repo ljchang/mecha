@@ -21,8 +21,8 @@ function post(detail, verb, body) {
 
 const waiting = (d) => d.status === 'pending' && !d.delivery_uncertain;
 
-export function discardRequest(detail, reason) {
-  return waiting(detail) && reason.trim() ? post(detail, 'reject', { reason: reason.trim() }) : null;
+export function discardRequest(detail, reason = '') {
+  return waiting(detail) ? post(detail, 'reject', { reason: reason.trim() }) : null;
 }
 
 export function editRequest(detail, value) {

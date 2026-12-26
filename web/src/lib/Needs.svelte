@@ -5,7 +5,7 @@
   import DraftCard from './DraftCard.svelte';
   import { refreshDraftCount } from './draft-count.svelte.js';
   import { apiFetch } from './api.js';
-  import { askHeading, askKey, retainedAsks } from './asks.js';
+  import { askHeading, askKey, retainedAsks, stillAsked } from './asks.js';
   import { bellTargetTracker } from './autopilot.js';
 
   let { asks, tasks, actions, refresh, target, now, active } = $props();
@@ -92,7 +92,7 @@
             {#if ask.source === 'draft'}
               {@const draft = drafts[ask.id]}
               {#if draft?.detail}
-                <DraftCard detail={draft.detail} onchange={changed} {active} {ask} />
+                <DraftCard detail={draft.detail} onchange={changed} {active} {ask} pending={() => stillAsked(asks, ask)} />
               {:else if draft?.error}
                 <p role="alert">Could not load this draft. Open Drafts to check it.</p>
               {:else}

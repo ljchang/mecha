@@ -1,10 +1,10 @@
 <script>
-  import { tick, untrack } from 'svelte';
+  import { setContext, tick, untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { features } from './features.svelte.js';
   import { isShown, refuses, featureFor, VIEW_FEATURE } from './features.js';
   import { workRoute, REVIEW_CHIPS } from './work-tabs.js';
-  import { askGaps, questionsOf, tasksById } from './asks.js';
+  import { askGaps, questionsOf, stillAsked, tasksById } from './asks.js';
   import { activityLine, alertsClosedWith, autopilotView, hasMoreUnread, runListUnread } from './autopilot.js';
   import { pauseSchedules, questionActions, questionState } from './run-actions.js';
   import { chatHref } from './question-resume.js';
@@ -51,6 +51,7 @@
   const activity = $derived(tab === 'activity');
   const schedules = $derived(tab === 'schedules');
   const home = $derived(list || (!boardOn && activity));
+  setContext('askReview', { get active() { return home; }, pending: ask => stillAsked(asks, ask) });
   const chips = $derived(REVIEW_CHIPS.filter(([, path]) => {
     const [v, s] = path.split('/');
     const feature = featureFor(features.rows, v, s);

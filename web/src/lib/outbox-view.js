@@ -542,12 +542,7 @@ export function docEdit(tool, args) {
 /** The keys a doc-edit card renders itself. */
 export const DOC_EDIT_KEYS = ['find', 'replace', 'match_case', 'file_id', 'text', 'range', 'values'];
 
-/**
- * One-press reasons for a reject. A reason is still recorded — the learning
- * miner reads it — but most drafts in a clogged queue are refused for one
- * of these, and typing it was the step that left them sitting there.
- */
-export const REJECT_REASONS = ['Already handled', 'No longer needed', "Not right — I'll write it myself"];
+export const REJECT_REASONS = ['Already handled', 'No longer needed', "Not right. I'll write it myself"];
 
 /**
  * A press that lands before a draft has been on screen this long is refused.

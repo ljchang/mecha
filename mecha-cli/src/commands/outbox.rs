@@ -341,6 +341,7 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
         }
         Cmd::Reject { selection, reason } => {
             let (by, why) = acting_actor_explained();
+            let reason = reason.filter(|r| !r.trim().is_empty());
             let result = reject(&store, &selection, reason.clone(), by);
             // On stdout, after the verdict: the web review and the TUI relay
             // stdout, not stderr, and a demotion at the owner's own door
