@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { askCount, askHeading, retainedAsks, tasksById } from '../src/lib/asks.js';
 import { runBadge } from '../src/lib/background.js';
 import {
-  autopilotView, RECENT, checkSummary, alertsClosedWith, bellTargetTracker, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
-  pruneOpenRows, resultLine, runKey, runListUnread, runsOf, runTitle, scheduleNames, starterLabel,
+  activityLine, activityView, autopilotView, RECENT, checkSummary, alertsClosedWith, bellTargetTracker, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
+  pruneOpenRows, resultLine, runKey, runListUnread, runsOf, scheduleNames, starterLabel,
 } from '../src/lib/autopilot.js';
 import { pauseSchedules, markResultRead, draftRoute, questionActions, questionState, runActions, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
@@ -86,7 +87,7 @@ test('unknown and future outcomes cannot pass for done in history or on a schedu
 test('the open store overrides a read bell, and an answer overrides an unread bell', () => {
   const open = runsOf(feed([parked]), [{ id: 'q' }], bell(alert(parked, true)));
   assert.equal(open.needs.length, 1);
-  assert.match(open.lead, /1 open question/);
+  assert.equal(open.needs[0].questions[0].id, 'q');
   for (const state of ['waiting', 'done']) {
     const closed = runsOf(feed([{ ...parked, state }]), [], bell(alert(parked)));
     assert.equal(closed.needs.length, 0);
@@ -110,28 +111,28 @@ test('all questions on the same task stay answerable, even beyond the run window
   assert.equal(out.needs.length, 2);
   assert.deepEqual(out.needs[0].questions, qs);
   assert.equal(out.needs[1].key, 'question:older');
-  assert.match(out.lead, /3 open questions/);
+  assert.equal(out.needs.flatMap(row => row.questions).length, 3);
 });
 
 test('a missing, unreadable or truncated source is named and never an all-clear', () => {
-  assert.match(runsOf(feed(), [], bell()).lead, /nothing waits/i);
+  assert.deepEqual(runsOf(feed(), [], bell()).gaps, []);
   assert.match(runsOf({ ...feed(), results_error: true }, [], bell()).gaps.join(' '), /unread status/i);
   for (const [key, name] of [['triggers', 'Schedules'], ['tasks', 'Tasks'], ['follow_ups', 'Follow-ups']]) {
     for (const section of [undefined, { error: 'disk' }, { rows: [], unreadable: 1 }, { rows: [], truncated: true }]) {
       const out = runsOf({ ...feed(), [key]: section }, [], bell());
       assert.ok(out.gaps.some((s) => s.includes(name)));
-      assert.doesNotMatch(out.lead, /nothing|0 (open|run)/i);
+      assert.match(activityLine({ ...out, checks: [] }, null, 0).text, /could not be read/);
     }
   }
   for (const listing of [null, { error: 'log' }, { ...bell(), unreadable: 1 }, { ...bell(), unread: 4 }]) {
-    assert.doesNotMatch(runsOf(feed(), [], listing).lead, /nothing/i);
+    assert.ok(runsOf(feed(), [], listing).gaps.length);
   }
-  assert.doesNotMatch(runsOf(feed(), null, bell()).lead, /nothing/i);
+  assert.ok(runsOf(feed(), null, bell()).gaps.length);
   const partial = runsOf({ ...feed([parked]), tasks: { error: 'disk' } }, [{ id: 'q' }], bell());
   assert.equal(partial.needs.length, 1);
 });
 
-test('Autopilot asks for a longer list when unread alerts fall off the page, even in quiet hours', () => {
+test('Tasks asks for a longer list when unread alerts fall off the page, even in quiet hours', () => {
   const items = [{ id: 'a', read: false, held: true }, { id: 'b', read: true }];
   assert.equal(hasMoreUnread(null), false);
   assert.equal(hasMoreUnread({ items, unread: 2 }), true);
@@ -144,7 +145,7 @@ test('Autopilot asks for a longer list when unread alerts fall off the page, eve
 test('an unread failure outside the run window cannot give an all-clear', () => {
   const past = alert(schedule(1, 'failed'));
   const missing = runsOf(feed(), [], bell(past));
-  assert.doesNotMatch(missing.lead, /nothing/i);
+  assert.ok(activityLine({ ...missing, checks: [] }, null, 0).warning);
   assert.match(missing.gaps.join(' '), /bell/i);
   assert.deepEqual(runsOf(feed(), [], bell(alert(parked))).gaps, []);
   assert.deepEqual(runsOf(feed(), [], bell({ ...past, read: true })).gaps, []);
@@ -204,13 +205,13 @@ test('a scheduled run seen as both a marker and a ledger row is one card, and it
   assert.equal(other.running.length, 1);
 });
 
-test('a run is headed by its own name, and what it wrote never supplies the heading or the result', () => {
+test('a folded run shows a task name but keeps proposal text and the answer inside', () => {
   for (const kind of ['task', 'follow_up']) {
     const r = { kind, workflow: 'demo-42', task: 't', state: 'done', conclusion: 'done', questions: [],
       name: 'Book the room', summary: 'outside', detail: 'outside', answer: 'outside' };
-    assert.equal(runTitle(r), 'Book the room');
-    assert.doesNotMatch(runTitle(r) + resultLine(r), /outside/);
-    assert.match(runTitle({ ...r, name: '  ' }), kind === 'task' ? /^Task t$/ : /^Follow-up 42$/);
+    assert.equal(finishedTitle(r), kind === 'task' ? 'Book the room' : 'Follow-up 42');
+    assert.doesNotMatch(finishedTitle(r) + resultLine(r), /outside/);
+    assert.match(finishedTitle({ ...r, name: '  ' }), kind === 'task' ? /^Task t$/ : /^Follow-up 42$/);
   }
 });
 
@@ -576,7 +577,7 @@ test('a check span describes silence separately from the last run', () => {
 });
 
 
-test('Needs you counts each open record once and puts unread failures below the asks', () => {
+test('Needs you counts each open record once and keeps failures separate', () => {
   const q = { id: 'q', task: 'a', question: 'Untrusted words' };
   const failed = { ...schedule(2, 'failed'), state: 'failed', summary: 'Private summary' };
   const draft = { ...schedule(3, 'needs-you'), session: 'fog' };
@@ -588,24 +589,23 @@ test('Needs you counts each open record once and puts unread failures below the 
     { source: 'browse', id: 'q', task: 'b', name: 'Same' },
     { source: 'draft', id: 'q', session: 'fog', schedule: draft.name },
   ];
-  const view = autopilotView(body, { items, gaps: [] }, notices);
-  assert.deepEqual(view.groups.map(g => [g.key, g.rows.length]), [['task:a', 2], ['task:b', 1], ['draft:q', 1]]);
-  assert.equal(view.lead, '4 things waiting on you and 1 run to check.');
-  assert.equal(view.count, 5);
+  const list = { items, gaps: [] };
+  const view = autopilotView(body, list, notices);
+  assert.equal(askCount(list), 4);
+  assert.equal(view.waits[0].key, runKey(parked));
   assert.equal(view.checks[0].key, runKey(failed));
   assert.equal(view.targets.get(runKey(parked)), 'question:q');
   assert.equal(view.targets.get(runKey(draft)), 'draft:q');
   const closed = autopilotView(body, { items: [], gaps: [] }, notices);
-  assert.equal(closed.count, 1);
-  assert.equal(closed.groups.length, 0);
+  assert.equal(closed.checks.length, 1);
   assert.equal(closed.targets.size, 0);
 });
 
 test('a partial list never says nothing waits', () => {
   const view = autopilotView(feed(), { items: [], gaps: ['drafts'] }, bell());
   assert.match(view.gaps.join(' '), /drafts/);
-  assert.doesNotMatch(view.lead, /Nothing waits/);
-  assert.equal(autopilotView(feed(), { items: [], gaps: [] }, bell()).lead, 'Nothing waits for you.');
+  assert.ok(view.gaps.length);
+  assert.equal(activityLine(view, null, 0).warning, true);
 });
 
 test('a failed follow-up keeps model words out of Needs you headings and counts', () => {
@@ -613,6 +613,68 @@ test('a failed follow-up keeps model words out of Needs you headings and counts'
     state: 'failed', conclusion: 'failed', mail_title: 'Private subject' };
   const view = autopilotView(feed([], [], [row]), { items: [], gaps: [] }, bell(alert(row)));
   assert.equal(view.checks.length, 1);
-  assert.doesNotMatch(view.lead + runTitle(view.checks[0]), /Private/);
-  assert.equal(view.checks[0].mail_title, null);
+  assert.doesNotMatch(finishedTitle(view.checks[0]), /Private/);
+  assert.equal(view.targets.size, 0);
+});
+
+test('Activity splits a schedule at local midnight and filters all sections', () => {
+  const now = new Date(2026, 11, 25, 12).getTime();
+  const today = { ...attempt('tiles', 1), finished_at: new Date(now).toISOString() };
+  const yesterday = { ...attempt('tiles', 2), finished_at: new Date(now - 86400000).toISOString() };
+  const live = { ...attempt('lamps', 3), state: 'running' };
+  const body = feed([today, yesterday, live]);
+  const runs = autopilotView(body, { items: [], gaps: [] }, bell());
+  assert.deepEqual(activityView(runs, {}, now).days.map(d => d.label), ['Today', 'Yesterday']);
+  assert.equal(activityView(runs, { schedule: 'tiles' }, now).running.length, 0);
+  assert.equal(activityView(runs, { outcome: 'Problems' }, now).count, 0);
+  assert.match(activityLine(runs, null, now).text, /1 running/);
+  assert.match(activityLine({ ...runs, running: [] }, null, now).text, /1 finished/);
+  assert.match(activityLine({ ...runs, checks: [{ name: 'private' }] }, {}, now).text, /paused.*1 problem/i);
+  assert.doesNotMatch(activityLine({ ...runs, checks: [{ name: 'private' }] }, {}, now).text, /private/);
+  assert.match(activityLine(autopilotView({}, { items: [], gaps: [] }, bell()), null, now).text, /could not be read/);
+});
+
+test('a read bell item still targets the open draft, and only ids carry projects', () => {
+  const row = { ...schedule(10, 'needs-you'), session: 's' };
+  const draft = { source: 'draft', id: 'd', schedule: row.name, session: 's' };
+  const list = { items: [draft], gaps: [] };
+  assert.equal(autopilotView(feed([row]), list, bell(alert(row, true))).targets.get(runKey(row)), 'draft:d');
+  assert.equal(askCount(list), 1);
+  assert.equal(askCount({ ...list, gaps: ['questions'] }), null);
+  assert.equal(askCount(null), null);
+  const byId = tasksById([{ id: 't', name: 'Same', project: 'Glaze' }]);
+  assert.equal(byId.get('t').project, 'Glaze');
+  assert.equal(byId.get('Same'), undefined);
+  assert.equal(askHeading({ ...draft, task: 't' }, byId).subtitle, 'Draft to release · Glaze');
+  assert.doesNotMatch(askHeading({ question: { question: 'outside words', tainted: true } }, byId).title, /outside words/);
+});
+
+test('the demo has a real plan, a draft and a live task with a project', () => {
+  const get = path => ROUTES.find(([verb, re]) => verb === 'GET' && re.test(path))[2](new URL(path, 'https://demo.invalid'));
+  const asks = get('/api/asks').items;
+  assert.ok(asks.some(a => a.question?.plan?.steps?.length));
+  assert.ok(asks.some(a => a.source === 'draft'));
+  const tasks = get('/api/tasks').items;
+  assert.ok(get('/api/background').tasks.rows.some(r => r.state === 'running' && tasks.some(t => t.id === r.task && t.project_listed)));
+});
+
+test('an ask can outlive the run window, including a staged task draft with the board off', () => {
+  const notice = { id: 'task:a', source: 'task', name: 't', session: 's', staged: true, read: true };
+  const draft = { source: 'draft', id: 'd', session: 's', task: 't' };
+  const unrelated = { ...draft, id: 'other', task: 'different' };
+  const list = { items: [unrelated, draft], gaps: [] };
+  const view = autopilotView(feed(), list, bell(notice), false);
+  assert.equal(view.targets.get(notice.id), 'draft:d');
+  assert.equal(autopilotView(feed(), { ...list, items: [unrelated] }, bell(notice), false).targets.size, 0);
+});
+
+test('an editor opened during a partial read survives the next gap until a complete read closes it', () => {
+  const a = { source: 'question', id: 'lantern' };
+  const b = { source: 'draft', id: 'lantern' };
+  const open = new Set(['question:lantern']);
+  const held = retainedAsks([], { items: [a, b], gaps: ['proposals'] }, open);
+  assert.deepEqual(held, [a]);
+  assert.deepEqual(retainedAsks(held, null, open), [a]);
+  assert.deepEqual(retainedAsks(held, { items: [b], gaps: ['questions'] }, open), [a]);
+  assert.deepEqual(retainedAsks(held, { items: [b], gaps: [] }, open), []);
 });

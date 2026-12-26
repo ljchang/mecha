@@ -27,7 +27,7 @@ The job has its own folder, which starts empty, and mecha tries the check
 in one like it. So a watch on a file in the chat's folder is refused
 there and then. To watch a local file, set the check up from the CLI.
 
-Tap **Accept** or **Edit**. The same offer waits in **Review → Proposals →
+Tap **Accept** or **Edit**. The same offer waits in **Review queues → Proposals →
 Jobs**. If the chat read outside content, check the wording and program
 for instructions you didn't give. With **auto** on, your standing approval
 can apply to watches too. Web pages have extra conditions below.
@@ -41,7 +41,7 @@ one task when an event occurs, use a [task wait](/docs/features/automation/tasks
 
 ### Set up a check in the form
 
-In **Autopilot → Schedules**, open a schedule or create one and select
+In **Tasks → Schedules**, open a schedule or create one and select
 **Only when something changes**. Say what to watch and enter a short
 [code mode](/docs/features/automation/tasks#waiting-for-a-change) program. **Try it** shows one
 reading. Both **Save** and `mecha trigger add` check twice a second apart
@@ -184,7 +184,7 @@ confined and which environment it sees.
 
 ## Pause all
 
-Run `mecha trigger pause` or choose **Pause all** in Autopilot.
+Run `mecha trigger pause` or choose **Pause all** in Tasks → Schedules.
 Schedules and retries stop. A run in progress finishes, and you can
 still use `mecha trigger run`, **Run now** or **Run again**. Tasks and
 follow-ups keep running.
@@ -315,7 +315,7 @@ If a run fails before the model answers and no tool ran, mecha can try
 the same slot up to three more times. The clock starts when the first
 attempt fails. For a failure at 07:02, retries are due at 07:07, 07:17
 and 07:32. Each runs on the first available tick at or after its due
-time. The bell rings once, when the run first fails. Autopilot shows when
+time. The bell rings once, when the run first fails. Tasks → Activity shows when
 the next try is, and a try that fails again stays quiet.
 
 Even an empty model reply ends automatic retries. A stop, a skipped run or an uncertain record also
@@ -360,7 +360,7 @@ A conversation can *propose* a trigger, and that does not change who writes
 this directory. With [`followups`](/docs/reference/configuration) on, the
 `propose_job` tool records a proposal elsewhere (`~/.mecha/job-proposals/`):
 a name, a one-line description, a prompt, a schedule and optionally a
-check. Accept in chat, in Review → Proposals → Jobs or with
+check. Accept in chat, in Review queues → Proposals → Jobs or with
 [`mecha proposed-jobs accept`](/docs/reference/cli#proposed-jobs). Acceptance
 creates a read-only job with its own work directory. A proposal cannot
 name tools or a permission mode, cannot run more often than hourly, and
@@ -373,7 +373,7 @@ read outside content (mail, a web page, a document) nobody has read that
 prompt, so the trigger file records what the conversation had read
 (`prompt_taint`) and every run starts as one that has read outside content:
 it cannot send to an address a model chooses once your private data is in
-the run, and what it drafts waits for you. Autopilot → Schedules shows such a job
+the run, and what it drafts waits for you. Tasks → Schedules shows such a job
 with a *read outside content* chip. Auto accepts at most three of them per
 conversation; the next waits in Review. A job you accept yourself carries no
 such mark, because you were shown its prompt. The readings keep their
@@ -556,7 +556,7 @@ wherever the daemon was started.
 
 ## Add open asks to a briefing
 
-In **Autopilot → Schedules**, open a schedule and tick **Add what is
+In **Tasks → Schedules**, open a schedule and tick **Add what is
 waiting on me**. It starts off. For a new schedule on the command line,
 use `mecha trigger add` with `--list-asks`. In the schedule file set
 `list_asks = true`.
@@ -589,7 +589,7 @@ answer. When such a run has nothing to share, what you receive is the
 sentence "Nothing to report."
 
 A quiet run keeps its `ok` slot. It skips `notify`, the bell and Results.
-Autopilot lists it as read in **Finished**. `mecha trigger runs`
+Tasks → Activity lists it as read in **Finished**. `mecha trigger runs`
 and `show` say **nothing to report**. With `carry_last_answer` on, the
 next run gets the last real answer. The doctor still checks for a run
 that suddenly made no tool calls.

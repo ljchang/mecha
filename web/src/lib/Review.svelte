@@ -6,31 +6,13 @@
   import Frontdoor from './Frontdoor.svelte';
   import Proposals from './Proposals.svelte';
 
-  // Rendered only inside the one Tasks tab (Work.svelte), whose Review chips
-  // are the tab row. This file keeps the panes' list (read by the Rust
-  // reachability test) and draws the queues.
+  // Keep the literal list here. The Rust reachability test reads it.
   let { initial = null, navigate = () => {} } = $props();
-  // The four proposal stores are panes in their own right rather than one
-  // `proposals` pane with hidden state: each is a card on the home page, and
-  // a card has to land on the store it names. They share one component and
-  // one tab — six tabs on a phone is a scroller nobody reads.
-  // One literal, read by `every_queue_the_backlog_reports_is_named_and_\
-  // reachable_from_the_web_home` in Rust — which parses it as a string array
-  // and failed loudly on a `...spread`, which is the guard working. The
-  // proposal stores are what is left after the panes that own their own
-  // component, so the two lists cannot drift.
+  // Each proposal store has its own hash so Home can open it directly.
   const panes = ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs', 'browses'];
   const ownPanes = ['graph', 'frontdoor'];
   const proposalStores = panes.filter((p) => !ownPanes.includes(p));
-  // Derived, never copied into state — `Settings.svelte` records this trap
-  // verbatim: App does not remount this component on a hash change, it only
-  // passes a new `initial`, so a `$state` snapshot ignores back/forward. A
-  // first pass here synced the snapshot from an effect, which cured the dead
-  // Back press but left the other half: the tabs assigned `pane` without
-  // navigating, so the URL could name one pane while another was on screen.
-  // One direction of truth instead — the route names the pane, every tab and
-  // chip navigates, and the two cannot disagree because there is only one.
-  // Work sends an unknown pane to Results before it gets here.
+  // Derive the pane from the hash. Back changes props without a remount.
   const pane = $derived(panes.includes(initial) ? initial : 'graph');
   const inProposals = $derived(proposalStores.includes(pane));
 </script>

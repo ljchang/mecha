@@ -1,4 +1,4 @@
-import { askGroups, askGaps, askKey, needsLine, questionsOf } from './asks.js';
+import { askGaps, askKey, questionsOf } from './asks.js';
 import { runBadge, runState, sectionOf } from './background.js';
 import { conclusionOf, shown } from './notifications.js';
 import { isHarnessMailName } from './task-view.js';
@@ -29,16 +29,6 @@ function noticeFor(row, items) {
   // For a failed turn the workflow writes its finish after posting.
   if (row.state !== 'failed' && Date.parse(n.at) < Date.parse(row.finished_at)) return;
   return n;
-}
-
-// The heading is the name the owner knows the run by: the schedule's, the
-// board task's, the follow-up's, as the old Running now pane showed
-// them. A key is the fallback, and what a run wrote (its summary, detail or
-// answer) stays in the chat.
-export function runTitle(r) {
-  const name = typeof r.name === 'string' ? r.name.trim() : '';
-  if (name) return name;
-  return fallbackTitle(r);
 }
 
 function fallbackTitle(r) {
@@ -102,16 +92,6 @@ export function resultLine(r) {
   }[conclusionOf(r.conclusion)];
 }
 
-function lead(needs, gaps) {
-  const questions = needs.reduce((sum, r) => sum + r.questions.length, 0);
-  const alerts = needs.filter((r) => !r.questions.length).length;
-  const parts = [];
-  if (questions) parts.push(`${questions} open question${questions === 1 ? '' : 's'}`);
-  if (alerts) parts.push(`${alerts} run alert${alerts === 1 ? '' : 's'}`);
-  if (parts.length) return `You have ${parts.join(' and ')}${gaps.length ? ' in the records available' : ''}.`;
-  return gaps.length ? 'Could not check everything that might need you.' : 'Nothing waits for you.';
-}
-
 function time(r) {
   const at = Date.parse(r.questions?.[0]?.asked_at ?? r.finished_at ?? r.started_at);
   return Number.isFinite(at) ? at : -Infinity;
@@ -155,18 +135,23 @@ export function pruneOpenRows(openRows, finished) {
   for (const key of openRows) if (!keys.has(key)) openRows.delete(key);
 }
 
+function filterRuns(rows, { outcome, schedule, query = '' }) {
+  const term = query.trim().toLowerCase();
+  return rows.filter(row => {
+    if (schedule && (row.kind !== 'trigger' || row.name !== schedule)) return false;
+    if (term && row.kind === 'task' && isHarnessMailName(row.name)) return false;
+    if (term && !listName(row).toLowerCase().includes(term)) return false;
+    if (outcome === 'Problems') return row.state !== 'running' && severity(row) > 0;
+    if (outcome === 'Done') return row.state === 'done' && row.conclusion === 'done';
+    return true;
+  });
+}
+
 // Filter individual runs first so a matching earlier attempt can lead its group.
 export function finishedView(rows, { outcome = 'All', schedule = '', query = '', expanded = false } = {}) {
   const term = query.trim().toLowerCase();
   const active = !!(term || schedule || outcome !== 'All');
-  const matches = rows.filter(row => {
-    if (schedule && (row.kind !== 'trigger' || row.name !== schedule)) return false;
-    if (term && row.kind === 'task' && isHarnessMailName(row.name)) return false;
-    if (term && !listName(row).toLowerCase().includes(term)) return false;
-    if (outcome === 'Problems') return severity(row) > 0;
-    if (outcome === 'Done') return row.state === 'done' && row.conclusion === 'done';
-    return true;
-  });
+  const matches = filterRuns(rows, { outcome, schedule, query });
   const byKey = new Map();
   for (const row of matches.sort((a, b) => time(b) - time(a))) {
     const key = groupKey(row);
@@ -282,7 +267,7 @@ export function runsOf(body, questions, listing, boardOn = true) {
     gaps.push('Some unread alerts have no matching run here. Check the bell.');
   }
   for (const rows of [needs, running, waits, finished]) rows.sort((a, b) => time(b) - time(a));
-  return { needs, running, waits, finished, gaps, lead: lead(needs, gaps) };
+  return { needs, running, waits, finished, gaps };
 }
 
 // Jobs' last.status accounts for a slot. Only a matching run says how
@@ -327,23 +312,86 @@ export function autopilotView(body, list, notices, boardOn) {
   const runs = runsOf(body, questions, notices, boardOn);
   const gaps = [...runs.gaps, ...askGaps(list)];
   const items = list?.items ?? [];
-  const groups = askGroups(items);
   const targets = new Map();
   const checks = [];
   for (const row of runs.needs) {
     if (row.questions.length) {
-      targets.set(row.key, 'question:' + row.questions[0].id);
+      if (row.kind !== 'question') runs.waits.push(row);
     } else if (row.conclusion === 'needs-you' && row.state !== 'waiting') {
-      const draft = items.find(a => a.source === 'draft' && a.session && a.session === row.session &&
-        (a.task ? a.task === row.task : a.schedule ? a.schedule === row.name : row.kind === 'follow_up'));
-      if (draft) targets.set(row.key, askKey(draft));
       runs.finished.push(row);
     } else {
-      // A follow-up's name and a mail subject are prose, never headings here.
-      checks.push({ ...row, name: finishedTitle(row), mail_title: null });
+      checks.push(row);
     }
   }
-  const count = items.length + checks.length;
-  return { ...runs, groups, checks, targets, count, gaps,
-    lead: needsLine(items.length, checks.length, gaps.length > 0) };
+  // A session alone cannot identify a task or schedule. The bell can
+  // outlive the feed, so use its source and store key in that case.
+  function match(key, question, staged, session, task, schedule, followUp) {
+    const q = question && items.find(a => a.question?.id === question);
+    const draft = staged && session && items.find(a => a.source === 'draft' && a.session === session &&
+      (a.task ? a.task === task : a.schedule ? a.schedule === schedule : followUp));
+    if (q || draft) targets.set(key, askKey(q || draft));
+  }
+  for (const row of [...runs.needs, ...runs.finished, ...runs.waits]) {
+    match(row.key, row.questions[0]?.id, row.conclusion === 'needs-you' || row.notice?.staged,
+      row.session, row.task, row.kind === 'trigger' && row.name, row.kind === 'follow_up');
+  }
+  for (const n of shown(notices).items) {
+    match(n.id, n.question, n.staged, n.session, n.source === 'task' && n.name,
+      n.source === 'schedule' && n.name, n.source === 'follow-up');
+  }
+  return { ...runs, checks, targets, gaps };
+}
+
+function dayOf(row) {
+  const date = new Date(time(row));
+  return Number.isFinite(date.valueOf()) ? date.setHours(0, 0, 0, 0) : -Infinity;
+}
+
+function dayLabel(day, now) {
+  if (!Number.isFinite(day)) return 'Date unknown';
+  const date = new Date(now);
+  if (day === date.setHours(0, 0, 0, 0)) return 'Today';
+  if (day === date.setDate(date.getDate() - 1)) return 'Yesterday';
+  return new Date(day).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+}
+
+// Fold repeats inside a local day. A later success cannot hide yesterday's failure.
+export function activityView(runs, filters, now) {
+  const checks = filterRuns(runs.checks, { ...filters, outcome: 'All' });
+  const running = filterRuns(runs.running, filters);
+  const waits = filterRuns(runs.waits, filters);
+  const byDay = new Map();
+  for (const row of runs.finished) {
+    const day = dayOf(row);
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(row);
+  }
+  const days = [];
+  let count = checks.length + running.length + waits.length;
+  for (const day of [...byDay.keys()].sort((a, b) => b - a)) {
+    const view = finishedView(byDay.get(day), filters);
+    if (!view.count) continue;
+    count += view.count;
+    days.push({ ...view, day, label: dayLabel(day, now) });
+  }
+  return { checks, running, waits, days, count };
+}
+
+export function activityLine(runs, pause, now) {
+  const prefix = pause ? 'Schedules are paused. ' : '';
+  if (!runs) return { text: prefix + 'Reading mecha’s activity…', warning: !!pause };
+  const today = new Date(now).setHours(0, 0, 0, 0);
+  const finished = runs.finished.filter(r => dayOf(r) === today);
+  const problems = runs.checks.length + finished.filter(r => priority(r) > 1 || r.state === 'unknown').length;
+  const summary = problems ? `${problems} problem${problems === 1 ? '' : 's'}`
+    : runs.running.length ? `${runs.running.length} running` : `${finished.length} finished`;
+  if (runs.gaps.length) {
+    const known = problems || runs.running.length ? ' ' + summary : '';
+    return { text: prefix + 'Runs could not be read in full.' + known, warning: true };
+  }
+  const older = runs.checks.some(r => dayOf(r) !== today);
+  return {
+    text: prefix + (older ? 'mecha’s activity: ' : 'mecha’s activity today: ') + summary,
+    warning: !!(problems || pause),
+  };
 }

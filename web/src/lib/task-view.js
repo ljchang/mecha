@@ -247,7 +247,7 @@ export function approvalLabel(answers) {
   return answers.some(text => !text.trim()) ? 'Approve, mecha decides the rest' : 'Approve plan';
 }
 
-const shortDay = (iso) => {
+export const shortDay = (iso) => {
   const at = new Date(iso);
   return Number.isNaN(at.getTime()) ? 'an unknown date'
     : at.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });

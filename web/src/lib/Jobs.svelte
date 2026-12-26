@@ -8,15 +8,15 @@
   import { atIn, nextWords, OUTSIDE_WORDS, permissionWords, proposedChip, proposedWords, scheduleWords } from './jobs.js';
   import { takeJobDraft } from './job-handoff.js';
   import JobForm from './JobForm.svelte';
-  // Autopilot → Schedules (`#autopilot/schedules`): what is set up to run
+  // Tasks → Schedules (`#autopilot/schedules`): what is set up to run
   // on its own (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step
   // 2, J4). It was the Tasks tab's Jobs → Scheduled until 2026-12-21.
   //
   // Each schedule is a trigger file. This page shows its last and next
-  // runs. What a run came back with is in Autopilot → Runs.
+  // runs. What a run came back with is in Tasks → Activity.
   //
   // `sub` is `new` when a link opens the form (`#autopilot/schedules/new`).
-  let { sub = null, navigate = () => {}, paused = false, triggers = null } = $props();
+  let { active, ready = $bindable(false), sub = null, navigate = () => {}, paused = false, triggers = null } = $props();
   const noun = 'schedule';
 
   let body = $state(null);
@@ -49,10 +49,12 @@
       error = String(e?.message ?? e);
     }
     now = Date.now();
+    ready = true;
   }
 
   // Refresh next times on Resume without closing an open editor.
   $effect(() => {
+    if (!active) return;
     if (!paused || !untrack(() => body)) load();
     const seen = () => document.visibilityState === 'visible';
     // Not while the form is open: a reload under it would change nothing it
@@ -116,7 +118,7 @@
   const allPaused = $derived(paused || !!body?.pause);
 </script>
 
-<div class="jobs autopilot">
+<div class="jobs" class:targeted={sub === 'new'}>
   <!-- The form waits for the list: it is seeded once, and New job takes
        its zone from `default_timezone`, so a form opened before the list
        answered would write UTC (review of #938). -->
@@ -126,7 +128,7 @@
     {/key}
   {:else}
     <header>
-      <p class="lede">Prompts mecha runs on a schedule, with nobody watching. See what happened in Runs.</p>
+      <p class="lede">Prompts mecha runs on a schedule, with nobody watching. See what happened in Activity.</p>
       <button class="primary" disabled={!body} onclick={() => (editing = { job: null })}>New {noun}</button>
     </header>
   {/if}
@@ -202,7 +204,7 @@
           {/if}
           <button disabled={busy === j.name} onclick={() => act(j, 'enabled', { enabled: !j.enabled }, `“${j.name}” ${j.enabled ? 'paused' : 'back on its schedule'}.`)}>{j.enabled ? 'Pause' : 'Resume'}</button>
           <button onclick={() => (editing = { job: j })}>Edit</button>
-          <button onclick={() => navigate('autopilot')}>Runs</button>
+          <button onclick={() => navigate('autopilot')}>Activity</button>
           {#if openChatHref(j.last) && !j.running}<button onclick={() => (location.hash = openChatHref(j.last))}>Last run’s chat</button>{/if}
           <span class="grow"></span>
           <button class="danger" class:armed={confirmDelete === j.name} disabled={busy === j.name || !!j.running} onclick={() => remove(j)}>{confirmDelete === j.name ? 'Tap again to delete' : 'Delete'}</button>
@@ -213,6 +215,7 @@
 </div>
 
 <style>
+  .targeted :global(.form) { outline: 2px solid var(--accent-400); outline-offset: 2px; }
   .jobs { overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 8px; }
   header { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
   .lede { flex: 1; min-width: 220px; margin: 0; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
@@ -229,13 +232,12 @@
   .hazard { color: var(--hazard); }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 4px; }
   .grow { flex: 1; }
-  button { font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius-chip); min-height: 40px; padding: 8px 12px; cursor: pointer; }
+  button { font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius-chip); min-height: 44px; padding: 8px 12px; cursor: pointer; }
   button.primary { color: var(--accent-400); border-color: var(--accent-400); }
   button.danger { color: var(--text-muted); border-color: var(--accent-900); }
   button.danger.armed { color: var(--hazard); border-color: var(--hazard); }
   button:disabled { opacity: 0.5; cursor: default; }
-  button.link { background: none; border: none; color: var(--accent-400); padding: 0 2px; min-height: 0; font: inherit; text-decoration: underline; }
-  .autopilot button.link { min-height: 40px; }
+  button.link { background: none; border: none; color: var(--accent-400); padding: 0 2px; min-height: 44px; font: inherit; text-decoration: underline; }
   .agent { color: var(--accent-400); border-color: var(--accent-700); }
   .chip.broke { color: var(--hazard); border-color: var(--hazard); }
   .note { font-family: var(--mono); font-size: 11px; color: var(--text-muted); line-height: 1.45; overflow-wrap: anywhere; }

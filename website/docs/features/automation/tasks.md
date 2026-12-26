@@ -34,7 +34,7 @@ status reopens it, and nothing is deleted. The full flag list is in the
 
 ### Projects and checklists
 
-In **Tasks → To do**, choose **New project**. If the name already exists,
+In **Tasks → List**, choose **New project**. If the name already exists,
 choose an existing project, adopt a matching group or create a separate
 project. **Options** lets you rename a project, keep it at the top, return
 it to recent activity order, change its layout or archive it. Archiving

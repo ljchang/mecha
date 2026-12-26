@@ -14,7 +14,7 @@ read is reported as unavailable.
 In the web interface the workflows themselves are a view of the task board —
 **Tasks → workflows** — and the home page's **Follow-through** line opens it.
 Review drafts in **Mail → Drafts**, or open **Drafts** on Home even with
-Mail off. Answer or dismiss questions in **Autopilot → Needs you**.
+Mail off. Answer or dismiss questions in **Tasks → Needs you**.
 
 Delegating a task creates a workflow automatically. The same record follows its
 web conversation, background work and answered questions. It links the existing

@@ -367,11 +367,14 @@ export const ROUTES = [
   ['POST', /^\/api\/tasks\/plan$/, (_url, _, init) => fx.taskPlan(JSON.parse(init.body))],
   ['GET', /^\/api\/asks$/, () => ({
     gaps: [],
-    items: fx.questions.items.map(q => ({
+    items: [...fx.questions.items.map(q => ({
       source: 'question', id: q.id, task: q.task, session: q.session, since: q.asked_at,
       kind: q.kind === 'plan' ? 'approve' : q.options?.length ? 'decide' : 'tell',
-      name: fx.tasks.items.find(t => t.id === q.task)?.name, question: q,
-    })),
+      name: fx.tasks.items.find(t => t.id === q.task)?.name, schedule: q.schedule, question: q,
+    })), {
+      source: 'draft', id: 'ob-4417', session: 'demo-draft', schedule: 'morning',
+      kind: 'approve', tainted: true, since: feed.triggers.rows.find(r => r.session === 'demo-draft').finished_at,
+    }],
   })],
   ['GET', /^\/api\/questions$/, () => fx.questions],
   ['GET', /^\/api\/background$/, () => feed],

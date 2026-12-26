@@ -73,7 +73,6 @@ disk = 'not JSON';
 assert.deepEqual(readFolds(), {});
 delete globalThis.localStorage;
 assert.deepEqual(readFolds(), {});
-console.log('Project sections, moves, form changes and fold preferences passed.');
 
 const viewport = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0 });
 const style = { setProperty(key, value) { this[key] = value; } };
@@ -127,3 +126,14 @@ const parked = (await boardRows()).find(t => t.parked_at);
 assert.ok(!(await request('')).items.some(t => t.id === parked.id));
 await request('/bring-back', { task: parked.id });
 assert.ok((await request('')).items.some(t => t.id === parked.id));
+
+const { foldedState, refreshProjects } = await import('../src/lib/projects.js');
+assert.equal(foldedState({}, 'working', [], { items: [{}, { status: 'in_progress' }, {}] }), 'mecha is working, step 2 of 3');
+assert.equal(foldedState({}, 'needs', [{ kind: 'plan' }]), 'Plan ready for you');
+assert.equal(foldedState({}, 'needs', [{ kind: 'ask' }]), 'Stopped on your question');
+assert.match(foldedState({ wait: { state: 'waiting', kind: 'task', what_name: 'Sort tiles', since: '2026-12-01' } }, 'waiting'), /Sort tiles.*since/);
+assert.doesNotMatch(foldedState({ wait: { state: 'waiting', kind: 'check', what: 'hidden' } }, 'waiting'), /hidden/);
+assert.equal(refreshProjects(true, 10000, 15000), false);
+assert.equal(refreshProjects(true, 10000, 70000), true);
+assert.equal(refreshProjects(false, 10000, 15000), true);
+console.log('Project sections, moves, form changes and fold preferences passed.');

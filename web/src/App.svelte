@@ -9,7 +9,7 @@
   import MailDesk from './lib/MailDesk.svelte';
   import MailRules from './lib/MailRules.svelte';
   import Outbox from './lib/Outbox.svelte';
-  import Autopilot from './lib/Autopilot.svelte';
+  import { askCount, readAsks } from './lib/asks.js';
   import Work from './lib/Work.svelte';
   import Library from './lib/Library.svelte';
   import Personas from './lib/Personas.svelte';
@@ -20,7 +20,7 @@
   import Calendar from './lib/Calendar.svelte';
   import { refreshDraftCount } from './lib/draft-count.svelte.js';
   import { features, loadFeatures } from './lib/features.svelte.js';
-  import { movedRoute } from './lib/work-tabs.js';
+  import { movedRoute, workView } from './lib/work-tabs.js';
   import { draftsRoute, isDrafts, featureFor, isShown, banner, hiddenLine, bounceFor } from './lib/features.js';
 
   // Hash routing keeps back/forward and reload honest with zero machinery.
@@ -33,8 +33,8 @@
   let origin = $state(null);
   let from = $state(null);
   let path = $state(location.hash.slice(1));
-  // The Jobs sub-tab's hashes (`#jobs`, `#tasks/background`, …) land in
-  // Autopilot, by the same rewrite that moves Drafts.
+  // The Jobs sub-tab's hashes (`#jobs`, `#tasks/background`, …) still reach
+  // their views inside Tasks.
   const destination = $derived(movedRoute(draftsRoute(features.rows, path)));
   const route = $derived.by(() => {
     let [h, s, id] = destination.split('/');
@@ -116,6 +116,20 @@
   // the app opens and each time it comes back into view, since the route
   // re-reads the owner's config per request.
   loadFeatures();
+  // Share each ask read with the badge. A late answer must not restore
+  // a question the owner just answered.
+  let asks = $state.raw();
+  let request = 0;
+  async function refreshAsks() {
+    const mine = ++request;
+    const next = await readAsks().catch(() => null);
+    if (mine === request) asks = next;
+  }
+  const inWork = $derived(workView(view));
+  $effect(() => {
+    inWork;
+    refreshAsks();
+  });
   // Only a cold link needs a count of its own. The other four pages
   // already read the backlog or the list when they open.
   onMount(() => {
@@ -123,6 +137,7 @@
     const onShow = () => {
       if (document.visibilityState !== 'visible') return;
       loadFeatures();
+      refreshAsks();
       if (view !== 'home') refreshDraftCount(); // Home refreshes its summary.
     };
     document.addEventListener('visibilitychange', onShow);
@@ -205,12 +220,9 @@
       <!-- #mail/rules is one responsive page for both builds; the pane's
            feature (PANE_FEATURE) sends a link home while it refuses. -->
       {#if route.sub === 'thread'}{#key route.item}<LinkedThread pointer={route.item} phone={!wide} />{/key}{:else if route.sub === 'rules'}<MailRules {navigate} />{:else if wide}<MailDesk {navigate} />{:else}<Mail {navigate} />{/if}
-    {:else if view === 'autopilot'}
-      <Autopilot sub={route.sub} item={route.item} {navigate} {listing} markRead={(id) => bell.markRead({ id })} />
-    {:else if view === 'review' || view === 'tasks'}
-      <!-- One tab since 2026-12-01: To do · Review (Work.svelte).
-           Both hashes land here and keep their meanings (work-tabs.js). -->
-      <Work {view} sub={route.sub} {navigate} />
+    {:else if inWork}
+      <Work {view} sub={route.sub} item={route.item} {navigate} {listing} {asks} {refreshAsks}
+        markRead={(id) => bell.markRead({ id })} />
     {:else if view === 'graph'}
       <Graph initial={route.sub} />
     {:else if view === 'personas'}
@@ -253,7 +265,7 @@
   <!-- The bell: in the shell, so it is there and listening on every page. -->
   <Notifications bind:this={bell} bind:listing {navigate} />
 
-  <Nav view={route.draft && origin || view} {navigate} />
+  <Nav needs={askCount(asks)} view={route.draft && origin || view} {navigate} />
 </div>
 
 <style>

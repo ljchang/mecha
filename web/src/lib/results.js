@@ -1,10 +1,7 @@
-// Review → Results: what an unattended run came back with
-// (AUTOPILOT-DESIGN.md §9, D2).
-//
-// Pure helpers for Results.svelte, tested in test/results.mjs.
-
-/** How long a read mark can be undone before it is written. */
-export const HOLD_MS = 5000;
+// A result belongs to one run. Two follow-ups can share the same chat.
+export function resultIndex(cards) {
+  return new Map((cards ?? []).map(c => [c.id, c]));
+}
 
 /** The line under a card for a trigger's earlier unread runs, or null. */
 export function earlierLine(card) {
@@ -18,14 +15,6 @@ export function draftLine(d) {
   const what = (d?.summary ?? '').trim() || d?.tool || 'a draft';
   const status = d?.status === 'pending' ? 'waiting in Drafts' : d?.status || 'unknown';
   return `${what} · ${status}`;
-}
-
-/** Cards still to show: everything but the one held, if any. A card is
- *  its run (`id`), never its session — follow-ups woken in one chat share
- *  a session. */
-export function visibleCards(cards, held) {
-  if (!Array.isArray(cards)) return [];
-  return held ? cards.filter((c) => c.id !== held.id) : cards;
 }
 
 /** Home's line for a count reply, or null while it says nothing useful. */

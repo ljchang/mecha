@@ -34,7 +34,7 @@
 
   // The grip owns the pointer. Keep scrolling even when a finger holds still.
   function scroll() {
-    const pane = board.parentElement;
+    const pane = board.closest('[data-work-scroll]');
     const { top, bottom } = pane.getBoundingClientRect();
     const dy = drag.y < top + 48 ? -10 : drag.y > bottom - 48 ? 10 : 0;
     if (dy) {

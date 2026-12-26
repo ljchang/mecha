@@ -1,14 +1,13 @@
 <script>
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
   import { SvelteSet } from 'svelte/reactivity';
   import TaskForm from './TaskForm.svelte';
   import ProjectName from './ProjectName.svelte';
-  import AskRow from './AskRow.svelte';
-  import { checklist, revealTask, sections, readFolds, writeFolds, pendingRows, taskChanges, heldProjects } from './projects.js';
+  import { checklist, refreshProjects, revealTask, sections, readFolds, writeFolds, pendingRows, taskChanges, heldProjects } from './projects.js';
   import { features } from './features.svelte.js';
   import { featureOff, opens } from './features.js';
-  import { isActionable, isJob, placeMove } from './home-view.js';
+  import { isActionable, placeMove } from './home-view.js';
   import { taskSort } from './task-sort.svelte.js';
   import { verbOf, isHeldRepeat } from './keymap.js';
   import { HOLD_MS } from './mail-queue.svelte.js';
@@ -17,25 +16,16 @@
   import TaskBoard from './TaskBoard.svelte';
   import TaskCard from './TaskCard.svelte';
   import { handedLine, notRunningLine, takeBoardNote } from './job-handoff.js';
-  import Results from './Results.svelte';
-  import { chatHref, PLAN_VIEW, watchTaskPlans } from './question-resume.js';
-  import { askKey, askGaps, questionsOf, readAsks } from './asks.js';
-  import { post, questionActions, questionState, RESUME_GRACE_POLLS, startTask, steerTask, stopTask, writeTask } from './run-actions.js';
-  import RunQuestion from './RunQuestion.svelte';
+  import { PLAN_VIEW, watchTaskPlans } from './question-resume.js';
+  import { questionsOf } from './asks.js';
+  import { post, RESUME_GRACE_POLLS, startTask, steerTask, stopTask, writeTask } from './run-actions.js';
   // The graph owns the board. Only the pending change and form drafts
   // live here so reloading always picks up edits from other surfaces.
-  let data = $state(null);
+  let { initial, navigate, active, status, asks, actions, refreshAsks, data = $bindable(null),
+    available = $bindable(false) } = $props();
   let error = $state(null);
   // The appraisal of the task just closed, when there was one (S8).
   let closureNote = $state(null);
-  // The view comes from the route (`#tasks/waiting`, `#tasks/jobs`),
-  // so home can land on one and Back returns to the last. Derived, never
-  // copied into state: App does not remount this component on a hash change
-  // (Review.svelte records the trap), and every view chip navigates.
-  // `scope` splits the board between the merged tab's two halves (owner's
-  // ruling, 2026-12-01): `todo` opens on projects, `jobs` the delegated runs
-  // still open (`isJob`) and the questions runs asked (Work.svelte).
-  let { initial = null, navigate = () => {}, scope = 'todo' } = $props();
   let selected = $state(null);
   let preferredQuestion = $state(null);
   let form = $state(null);
@@ -43,8 +33,9 @@
   let projects = $state(null);
   let projectWarning = $state('');
   let folds = $state(readFolds());
-  let openAsk = $state(null);
-  const grouped = $derived(todo && projects !== null);
+  const grouped = $derived(projects !== null && !status);
+  $effect(() => { available = grouped; });
+  export function newProject() { naming = true; }
   const whose = $derived(view.whoseChosen ? view.whose : 'both');
   const listings = $derived(projects?.map(p => heldTask?.path === 'projects/archive' && heldTask.body.id === p.node_id
     ? { ...p, status: 'archived' } : p));
@@ -53,7 +44,7 @@
     writeFolds(folds);
   }
 
-  function newTask(p) {
+  export function newTask(p) {
     form = { project_id: p?.node_id };
   }
 
@@ -144,20 +135,19 @@
   // never skipped, or a task just completed reappears as open (review).
   let ordering = 0;
   let generation = 0;
-  async function load({ poll = false, planId } = {}) {
+  let lastProjects = 0;
+  export async function load({ poll = false, planId } = {}) {
     const before = generation;
     try {
-      const withProjects = todo;
-      const res = await fetch(withProjects ? '/api/tasks?projects=true' : '/api/tasks');
+      const res = await fetch('/api/tasks?projects=true');
       if (!res.ok) {
-        // Results is also the landing for #review with the board off.
-        // Its runs and questions still load even when this read refuses.
         const text = (await res.text()).trim();
         throw new Error(featureOff(res.status, text) ? 'The task board is off.' : text);
       }
       const next = await res.json();
       let list = null, warning = '', failed = false;
-      if (withProjects) {
+      const refresh = refreshProjects(poll, lastProjects, Date.now());
+      if (refresh) {
         if (next.projects_supported === false) warning = 'Update mecha-graph to use projects.';
         else {
           try {
@@ -172,15 +162,18 @@
       }
       // A poll started before a note or flag save may still hold its old value.
       if (poll && (ordering || before !== generation)) return;
-      const listed = heldProjects(projects, list, failed);
-      projects = listed.projects;
-      projectWarning = listed.warning ?? warning;
+      if (refresh) {
+        lastProjects = Date.now();
+        const listed = heldProjects(projects, list, failed);
+        projects = listed.projects;
+        projectWarning = listed.warning ?? warning;
+      }
       data = next;
       error = null;
     } catch (e) {
       error = String(e?.message ?? e);
     }
-    await loadQuestions();
+    if (planId && !planId.task) await refreshAsks();
     if (planId && !left && initial === PLAN_VIEW && data && (planId.task || (questions && !error))) {
       const q = questions?.find((q) => q.id === planId && q.kind === 'plan');
       const task = data.items.find((t) => t.id === (planId.task ?? q?.task));
@@ -193,22 +186,10 @@
         selected = task.id;
         cursor = { id: task.id, index: 0 };
         loadPlan(task);
-        if (planId.task) {
-          requestAnimationFrame(() => document.querySelector('.cardhead[aria-expanded="true"]')?.scrollIntoView({ block: 'start' }));
-        }
+        requestAnimationFrame(() => document.querySelector('.cardhead[aria-expanded="true"]')?.scrollIntoView({ block: 'start' }));
       }
     }
   }
-  // **What a delegated run got stuck on** (D13). A run that needed a decision
-  // ended rather than waiting, and until this the only place to answer was a
-  // terminal — so the phone could start a delegation and never finish one.
-  //
-  // Read beside the board rather than folded into it: the board is the
-  // graph's store reached over MCP and this one is mecha's own, so they are
-  // two reads that happen to be drawn on one card. `null` until the first
-  // answers, because "no questions" and "have not looked" are different
-  // things and only one of them should quiet the card.
-  let asks = $state();
   const questions = $derived(questionsOf(asks));
   const uncertain = $derived(!asks || asks.gaps.includes('questions'));
   // **All of them, not the first.** A run can park more than one — several
@@ -217,49 +198,6 @@
   // seed asks for one question covering everything; nothing enforces it, so
   // the card does not assume it.
   const questionsFor = (t) => (questions ?? []).filter((q) => q.task === t.id);
-
-  // Open questions whose task is not on this board at all — a run that asked
-  // without a task, or one whose task was dropped underneath it. They would
-  // otherwise be reachable from nowhere, which is how a queue reaches 6,434
-  // items, so they get their own cards in the view for blocked work.
-  const orphanQuestions = $derived.by(() => {
-    const known = new Set((data?.items ?? []).map((t) => t.id));
-    return (questions ?? []).filter((q) => !q.task || !known.has(q.task));
-  });
-
-  let asksRequest = 0;
-  async function loadQuestions() {
-    const mine = ++asksRequest;
-    const next = await readAsks().catch(() => null);
-    if (mine !== asksRequest) return;
-    asks = next;
-    if (!uncertain) actions.reconcile(questions);
-  }
-
-  // A decision can also land through Autopilot or another tab.
-  $effect(() => {
-    if (!selected && filter !== JOBS) return;
-    const refresh = () => {
-      if (!watching && document.visibilityState === 'visible') loadQuestions();
-    };
-    const timer = setInterval(refresh, 15000);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  });
-
-  const replies = $state(questionState());
-  $effect(() => actions.attach());
-  const actions = questionActions(replies, {
-    load, watch,
-    report: (why, q) => {
-      if (q?.task && tasks.some((t) => t.id === q.task)) problems[q.task] = why;
-      else error = why;
-    },
-  });
-  const continued = $derived(replies.continued);
 
   // Drafts belong to the task. Moving between layouts or polling a new
   // board must not discard the words left behind by a refusal.
@@ -325,20 +263,12 @@
     ['waiting', (t) => t.status === 'waiting', 'blocked on someone else'],
     ['done', (t) => t.status === 'done' || t.status === 'dropped', 'finished or dropped'],
   ];
-  // Review's agent jobs: every open delegated task, whatever its status,
-  // and the questions runs asked (`#tasks/jobs`).
-  const JOBS = 'jobs';
-  // How many results are unread (Results.svelte); null until
-  // that list has answered.
-  let resultCount = $state(null);
   const LABEL = { actionable: 'Next', working: 'Working', scheduled: 'Scheduled', waiting: 'Waiting', done: 'Done' };
   const view = $derived(taskView(initial, taskSort.by));
-  const filter = $derived(scope === 'jobs' || initial === JOBS ? JOBS : view.list);
-  const todo = $derived(filter !== JOBS);
-  const board = $derived(todo && view.board);
+  const filter = $derived(view.list);
+  const board = $derived(view.board);
 
   function change(patch, replace = false) {
-    if (!todo) return;
     const next = { ...view, ...patch };
     if (patch.order) taskSort.by = patch.order;
     // Bare #tasks is Home's own Next list. The board starts with both
@@ -349,9 +279,18 @@
   }
   const planView = $derived(initial === PLAN_VIEW);
   $effect(() => {
-    scope;
-    if (planView) return watchTaskPlans((planId) => load({ planId }));
-    load();
+    if (active && planView) return watchTaskPlans(planId => untrack(() => load({ planId })));
+    if (active || !untrack(() => data)) untrack(load);
+  });
+  $effect(() => {
+    if (!active) return;
+    const onShow = () => { if (!document.hidden) load(); };
+    document.addEventListener('visibilitychange', onShow);
+    const timer = setInterval(() => { if (!document.hidden && !watching) load({ poll: true }); }, 60_000);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onShow);
+    };
   });
   const visible = $derived(pendingRows(data?.items ?? [], heldTask, projects ?? []).filter(t => !closing.has(t.id) && (grouped || !t.parked_at)));
   const filtered = $derived(filterTasks(visible, view));
@@ -367,14 +306,13 @@
     return filtered.filter(pred);
   }
   const tasks = $derived.by(() => {
-    if (!todo) return filter === JOBS ? visible.filter(isJob) : [];
     if (board || grouped) return columns.flatMap((c) => c.rows);
     const rows = listFor(filter);
     return filter === 'done' ? rows : orderTasks(rows, view.order);
   });
   // Renumber only a full list. A filtered subset would overwrite the
   // positions of tasks hidden by Now or mix them with delegated work.
-  const canOrder = $derived(todo && !board && !data?.truncated && (grouped ? whose === 'both' : filter !== 'done' && !view.now && view.whose === 'mine'));
+  const canOrder = $derived(!board && !data?.truncated && (grouped ? whose === 'both' : filter !== 'done' && !view.now && view.whose === 'mine'));
 
   // ---- manual order: drag, or ⌥↑ / ⌥↓ ----
   //
@@ -484,7 +422,7 @@
   }
   let refusal = $state(null); // a press the board would not take, and why
   let refusalTimer;
-  // A new list (another view, To do ↔ Review) starts the cursor at the top:
+  // A new list (another filter or layout) starts the cursor at the top:
   // the old index would point at an unrelated row, and the scroll effect
   // cannot notice an index that did not change (found in review of #934).
   const selection = $derived([filter, board, view.whose, view.now].join('/'));
@@ -599,12 +537,13 @@
     // click on the sheet takes the focus off it) must not reach the board,
     // where `a` or ⌫ would close a task hidden behind the scrim (found in
     // review of #934; the Outbox and the desk gate their modes the same way).
-    if (form || e.defaultPrevented) return;
+    if (!active || form || e.defaultPrevented || document.querySelector('.bell[aria-expanded=true]')) return;
+    if (e.target?.closest?.('[data-own-keys], .needs')) return;
     const tg = e.target;
     const typing = tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT' || tg.isContentEditable);
     // `n` opens capture wherever the + button is shown. ⌘N is bound too, but
     // a browser keeps it for a new window and rarely hands it to the page.
-    if (todo && capturesTask(e, !!typing)) {
+    if (capturesTask(e, !!typing)) {
       e.preventDefault();
       newTask();
       return;
@@ -651,7 +590,7 @@
   });
   $effect(() => {
     cursorAt;
-    if (!form && (!grouped || cursor)) document.querySelector('.cardwrap.cursor')?.scrollIntoView({ block: 'nearest' });
+    if (active && !form && cursor) document.querySelector('.cardwrap.cursor')?.scrollIntoView({ block: 'nearest' });
   });
 
   // **Chat opens the conversation; it does not fire a run off.** (The
@@ -830,7 +769,7 @@
   let watching = false;
   let left = false;
   onDestroy(() => { left = true; });
-  async function watch() {
+  export async function watch() {
     if (watching) return;
     watching = true;
     try {
@@ -847,7 +786,8 @@
       let quiet = 0;
       for (let i = 0; i < 240; i++) {
         await new Promise((r) => setTimeout(r, 5000));
-        if (left) break;
+        if (left || !active) break;
+        if (document.hidden) continue;
         await load({ poll: true });
         // An open card follows the steps. A collapsed card uses only
         // the presence of a plan to tell planning from working.
@@ -870,6 +810,7 @@
   // plan has to arrive with the first paint, or the card reads `planning`
   // for a run that is well past it.
   $effect(() => {
+    if (!active) return;
     const live = (data?.items ?? []).filter(running);
     if (!live.length) return;
     for (const t of live) if (!planFor(t)) loadPlan(t);
@@ -907,21 +848,10 @@
     selected = selected === t.id ? null : t.id;
     if (selected) {
       loadPlan(t);
-      loadQuestions();
+      refreshAsks();
     }
   }
 </script>
-
-{#snippet questionCard(q, taskName, more = 0)}
-  <div class="qcard">
-    <div class="qhead">
-      <span class="qlabel">waiting on you</span>
-      <span class="qhandle">{q.handle}</span>
-    </div>
-    {#if taskName}<div class="qtask">{taskName}</div>{/if}
-    <RunQuestion {q} {actions} {more} />
-  </div>
-{/snippet}
 
 {#snippet hazardGlyph(size = 12)}
   <svg viewBox="0 0 24 24" width={size} height={size} style="flex-shrink: 0" fill="none" stroke="var(--hazard)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -940,8 +870,8 @@
       up={index > 0 ? () => reorder(t.id, index - 1) : undefined}
       down={index >= 0 && index < list.length - 1 ? () => reorder(t.id, index + 1) : undefined}
       {setStatus} {busy} {starting} plan={planFor(t)} questions={questions && questionsFor(t)}
-      asks={asks?.items.filter(a => a.task === t.id)} refresh={loadQuestions} {uncertain}
-      {actions} {preferredQuestion} review={filter === JOBS} {stopMecha} {askMecha} {runInBackground}
+      asks={asks?.items.filter(a => a.task === t.id)} refresh={refreshAsks} {uncertain}
+      {actions} {preferredQuestion} {stopMecha} {askMecha} {runInBackground}
       source={openSource === t.id ? sources[t.id] : null} toggleSource={() => toggleSource(t)}
       draft={notes[t.id]} editNote={(text) => notes[t.id] = text}
       comment={comments[t.id] ?? ''} editComment={(text) => comments[t.id] = text}
@@ -950,68 +880,38 @@
 {/snippet}
 
 <div class="page">
-  {#if !grouped && (data || !todo)}
-  <header class="views">
-    {#if filter === JOBS}
-      <span class="lede">Runs mecha is working on, has finished, or stopped on a question — <kbd>↵</kbd> accepts a finished one as done, <kbd>⌫</kbd> drops, <kbd>e</kbd> opens.</span>
-    {:else}
-      <TaskControls {view} {change} />
-      {#if !board}
-        {#each filters.filter(([n]) => opens(features.rows, 'tasks', n === 'actionable' ? null : n)) as [name, _, blurb]}
-          {@const count = listFor(name).length}
-          <button class="vchip" class:on={filter === name} title={blurb} onclick={() => { change({ list: name }); closureNote = null; cursor = null; }}>
-            {LABEL[name]}{#if name !== 'done' && count}<span class="vcount">{count}</span>{/if}
-          </button>
-        {/each}
-      {/if}
-      <span class="keyhint"><kbd>n</kbd> new · <kbd>↵</kbd> done · <kbd>⌫</kbd> drop · <kbd>z</kbd> undo{#if canOrder} · drag or <kbd>⌥↑</kbd><kbd>⌥↓</kbd> to reorder{/if}</span>
-    {/if}
-  </header>
-  {/if}
-  <div class="scroll" class:locked={!!form}>
-    {#if todo}
-      <header class="task-ui">
-        <h1>Tasks</h1>
-        {#if grouped}<button onclick={() => naming = true}>New project</button>{/if}
-        <button class="primary" onclick={() => newTask()}>New task</button>
-      </header>
-      {#if naming && grouped}
-        <div class="task-ui">
-          <ProjectName {projects} choose={p => { naming = false; created(p); }} cancel={() => naming = false} />
-        </div>
-      {/if}
-      {#if projectWarning}<div class="lede">{projectWarning}</div>{/if}
-      {#if grouped && asks?.items.length}
-        <section class="needs task-ui" aria-label="Needs you">
-          <h2>Needs you</h2>
-          {#each asks.items as ask (askKey(ask))}
-            {@const shown = openAsk === askKey(ask)}
-            {@const project = data.items.find(t => t.id === ask.task)?.project}
-            <div class="ask">
-              <button class="bare" aria-expanded={shown} onclick={() => openAsk = shown ? null : askKey(ask)}>
-                <span class="grow"><bdi>{ask.name || ask.schedule || ask.handle || ask.kind || 'Question'}</bdi>
-                  <small>{ask.question?.kind === 'plan' ? 'Plan ready' : ask.source === 'draft' ? 'Draft to release' : ask.question ? 'Question' : ask.kind}{project ? ' · ' + project : ''}</small>
-                </span>
-                {shown ? 'Close' : ask.question?.kind === 'plan' ? 'Read plan' : ask.source === 'draft' ? 'Read draft' : 'Open'}
-              </button>
-              {#if shown}<AskRow {ask} {actions} refresh={loadQuestions} />{/if}
-            </div>
+  <div class="stack">
+    {#if !grouped && data}
+      <header class="views">
+        <TaskControls {view} {change} />
+        {#if !board}
+          {#each filters.filter(([n]) => opens(features.rows, 'tasks', n === 'actionable' ? null : n)) as [name, _, blurb]}
+            {@const count = listFor(name).length}
+            <button class="vchip" class:on={filter === name} title={blurb} onclick={() => { change({ list: name }); closureNote = null; cursor = null; }}>
+              {LABEL[name]}{#if name !== 'done' && count}<span class="vcount">{count}</span>{/if}
+            </button>
           {/each}
-        </section>
-      {/if}
-      {#if grouped}
-        <div class="filters task-ui">
-          <div role="group" aria-label="Whose">
-            {#each [['both','All'],['mine','Mine'],['mecha','mecha’s']] as [key, label]}
-              <button aria-pressed={whose === key} onclick={() => change({ whose: key })}>{label}</button>
-            {/each}
-          </div>
-          <div role="group" aria-label="Layout">
-            <button aria-pressed={!board} onclick={() => change({ board: false })}>Projects</button>
-            <button aria-pressed={board} onclick={() => change({ board: true })}>Board</button>
-          </div>
+        {/if}
+      </header>
+    {/if}
+    {#if naming && grouped}
+      <div class="task-ui">
+        <ProjectName {projects} choose={p => { naming = false; created(p); }} cancel={() => naming = false} />
+      </div>
+    {/if}
+    {#if projectWarning}<div class="lede">{projectWarning}</div>{/if}
+    {#if grouped}
+      <div class="filters task-ui">
+        <div role="group" aria-label="Whose">
+          {#each [['both','All'],['mine','Mine'],['mecha','mecha’s']] as [key, label]}
+            <button aria-pressed={whose === key} onclick={() => change({ whose: key })}>{label}</button>
+          {/each}
         </div>
-      {/if}
+        <div role="group" aria-label="Layout">
+          <button aria-pressed={!board} onclick={() => change({ board: false })}>Projects</button>
+          <button aria-pressed={board} onclick={() => change({ board: true })}>Board</button>
+        </div>
+      </div>
     {/if}
 
     {#if error}<div class="warnline">{@render hazardGlyph()}<span>{error}</span></div>{/if}
@@ -1026,7 +926,7 @@
       <div class:pending={arrived.warn && !heldTask} class={arrived.warn ? 'warnline' : 'noteline holding'} role={arrived.warn ? 'alert' : 'status'}>
         {#if arrived.warn}{@render hazardGlyph()}{/if}
         <span class="grow">{arrived.text}</span>
-        {#if arrived.go}<button class="undo" onclick={() => navigate(arrived.go)}>Autopilot</button>{/if}
+        {#if arrived.go}<button class="undo" onclick={() => navigate(arrived.go)}>Activity</button>{/if}
         <button class="undo" onclick={() => (arrived = null)} aria-label="dismiss">✕</button>
       </div>
     {/if}
@@ -1034,53 +934,18 @@
       <!-- The run can leave the list it started in. Keep the way back. -->
       <div class="noteline holding" role="status">
         <span class="grow">{handed}</span>
-        <button class="undo" onclick={() => navigate('autopilot')}>Autopilot</button>
+        <button class="undo" onclick={() => navigate('autopilot')}>Activity</button>
         <button class="undo" onclick={() => (handed = null)} aria-label="dismiss">✕</button>
       </div>
-    {/if}
-    {#if asks !== undefined}
-      {#each askGaps(asks) as gap}<div class="warnline">{gap}</div>{/each}
     {/if}
     {#if data === null && !error}
       <div class="empty">reaching the graph…</div>
     {/if}
-    <!-- Questions whose task is not on this board — asked without one, or
-         asked about a task that was dropped underneath the run. They belong
-         in the view for blocked work rather than nowhere: a question nothing
-         renders is a delegation frozen forever, which is exactly the shape
-         `/queues` exists because of. -->
-    {#if filter === JOBS}
-      <!-- What finished runs came back with, first: the thing to read. -->
-      <Results {navigate} bind:count={resultCount} />
-      <!-- Every read must have answered: "none waiting" while the questions
-           or the results are unread is a dash shown as zero, on the one view
-           that exists so a blocked delegation is never invisible. -->
-      {#if data !== null && asks === undefined}
-        <div class="empty">reading the runs' questions…</div>
-      {:else if data !== null && !uncertain && resultCount === 0 && !tasks.length && !orphanQuestions.length && !continued.length}
-        <div class="empty">Nothing waiting for you.</div>
-      {/if}
-      {#each continued as c (c.id)}
-        <div class="qcard">
-          <div class="qhead">
-            <span class="qlabel">answered</span>
-          </div>
-          <div class="qtext">{c.question}</div>
-          <div class="qnote">continuing as your turn in its chat.</div>
-          <div class="statusrow">
-            <button class="statusbtn" onclick={() => (location.hash = chatHref(c.session))}>Open chat</button>
-          </div>
-        </div>
-      {/each}
-      {#each orphanQuestions as q}
-        {@render questionCard(q, q.task ? `task ${q.task}` : 'asked outside the board')}
-      {/each}
-    {/if}
     {#if grouped || board}
-      {#if data}<TaskBoard {columns} {card} layout={board} move={holdStatus} {projects} add={newTask}
+      {#if data}<TaskBoard {columns} {card} layout={board} move={holdStatus} projects={listings} add={newTask}
         {file} {fold} {quick} {editProject} {canOrder} {reorder} />{/if}
     {:else}
-      {#if data !== null && !tasks.length && filter !== JOBS}
+      {#if data !== null && !tasks.length}
         <div class="empty">{filter === 'actionable' ? 'Nothing to do next.' : `Nothing ${LABEL[filter]?.toLowerCase() ?? filter}.`}</div>
       {/if}
       {#each tasks as t, i (t.id)}
@@ -1092,7 +957,7 @@
           draggable={canOrder && selected !== t.id}
           ondragstart={(e) => {
             // Only the card itself, in a view with an order: a text or link
-            // drag from inside the card bubbles here too, and in Done or Review
+            // drag from inside the card bubbles here too, and in Done
             // it would have written positions (found in review of #935).
             if (!canOrder || e.target !== e.currentTarget) return;
             dragId = t.id;
@@ -1121,12 +986,12 @@
 
 <style>
   .page { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 14px var(--gutter) 12px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 0; }
   header.views { justify-content: flex-start; gap: 6px; flex-wrap: wrap; }
-  .vchip { min-height: 40px; font: inherit; font-size: 13px; color: var(--text-muted); background: none; border: 1px solid var(--accent-900); border-radius: 999px; padding: 5px 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  .vchip { min-height: 44px; font: inherit; font-size: 13px; color: var(--text-muted); background: none; border: 1px solid var(--accent-900); border-radius: var(--radius); padding: 5px 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
   .vchip.on { color: var(--text); border-color: var(--accent-500); background: var(--accent-900); }
   .vcount { font-family: var(--mono); font-size: 11px; color: var(--accent-400); }
-  .keyhint, .lede { font-size: 12px; color: var(--text-muted); }
+  .lede { font-size: 12px; color: var(--text-muted); }
   .grow { flex: 1; }
   .cardwrap.cursor :global(.grouped:focus-within) { box-shadow: inset 2px 0 var(--accent-500); }
   .cardwrap.cursor :global(.row) { border-color: var(--accent-500); }
@@ -1134,41 +999,17 @@
   .listitem.dragging { opacity: 0.45; }
   .listitem.dropbefore { box-shadow: 0 -3px 0 0 var(--accent-400); }
   @media (max-width: 899px) {
-    .keyhint { display: none; }
     .vchip { font-size: 12px; padding: 4px 6px; gap: 3px; }
   }
   .pending { position: fixed; bottom: max(16px, env(safe-area-inset-bottom)); left: 16px; right: 16px; margin: auto; max-width: 480px; z-index: 5; border: 1px solid var(--accent-500); background: var(--surface); padding: 4px 10px; border-radius: var(--radius); }
   .noteline.holding { display: flex; align-items: center; gap: 10px; }
   .undo { min-width: 44px; font: inherit; font-size: 11px; color: var(--text); background: none; border: 1px solid var(--accent-700); border-radius: var(--radius-chip); padding: 3px 10px; min-height: 44px; cursor: pointer; }
-  .scroll { flex: 1; overflow-y: auto; padding: 2px var(--gutter) 90px; display: flex; flex-direction: column; gap: 10px; }
-  .statusrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--accent-900); padding-top: 10px; }
-  .statusbtn { font-family: var(--mono); font-size: 11px; color: var(--text-muted); background: none; border: 1px solid transparent; border-radius: var(--radius-chip); padding: 6px 8px; min-height: 40px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
-  .statusbtn:hover, .statusbtn:focus-visible { color: var(--text); border-color: var(--accent-700); }
-  .qcard { background: var(--surface); border: 1px solid var(--accent-400); border-radius: var(--radius); padding: 13px 14px; display: flex; flex-direction: column; gap: 10px; }
-  .qhead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-  .qlabel { font-size: 12px; font-weight: 500; color: var(--accent-400); letter-spacing: -0.01em; }
-  /* The handle the CLI prints, so `mecha questions show <handle>` reaches the
-     same question from a terminal. */
-  .qhandle { font-family: var(--mono); font-size: 10px; color: var(--text-muted); }
-  .qtask { font-size: 12px; color: var(--text-muted); }
-  .qtext { font-size: 14px; line-height: 1.5; }
-  .qnote { font-size: 11.5px; color: var(--text-muted); line-height: 1.45; }
+  .stack { display: flex; flex-direction: column; gap: 10px; }
   .warnline { display: flex; gap: 8px; font-size: 12px; color: var(--hazard); line-height: 1.45; }
   .noteline { font-family: var(--mono); font-size: 11px; color: var(--text-muted); line-height: 1.45; }
   .empty { color: var(--text-muted); font-size: 14px; padding: 20px 0; text-align: center; }
-  .scroll.locked { overflow: hidden; }
-  header.task-ui { padding: 12px 0; gap: 8px; flex-wrap: wrap; }
-  h1 { margin: 0 auto 0 0; font-size: 26px; font-weight: 600; }
-  h2 { margin: 0 0 8px; font-size: 17px; }
-  .needs { border-radius: 12px; background: var(--surface); padding: 16px; }
-  .ask + .ask { border-top: 1px solid var(--accent-900); }
-  .ask button.bare { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 12px 0; }
-  .ask span { color: var(--text); overflow-wrap: anywhere; }
-  small { display: block; margin-top: 4px; color: var(--text-muted); font-weight: 400; }
   .filters, .filters div { display: flex; gap: 6px; flex-wrap: wrap; }
   .filters { justify-content: space-between; padding: 10px 0; }
-  .scroll > :global(*) { flex-shrink: 0; }
-  .scroll :global(:focus-visible), .page :global(dialog :focus-visible) { outline: 2px solid var(--accent-400); outline-offset: 2px; }
   .page :global(:where(.task-ui, .sheet, .board) button:where(:not(.tick,.cardhead,.handle,.statusbtn))) {
     background: none; color: var(--text); font: 500 14px var(--sans); border: 1px solid var(--accent-700); border-radius: var(--radius); padding: 8px 12px; min-height: 44px; cursor: pointer;
   }

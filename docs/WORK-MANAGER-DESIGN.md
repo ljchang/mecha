@@ -1040,11 +1040,14 @@ are read once, a few at a time.
 W2 stands: the task inherits its project's place.
 
 **W27. When do the old Tasks sub-tabs go?**
-**Ruled 2026-12-25: with projects, not after discovery.**
-One page: what needs the owner at the top, then the items, filtered by
-whose work it is. Schedules stay beside it.
-**Its shape, from the owner's reading of two mock-ups the same day.** The
-tab stays "Tasks". Projects are not a row of filter buttons, which would
+**Ruled 2026-12-25.** The owner compared two mock-ups and chose
+**One page**. Tasks absorbs Autopilot when projects land. Its views are
+**List**, **Activity** and **Schedules**. List puts all asks first, then
+a line about mecha’s activity, then the tasks by project. An ask opens in
+place. Show the draft or plan before offering Send or Approve. Activity
+puts runs to check first. Follow-ups sit below the schedules.
+
+Projects are not a row of filter buttons, which would
 sprawl: each is a section that folds, holding its tasks, with one more
 section for tasks in none. A task is dragged into a project or out of it,
 made inside one, or made in none. A button opens the form for a new task,
@@ -1184,9 +1187,13 @@ that design, it says so, and it is built once.
       **2026-12-25, part 1.** To do groups tasks by project, with
       creation, adoption, pinning, filing by drag or form, checklists,
       an owner choice of lane and a start on add for mecha or Together.
-      Someday can be viewed and a task brought back. Combining the tabs,
-      carrying labels to runs and schedules, automatic parking and the
-      reading of older tasks remain open.
+      Someday can be viewed and a task brought back.
+      **2026-12-26, part 2.** Tasks now holds List, Activity and Schedules.
+      The badge counts asks. Needs you also serves runs without tasks.
+      Activity includes unread results and links a run to its task by id
+      for the project name. Schedules includes system timers and follow-ups.
+      With the board off, Activity opens first and holds Needs you and the
+      review links. Giving a schedule a project remains open.
    3. Someday (W25) and the reading of older tasks.
    4. Labels by reading (W24), and a list item offered to its list.
    5. The weekly summary (W28).

@@ -1029,7 +1029,7 @@ export const tasks = {
       notes: 'Leave room for a second table.', now: true, session: null, waiting_on: null,
     },
     {
-      id: 'tsk-3401', name: 'Index the files', status: 'waiting',
+      id: 'tsk-3401', ...projectFields('p-room'), lane: 'mecha', name: 'Index the files', status: 'waiting',
       notes: null, now: true, waiting_on: 'mecha', session: 'demo-index',
       run: { recorded: false, transcript: true },
     },
@@ -1074,6 +1074,8 @@ export const tasks = {
         then: 'Compare the count with the last label order.', taint: { private: false, untrusted: false },
       },
     },
+    { id: 'tsk-room', ...projectFields('p-room'), name: 'Find a date for the workshop',
+      lane: 'shared', status: 'waiting', session: 'demo-room', waiting_on: 'owner' },
     { id: 'tsk-tiles', name: 'Blue tiles', status: 'next', ...projectFields('p-tiles') },
     { id: 'tsk-grout', name: 'Grout', status: 'done', ...projectFields('p-tiles') },
     { id: 'tsk-glue', name: 'Try a new wing fold', status: 'next', ...projectFields('p-fins') },
@@ -1108,7 +1110,16 @@ const minutesAgo = (n) => new Date(runTime - n * 60000).toISOString();
 export const questions = {
   items: [
     {
-      id: 'q-81', handle: 'q-81', resume: 'chat', task: null, tainted: true,
+      id: 'q-room', handle: 'q-room', resume: 'background', task: 'tsk-room',
+      kind: 'plan', session: 'demo-room', asked_at: minutesAgo(25), tainted: false,
+      question: 'A plan with 2 steps and 1 question', options: ['Approve'],
+      plan: {
+        steps: [{ by: 'mecha', text: 'Check which days the room is free' }, { by: 'owner', text: 'Pick a date' }],
+        questions: ['Which week should I check?'],
+      },
+    },
+    {
+      id: 'q-81', schedule: 'morning', handle: 'q-81', resume: 'chat', task: null, tainted: true,
       session: '20260829T070000-b7e1', asked_at: minutesAgo(186),
       question: 'Which room should I use for the Thursday review?',
       options: ['The workshop', 'The reading room'],
@@ -1139,6 +1150,8 @@ export function background(now = runTime) {
   return {
     tasks: {
       rows: [
+        { kind: 'task', task: 'tsk-room', name: 'Find a date for the workshop', session: 'demo-room',
+          state: 'waiting', conclusion: 'needs-you', question: 'q-room', taint: clean, run_id: 'run-tsk-room' },
         { kind: 'task', task: tasks.items[1].id, name: tasks.items[1].name, session: tasks.items[1].session,
           state: 'waiting', conclusion: 'needs-you', question: 'q-77', taint: clean },
         { kind: 'task', task: 'tsk-3401', name: 'Index the files', state: 'running', session: 'demo-index' },
@@ -1208,7 +1221,7 @@ export function notifications() {
   return { items, unread: items.filter((n) => !n.read).length, posted: items.length, unreadable: 0 };
 }
 
-// Review → Results (`GET /api/results`): the 07:00 briefing's
+// Activity's unread results (`GET /api/results`): the 07:00 briefing's
 // newest unread run, with yesterday's riding on it. Invented content.
 export function results(now = runTime) {
   const ago = (mins) => new Date(now - mins * 60000).toISOString();

@@ -22,7 +22,7 @@
 <style>
   .controls, .layouts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .controls { width: 100%; }
-  button, select { font: 13px var(--sans); color: var(--text-muted); background: var(--bg); border: 1px solid var(--accent-900); border-radius: var(--radius); min-height: 40px; padding: 6px 10px; cursor: pointer; }
+  button, select { font: 13px var(--sans); color: var(--text-muted); background: var(--bg); border: 1px solid var(--accent-900); border-radius: var(--radius); min-height: 44px; padding: 6px 10px; cursor: pointer; }
   .layouts { gap: 0; }
   .layouts button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
   .layouts button:last-child { border-radius: 0 var(--radius) var(--radius) 0; }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { draftLine, earlierLine, homeLine, visibleCards } from '../src/lib/results.js';
+import { draftLine, earlierLine, homeLine, resultIndex } from '../src/lib/results.js';
 
 // Earlier runs: said only when there are some, singular and plural.
 assert.equal(earlierLine({ earlier: [] }), null);
@@ -12,12 +12,10 @@ assert.equal(draftLine({ summary: 'send report', status: 'pending' }), 'send rep
 assert.equal(draftLine({ tool: 'mail__mail_send', summary: ' ', status: 'sent' }), 'mail__mail_send · sent');
 assert.equal(draftLine({ summary: 'x' }), 'x · unknown');
 
-// The held card leaves the list; nothing else does.
-// Keyed by run, not session: two follow-ups woken in one chat share a session.
 const cards = [{ id: 'followup:a', session: 'chat' }, { id: 'followup:b', session: 'chat' }];
-assert.deepEqual(visibleCards(cards, { id: 'followup:a' }), [{ id: 'followup:b', session: 'chat' }]);
-assert.deepEqual(visibleCards(cards, null), cards);
-assert.deepEqual(visibleCards(null, null), []);
+const index = resultIndex(cards);
+assert.equal(index.get('followup:b'), cards[1]);
+assert.equal(index.has('chat'), false);
 
 // Home: reading, unreadable, nothing, some — and an unreadable count is never "none".
 assert.equal(homeLine(undefined), 'reading…');

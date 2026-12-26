@@ -5,14 +5,13 @@
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
   import { closed, needsNotesReview, columnOf, commentAction, planGate, planReveal, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, waitOf, sentDraftText, SHAPES } from './task-view.js';
-  import { checklist, taskSummary } from './projects.js';
+  import { checklist, taskSummary, foldedState } from './projects.js';
   import CommentBox from './CommentBox.svelte';
   import AskRow from './AskRow.svelte';
   import { askKey } from './asks.js';
-  import RunQuestion from './RunQuestion.svelte';
 
   let { t, open, toggle, board = false, grouped = false, edit, bringBack, drag, move, up, down, setStatus,
-    busy, starting, plan, questions, asks, refresh, uncertain = false, actions, review, preferredQuestion = null, stopMecha, askMecha, runInBackground,
+    busy, starting, plan, questions, asks, refresh, uncertain = false, actions, preferredQuestion = null, stopMecha, askMecha, runInBackground,
     source, toggleSource, draft, editNote, comment, editComment, send, save, saving, problem, feedback } = $props();
   const note = $derived(draft ?? t.notes ?? '');
   const reviewNotes = $derived(needsNotesReview(t));
@@ -158,8 +157,8 @@
       {#if heading.secondary}<span class="evline">{heading.secondary}</span>{/if}
       {#if grouped && !open}
         {#if !list || t.parked_at || state !== 'idle'}
-          <span class="summary" class:broke={state === 'needs' || state === 'failed'}>
-            {taskSummary(t, STATES[state].word, dueLabel(t)?.text, board)}
+          <span class="summary" class:agent={state === 'working'} class:broke={state === 'needs' || state === 'failed'}>
+            {taskSummary(t, foldedState(t, state, questions, plan) ?? STATES[state].word, dueLabel(t)?.text, board)}
           </span>
         {/if}
       {:else}
@@ -177,14 +176,14 @@
         {#if t.context}<span class="chip">{t.context}</span>{/if}
         {#if t.project}<span class:chip={!!t.project_listed}>{t.project}</span>{/if}
         {#if t.captured_from}<span class="chip">from {sourceWord(t)}</span>{/if}
-        {#if STATES[state].word}<span class="chip {STATES[state].cls}">{STATES[state].word}</span>{/if}
+        {#if STATES[state].word}<span class="chip {STATES[state].cls}">{(!open && state !== 'waiting' && foldedState(t, state, questions, plan)) || STATES[state].word}</span>{/if}
         {#if state === 'idle' && t.waiting_on && t.waiting_on !== AGENT}
           <span class="chip">waiting on {t.waiting_on}</span>
         {/if}
       </span>
       {/if}
       {#if !open}
-        {#if state === 'waiting'}
+        {#if state === 'waiting' && !grouped}
           <span class="evline"><bdi>{wait.line}</bdi>{#if wait.when} · {wait.when}{/if}</span>
         {:else if state === 'unknown'}
           <span class="evline broke">This run never recorded how it ended. Open the chat to see how far it got.</span>
@@ -394,12 +393,10 @@
         {/each}
       </section>
     {/if}
-    {#if (open && !t.parked_at && action !== 'answer') || (!open && review && question)}
-      <section class:parked={action === 'answer'}>
+    {#if open && !t.parked_at && action !== 'answer'}
+      <section>
         <h3>Comment</h3>
-        {#if action === 'answer'}
-          <RunQuestion q={question} {actions} more={questions.length} openCard={toggle} />
-        {:else if action === 'unavailable'}
+        {#if action === 'unavailable'}
           <span>Check for open questions before starting a run.</span>
         {:else if action === 'reopen'}
           <span>Reopen this task to start a run.</span>
@@ -561,6 +558,7 @@
   .finished.list .name { text-decoration: line-through; }
   .summary { font-size: 13px; color: var(--text-muted); }
   .summary:empty { display: none; }
+  .summary.agent { color: var(--accent-400); }
   .summary.broke { color: var(--hazard); }
   button.handle { flex: none; background: none; border: none; margin-top: 4px; }
 </style>

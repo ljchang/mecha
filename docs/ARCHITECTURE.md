@@ -7349,14 +7349,22 @@ For older graphs the CLI listing supplies `notes: null` and
 the same shape. `tasks::check_fields` checks the update schema before
 a mixed edit can land in part on a server that ignores unknown fields.
 
-**On the web, the board and the review queues share one tab with
-To do and Review** (`web/src/lib/Work.svelte`). The split is by who
-acts next. *To do* opens on Projects when both graph interfaces support it.
-*Review* holds unread results, run questions, the graph queue,
-the front door and proposals. A third sub-tab, *Jobs*, held scheduled
-jobs, runs in flight and workflows until 2026-12-21. Autopilot shows all
-three (Schedules, Runs, Follow-ups), and `work-tabs.js::movedRoute` sends
-`#jobs`, `#jobs/new`, `#tasks/background` and `#tasks/workflows` there.
+**One Tasks page owns List, Activity and Schedules** (W27,
+`WORK-MANAGER-DESIGN.md`). Keep a single mounted `Work.svelte` for
+`#tasks`, `#autopilot` and `#review`. Remounting between views dropped
+typed answers and left a second board watcher running. `work-tabs.js`
+resolves old Jobs links, status bookmarks, review panes and bell targets.
+A known review pane keeps its feature gate and a way back. Bare Review,
+unknown panes and `#tasks/jobs` land on unread results in Activity.
+
+**Count only asks, once.** The shell shares its `/api/asks` read with
+Needs you and the task cards. A gap hides the badge. Key the open row by
+source and id so a poll or a newly discovered project cannot replace the
+editor. Both places use `AskRow` and one `questionActions` state. Only an
+expanded draft loads the actual `DraftCard`, which owns the recipient
+checks and release. A problem with a run belongs in Activity and never
+adds to the badge.
+
 D4 (2026-12-14, `DRAFTS-HOME-DESIGN.md` §3.4) reverses the Outbox part of
 the 2026-12-01 ruling. Drafts now lives in Mail, beside the inbox, because
 a separate trip through Tasks left ready drafts unseen. A
@@ -7366,26 +7374,26 @@ owner after), or the board says its run is gone (`stalled`) — never merely
 because a conversation about it was opened, which sets `session` without
 moving the status (`home-view.js::isJob`), derived from the board like every run state (D5) —
 and Home's Tasks card counts with the same predicate the view filters with.
-`#tasks/…` and `#review/…` still reach the tab (`work-tabs.js`).
-Home's cards, proposal links and bookmarks name those hashes. Bare
-`#review` and an unknown Review pane open Results, the first chip, which
-also opens with the board off. The old `#review/outbox` address goes
-straight to Drafts, including a draft id. With the board off there is
-no To do and the Review nav entry holds Review. With Mail off
-Drafts has its own nav entry at `#drafts`, whatever the board setting.
+The old `#review/outbox` address goes straight to Drafts, including
+a draft id. With Mail off Drafts has its own nav entry at `#drafts`.
+With the board off Tasks opens on Activity, with Needs you and the
+review links there. List alone requires the board.
 The tab uses the shared keymap
 (`web/src/lib/keymap.js`): ↵ and `a` mark done, ⌫ drops, every change held
 `HOLD_MS` with `z` to undo, the circle going through the same hold. `n` opens
-capture on To do, bound outside that table (`task-view.js::capturesTask`).
+capture on List, bound outside that table (`task-view.js::capturesTask`).
 
 **Only the owner can restore a removed label.** The Tasks routes use
 `board::graph_verb` for project commands, filing and returning from Someday.
 An MCP update cannot restore a correction, even when it claims to be the
 owner. The graph executable and the configured MCP server must point at the
-same store. Only the To do read asks for `include_parked`. If the tool lacks
+same store. Only the board read asks for `include_parked`. If the tool lacks
 that option or the project listing fails, the existing List and Board stay
 available. A task's parent name alone never creates a section. `sections`
 joins on the listed id and keeps the graph's order, including empty projects.
+Pass `listings` to the board so a held archive also affects its menus.
+Refresh projects after edits, on return and once a minute. Watching a
+run every five seconds must not start a second project listing each time.
 
 **One form submission creates at most one task.** `tasks add` sends the
 initial parent, date, context, notes and lane in the same `kg_task_create`.
@@ -10779,18 +10787,18 @@ child (`chat::answer_in_chat`): the conversation is resumed `by_owner`, and
 the owner's turn is begun through `begin_turn` — the page's approver at the
 chat's own mode, `owner_input`, never unattended — under the question store's
 lock (`QuestionStore::answer_with`), so two racing answers start one turn and a
-turn that cannot begin leaves the question open. The page stays on Tasks
-or Autopilot. The reply carries the session id for *Open chat*
+turn that cannot begin leaves the question open. The page stays on Tasks.
+The reply carries the session id for *Open chat*
 (`answeredChat`). The chat route looks up a session, so passing the live
 key there would 404. The resumed chat keeps its recorded taint and the card keeps its
 pre-answer taint warning; `mecha questions answer` refuses a `chat` question
 without consuming it. A question never expires (A3).
 
-**Every unattended run is listed in Autopilot** (`#autopilot`,
-`Autopilot.svelte`; design §Tasks → Background, B1; the Tasks tab's own
-Running now pane, `Background.svelte`, was removed on 2026-12-21, and the
-systemd timers it listed are under Autopilot → Schedules,
-`SystemTimers.svelte`). `GET /api/background`
+**Tasks → Activity lists unattended runs** (`#autopilot`,
+`Activity.svelte`). List’s activity line, Activity and Schedules all
+use one feed. Only harness words and counts go on the line. Keep a
+failed read and a paused scheduler visible even when no run is live.
+`GET /api/background`
 (`serve/background.rs`, core) is read-only: the trigger ledger's last seven
 days from its tail plus live markers (`live_names`/`peek`, never `running`,
 which clears), woken follow-ups' states from their workflow events, and the
@@ -10813,25 +10821,19 @@ claim and finish, as `Session::outcome_and_taint` does, and the calls
 that precede that outcome. Writers record the outcome before finishing
 the workflow. Looking at the last outcome would give a follow-up the
 conclusion of the owner's next turn. Taint still spans the conversation.
-Answers stay in Review, stops on the board card and dismissals on the
-workflow card.
+**Join by id.** `autopilotView` matches the bell to open asks even
+after the tap marked the alert read. A closed question stays closed.
+A question can outlive the feed. Only the task id joins a run to its
+board project. Two tasks can have the same name and several turns can
+share a chat. `activityView` filters individual attempts and folds a
+schedule within a local day. The feed retains the original conclusion
+after dismissal. A dismissal has no new result for `results::run_id`.
 
-**Autopilot shares the actions as well as the feed** (`AUTOPILOT-DESIGN.md`
-§8). `autopilotView` uses `runsOf` to match open asks to run rows and the shell's
-notification listing. Reading an alert never closes a question, and a
-stale alert cannot reopen one. Questions outlive the seven-day window.
-`RunQuestion.svelte` and `questionActions` keep the warning, the typed
-answer and the detached child's startup grace together on both pages.
-The shared Dismiss button waits `HOLD_MS` for Undo. The feed reads
-`question_dismissed` from the question record and keeps the run's original
-`Conclusion`. A dismissal has no new result for `results::run_id` to list.
-`stopTask` and `scheduleAction` also serve the original panes. Drafts
-owns review. `draftRoute` looks up a pending id only on a tap.
-
-**Pause all is shared by both tabs.** The banner reads the owner's
+**Pause all lives in Schedules.** The banner and List read the owner's
 `pause.json` through `/api/background`. A damaged file still means paused.
 Jobs hides next times without changing `enabled`. Run now and Run again
-both use `mecha trigger run` and stay available (§Triggers).
+both use `mecha trigger run` and stay available (§Triggers). System timers
+and Follow-ups sit below Jobs. Only the active view polls its own stores.
 
 **A quiet scheduled run is already read.** `RunRecord::is_quiet` requires
 the exact trimmed token, a clean `Done` and no ask section.
@@ -10852,9 +10854,11 @@ with a chat can be unread. Task alerts belong to the bell.
 `results::history` also takes the run ids from `VerdictStore::latest`.
 Any old line in `results/verdicts.jsonl`, even one with an unknown word,
 keeps that run out of the unread queue. The file stays untouched.
-Results, Home and the review queue share `read_cards`. It groups unread
-runs by schedule and lists follow-ups separately. `draftRoute` can still
-request a specific schedule run after it leaves Results.
+Activity, Home and the review queue share `read_cards`. It groups unread
+runs by schedule and lists follow-ups separately. Activity joins those
+answers and staged drafts by the opaque result id. `ChatProse` renders
+the answer. Mark read waits five seconds for Undo before the append.
+`draftRoute` can still request a schedule run after it leaves the unread set.
 
 `results::mark_read` writes the selected run first. Only then does it
 look up and mark `earlier_unread` runs of the same schedule. A failure
@@ -11157,11 +11161,10 @@ the app's shell.
   bell is built in `notifications.js` from closed words. A run's answer or
   summary never rides in one: it is read at a glance, out of the context
   that marks prose as a model's, and a run that read outside content would
-  otherwise choose the words. Autopilot follows the same rule for
-  `resultLine`. `runTitle` is the run's own name, as the Running now pane
-  draws it, and for a follow-up that name is the model's proposal, which
-  is why the bell carries only the key. Only the answer controls show the parked
-  question and its options, with the same warning as the board.
+  otherwise choose the words. Activity follows the same rule for
+  `resultLine`. `finishedTitle` keeps the follow-up's proposal behind
+  the disclosure. The bell carries only the key. Outside question text
+  stays behind its warning.
 - **A bell link names a run.** `hrefOf` carries its encoded notification
   id. Two follow-ups can wake in the same chat. `runKey` uses the
   workflow for those and the start in milliseconds for a schedule.
@@ -11208,7 +11211,7 @@ the app's shell.
   The bell checks `WorkflowStore::policy_if_set` and `AttentionPolicy::quiet`
   in the policy's zone. An unset policy leaves the bell active all day.
   Held items stay visible and can be marked read. Only ready items count
-  or enter the page's set of ids already seen for toasts. Autopilot's
+  or enter the page's set of ids already seen for toasts. The Tasks page’s
   `hasMoreUnread` counts both ready and waiting items when fetching a
   longer list or warning that some alerts are missing.
 - **Dismissing clears only the linked alert.** `NotificationStore::list_for_bell`
@@ -16278,7 +16281,7 @@ in five different ways. The design and its open steps are
   its address before the bounce check. The reply recipient lookup still
   needs Mail. With Mail off the card explains that limit and keeps the
   same rule for Send (§The outbox).
-  Autopilot is core too. Only its task rows follow the board switch.
+  Tasks keeps its nav entry. List and task runs follow the board switch.
   Open questions remain answerable with the board off. An unready view
   keeps its tab, with a mark, and a banner naming the first switched-on need
   that is not ready. Settings → Features lists every

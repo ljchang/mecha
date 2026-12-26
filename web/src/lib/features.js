@@ -174,6 +174,8 @@ export function refuses(rows, id) {
  * did, and still goes Home when voice itself is off (review of #490).
  */
 export function bounceFor(rows, view, sub) {
+  // Tasks also owns Activity and Schedules. The board switch hides List.
+  if (view === 'tasks') return null;
   const viewF = VIEW_FEATURE[view];
   const paneF = paneFeatures(view, sub);
   if (paneF.length && paneF.every((id) => refuses(rows, id))) return paneF[0];
