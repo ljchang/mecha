@@ -696,3 +696,12 @@ test('showing more of one day leaves the other days folded', () => {
   const open = activityView(runs, { expanded: new Set([new Date(2026, 8, 3).getTime()]) }, now).days;
   assert.deepEqual(open.map(d => d.groups.length), [RECENT, RECENT + 2]);
 });
+
+test('a run stopped on a question takes its place by time among the waits', () => {
+  const asked = { kind: 'task', task: 't', session: 's', state: 'waiting', question: 'q', started_at: '2026-09-04T09:00:00Z' };
+  const older = { kind: 'task', task: 'u', session: 'z', state: 'waiting', conclusion: 'waiting', started_at: '2026-09-01T09:00:00Z' };
+  const list = { items: [{ source: 'question', id: 'q', task: 't', question: { id: 'q', task: 't', session: 's', asked_at: asked.started_at } }], gaps: [] };
+  const view = autopilotView(feed([], [older, asked]), list, bell(), true);
+  assert.deepEqual(view.waits.map(r => r.task), ['t', 'u']);
+  assert.equal('needs' in view, false);
+});

@@ -322,6 +322,7 @@ export function autopilotView(body, list, notices, boardOn) {
       checks.push(row);
     }
   }
+  runs.waits.sort((a, b) => time(b) - time(a));
   // A session alone cannot identify a task or schedule. The bell can
   // outlive the feed, so use its source and store key in that case.
   function match(key, question, staged, session, task, schedule, followUp) {
@@ -339,7 +340,8 @@ export function autopilotView(body, list, notices, boardOn) {
       n.source === 'schedule' && n.name, n.source === 'follow-up');
   }
   // An alert whose ask is open is already under Needs you.
-  return { ...runs, checks, targets, gaps, strays: runs.strays.filter(id => !targets.has(id)) };
+  const { needs, ...rest } = runs; // Every row in it now has another home.
+  return { ...rest, checks, targets, gaps, strays: runs.strays.filter(id => !targets.has(id)) };
 }
 
 export function dayOf(row) {
