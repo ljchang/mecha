@@ -228,6 +228,22 @@ pub fn live_run_pids() -> Result<std::collections::HashSet<u32>> {
     Ok(pids)
 }
 
+/// A coding agent's shell can sit outside mecha's registry. Return only
+/// the marker name so the explanation never quotes its value.
+pub fn coding_agent_shell(
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<&'static str> {
+    [
+        "CLAUDECODE",
+        "AI_AGENT",
+        "CODEX_THREAD_ID",
+        "CODEX_SESSION_ID",
+        "CODEX_TOOL_CALL_ID",
+    ]
+    .into_iter()
+    .find(|key| get(key).is_some_and(|value| !value.is_empty()))
+}
+
 /// The shared CLI actor reading, including owner-home registries and delegated
 /// and scheduled run markers. Provider binaries use the same attribution as the
 /// owner CLI; no request-causality or authentication signal is added here.

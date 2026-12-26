@@ -10,6 +10,11 @@ hidden capture, including its byte offset, counts and entries. The owner
 can inspect the fold with `mecha notes list`, `show` and `stats`. Only
 the isolated writer sees candidate entries. No run receives a note.
 
+The writer rereads chats with open items and decisions in view (§5).
+In the second run (278 sessions, 400 entries, no failed reads), one
+48-entry topic held stale and repeated decisions, unrelated work and
+a decision that went beyond its quote.
+
 The writer uses the existing local chat model and nightly schedule.
 It needs a `memory-prototype` build and both `memory` and `work_notes`
 enabled. The switch ships off. The numbers in §11 describe the starting
@@ -65,6 +70,8 @@ unless the quote matches one owner block, allowing differences in spacing
 and straight or curly quotes. Other entries lose only the bad quote.
 Checking the source cannot prove the conclusion follows from it. A note
 stays the model's account, and its wording says so when it is handed over.
+The writer puts only what the owner said in the quoted message under
+`decided`. An inference by the assistant belongs under `learned`.
 
 **Entries are changed one at a time, by code.** The writer returns `add`,
 `supersede` or `close` operations; it never returns a rewritten note.
@@ -123,8 +130,15 @@ current notes for its likely topics, and returns operations.
   2026-12-25). Never personas, incognito, calls, front-door or mail runs,
   tests, experiments or driven runs.
 - **Which topic.** A board task's or project's id where there is one.
-  Otherwise the writer picks from existing topics and may propose a new one;
-  code refuses a near-duplicate name.
+  A chat can reuse a board topic by name and keeps its board. A matching
+  topic without a board comes first. Ignoring boards duplicated topics.
+- **What to replace.** Show open items and decisions plus the last six
+  entries per topic within 24,000 characters including JSON. Only a
+  quarantined writer sees or matches a quarantined topic's outside label.
+  Only a new owner decision on the same matter replaces a decision.
+  Up to eight further targets must all be open items in the same topic.
+  Keep a valid entry as an addition when its link fails. In a five-chat
+  trial, progress reports and unrelated decisions erased 11 of 21 decisions.
 - **Most sessions write nothing.** A lookup or a greeting returns no
   operations, and that is recorded as read, not as failed.
 

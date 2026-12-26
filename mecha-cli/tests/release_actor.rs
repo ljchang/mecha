@@ -11,6 +11,8 @@
 // The shell case needs the `/proc` walk; off Linux its helper is unused.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
+mod owner_command;
+
 use mecha_core::agent::Taint;
 use mecha_core::closure::{Actor, RunPosture};
 use mecha_core::outbox::{OutboxKind, OutboxStore, Provenance};
@@ -18,7 +20,7 @@ use mecha_core::session::{Record, RunStats, SessionKind, SessionMeta};
 use mecha_core::shell_registry::{Registration, ShellRegistry};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
 const SESSION: &str = "20260927T090000-northwind";
 const BODY: &str = "Hi Sam,\n\nThursday at 2pm works for the Northwind Labs visit.\n\nDana";
@@ -88,13 +90,16 @@ impl Fixture {
     }
 
     fn mecha(&self, args: &[&str]) -> Output {
-        let out = Command::new(env!("CARGO_BIN_EXE_mecha"))
+        self.run(args, &[])
+    }
+
+    fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        let out = owner_command::mecha()
             .args(args)
+            .envs(env.iter().copied())
             .current_dir(self.root.join("work"))
             .env("MECHA_HOME", self.root.join("home"))
-            .env("MECHA_SESSION_KIND", "test")
             .env_remove("MECHA_SESSION_DIR")
-            .env_remove("MECHA_OUTBOX_DIR")
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENAI_API_KEY")
             .env_remove(mecha_core::closure::POSTURE_ENV)
@@ -144,6 +149,17 @@ fn an_owners_unchanged_release_is_a_success() {
     assert_eq!(set["exemplars"]["count"], 1, "{set:#}");
 }
 
+#[test]
+fn a_coding_agents_approval_earns_no_owner_exemplar() {
+    let (f, id) = Fixture::new();
+    f.run(
+        &["outbox", "approve", &id, "-y"],
+        &[("CODEX_SESSION_ID", "fixture")],
+    );
+    assert_eq!(f.resolved_by(&id), Some(Actor::OwnerApproved));
+    assert_eq!(f.successes()["exemplars"]["count"], 0);
+}
+
 /// The forge: a run's `shell` that runs `mecha outbox approve -y` on its own
 /// draft, unchanged, earns no success and no exemplar — behind an
 /// interactive run's approver (`owner-approved`) or with nobody present
@@ -174,4 +190,71 @@ fn a_runs_own_unchanged_release_is_no_success() {
         let unknown = if expected == Actor::Unknown { 1 } else { 0 };
         assert_eq!(set["unknown"], unknown, "{posture:?}: {set:#}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_coding_agent_can_release_task_mail_but_does_not_earn_the_owners_stamp() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    let (f, _) = Fixture::new();
+    let home = f.root.join("home");
+    // The fixture records a send on disk and cannot deliver mail.
+    let server = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../eval/fixtures/mail_server.py");
+    let mail = f.root.join("mecha-mail");
+    fs::write(
+        &mail,
+        format!("#!/bin/sh\nexec python3 {server:?} --store {home:?}\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&mail, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        home.join("mailbox.json"),
+        json!({
+            "v":1, "accounts":[{"name":"mint","address":"desk@example.test"}], "threads":[]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        home.join("config.toml"),
+        format!(
+            r#"
+[features]
+mail = true
+[outbox]
+tools = ["mail__mail_send"]
+[[mcp]]
+name = "mail"
+command = {mail:?}
+"#
+        ),
+    )
+    .unwrap();
+    let store = OutboxStore::open(home.join("outbox")).unwrap();
+    let mut draft = store.stage_by_harness("mail__mail_send", json!({
+        "account":"mint", "to":"mill@example.test", "subject":"Spools", "body_markdown":"Which width?"
+    })).unwrap();
+    draft.task_mail = Some(mecha_core::outbox::TaskMail {
+        task: "task-spool".into(),
+        server: "mail".into(),
+        work: None,
+    });
+    fs::write(
+        store.root().join(format!("{}.json", draft.id)),
+        serde_json::to_vec(&draft).unwrap(),
+    )
+    .unwrap();
+    f.run(
+        &["outbox", "approve", &draft.id, "-y"],
+        &[("CLAUDECODE", "1")],
+    );
+    assert_eq!(f.resolved_by(&draft.id), Some(Actor::OwnerApproved));
+    assert_eq!(
+        fs::read_to_string(home.join("sent.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
 }

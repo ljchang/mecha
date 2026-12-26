@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Outbox actions from Claude Code and Codex shells now count as
+  `owner-approved`.** This includes taps on a surface started from that
+  shell. You can still have an agent send a draft, but not one whose
+  recipients the agent changed. The nightly learner had turned an agent's
+  rejection reason into a rule as if you had written it.
+
+- **Work notes revisit older decisions and open items.** The writer
+  rereads chats, reuses board topics by name and keeps sourced notes
+  when a replacement link fails. Only a new decision can replace an
+  earlier one. Progress updates had erased owner decisions.
+
 - Task waits now count delays from mecha's clock, including across clock
   changes. You can approve saved plans that exceed the current limits for
   new plans, with or without answers.

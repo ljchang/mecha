@@ -132,7 +132,8 @@ where
                 break;
             };
             remaining -= 1;
-            let pass = if let Some(request) = writer.request(model) {
+            let pass = if let Some(mut request) = writer.request(model) {
+                request.response_schema = p.structured_output().then(super::writer::envelope);
                 let _seat = seat().await;
                 if !unchanged()? {
                     break;
@@ -223,12 +224,16 @@ mod tests {
         fn default_model(&self) -> &str {
             "fixture"
         }
+        fn structured_output(&self) -> bool {
+            true
+        }
         async fn complete(
             &self,
             req: &CompletionRequest,
             _: Option<&StreamSink>,
         ) -> Result<CompletionResponse> {
             assert!(req.local_only && req.tools.is_empty());
+            assert!(req.response_schema.is_some());
             assert!(req.messages[0].text().contains("blue spool"));
             let i = self.calls.fetch_add(1, Ordering::SeqCst);
             match i {

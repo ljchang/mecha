@@ -4,11 +4,13 @@
 //! reasoned draft rejections, and the owner's curation of rules —
 //! exercised through the real binary against a fixture home,
 //! with no provider and no network.
+mod owner_command;
+
 use mecha_core::closure::{Actor, ClosureStore, Entry, Move, Surface, Transition};
 use mecha_core::session::{Record, RunStats, Session, SessionMeta};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 const ADA: &str = "20260925T090000-ada";
 const BRAM: &str = "20260925T090000-bram";
@@ -39,15 +41,13 @@ impl Fixture {
     }
 
     fn command(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mecha"))
+        owner_command::mecha()
             .args(args)
             .current_dir(self.root.join("work"))
             .env("MECHA_HOME", self.home())
             .env_remove("MECHA_SESSION_DIR")
             .env_remove("MECHA_LEARNING_DIR")
             .env_remove("MECHA_COMPARISONS_DIR")
-            .env_remove("MECHA_OUTBOX_DIR")
-            .env("MECHA_SESSION_KIND", "test")
             .output()
             .unwrap()
     }
