@@ -43,8 +43,18 @@ mecha outbox edit <id>        # edit the prose in $EDITOR
 mecha outbox edit <id> --json # edit recipients and other arguments
 mecha outbox review --all     # walk the pending items, deciding each
 mecha outbox approve <id>     # execute the reviewed call (`send` remains an alias)
-mecha outbox reject <id> --reason "wrong recipient"
+mecha outbox reject <id> [--reason "wrong recipient"]
 ```
+
+On the web, **Discard** gives you five seconds to **Undo**. Closing the card
+or leaving the view commits the discard. **Say why** stops the timer. Pick a
+reason to discard immediately, or type your own and press **Discard**.
+You can leave the field blank. Leaving still discards the draft, with what you
+typed. **Back** keeps it.
+
+In the desktop Drafts list, press **a** or **Backspace** to discard.
+During the hold, **z** or **Escape** cancels it and **1**, **2** or **3**
+discards immediately with the corresponding reason.
 
 An id may be given as any unambiguous prefix; an ambiguous one is an error
 rather than a guess. `list` marks items that were drafted in a tainted

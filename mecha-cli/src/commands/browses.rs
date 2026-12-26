@@ -9,7 +9,7 @@
 //! charter or the owner's files goes in beside it.
 //!
 //! Shaped for `commands::review::review_source`: `list --json`, `show`,
-//! `accept`, `reject --reason`.
+//! `accept`, `reject [--reason TEXT]`.
 
 use anyhow::{ensure, Context, Result};
 use chrono::Utc;
@@ -57,11 +57,11 @@ pub enum Cmd {
         #[arg(long)]
         background: bool,
     },
-    /// Decline it, saying why. The conversation is told.
+    /// Decline it with an optional reason. The conversation is told.
     Reject {
         id: String,
         #[arg(long)]
-        reason: String,
+        reason: Option<String>,
     },
 }
 
@@ -326,7 +326,11 @@ pub async fn run(opts: &GlobalOpts, args: Args) -> Result<()> {
         }
         Cmd::Reject { id, reason } => {
             let store = BrowseProposalStore::open_default()?;
-            let p = store.reject(&store.find(&id)?.id, &reason, Utc::now())?;
+            let p = store.reject(
+                &store.find(&id)?.id,
+                &reason.unwrap_or_default(),
+                Utc::now(),
+            )?;
             println!("Declined {}.", browse_proposal::short(&p.id));
         }
     }

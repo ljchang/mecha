@@ -6,7 +6,7 @@
 //! the trigger store, exactly the read-only job the web's Jobs form makes
 //! (`mecha_core::job_proposal`, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Jobs
 //! from the web, step 4). Shaped for `commands::review::review_source`, as
-//! `mecha followups` is: `list --json`, `show`, `accept`, `reject --reason`.
+//! `mecha followups` is: `list --json`, `show`, `accept`, `reject [--reason TEXT]`.
 
 use anyhow::{ensure, Context, Result};
 use chrono::{DateTime, Utc};
@@ -48,11 +48,11 @@ pub enum Cmd {
         #[arg(long, hide = true, conflicts_with = "edit_stdin")]
         without_address: bool,
     },
-    /// Decline it, saying why.
+    /// Decline it with an optional reason.
     Reject {
         id: String,
         #[arg(long)]
-        reason: String,
+        reason: Option<String>,
     },
 }
 
@@ -477,10 +477,9 @@ fn install(
 
 pub fn reject(store: &JobProposalStore, id: &str, reason: &str) -> Result<JobProposal> {
     let reason = reason.trim();
-    ensure!(!reason.is_empty(), "say why (`--reason`)");
     let found = store.find(id)?;
     store.decide(&found.id, job_proposal::REJECTED, Utc::now(), |p| {
-        p.reason = Some(reason.to_string());
+        p.reason = (!reason.is_empty()).then(|| reason.to_string());
         Ok(())
     })
 }
@@ -844,7 +843,7 @@ pub async fn run(args: Args) -> Result<()> {
             );
         }
         Cmd::Reject { id, reason } => {
-            let p = reject(&store()?, &id, &reason)?;
+            let p = reject(&store()?, &id, &reason.unwrap_or_default())?;
             println!("Rejected {}.", job_proposal::short(&p.id));
         }
     }
@@ -1499,10 +1498,15 @@ echo '{"Ok":[{"text":"six","tools":["fs_list"]},{"check_tools":["fs_list"]}]}'
     }
 
     #[test]
-    fn a_rejection_needs_a_reason_and_makes_no_job() {
+    fn a_rejection_keeps_an_optional_reason_and_makes_no_job() {
         let (_home, store, triggers) = stores("proposed-jobs-reject");
         let p = propose(&store, "weekday-summary", "chat-1", Taint::default());
-        assert!(reject(&store, &p.id, "  ").is_err());
+        let done = reject(&store, &p.id, "  ").unwrap();
+        assert_eq!(done.status, job_proposal::REJECTED);
+        assert_eq!(store.get(&p.id).unwrap().reason, None);
+        assert!(!show(&done, false).lines().any(|l| l.starts_with("reason ")));
+
+        let p = propose(&store, "weekday-summary", "chat-1", Taint::default());
         let done = reject(&store, &p.id, " not needed ").unwrap();
         assert_eq!(done.status, job_proposal::REJECTED);
         assert_eq!(done.reason.as_deref(), Some("not needed"));

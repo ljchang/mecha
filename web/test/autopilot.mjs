@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { askCount, askHeading, retainedAsks, tasksById } from '../src/lib/asks.js';
+import { askCount, askHeading, retainedAsks, stillAsked, tasksById } from '../src/lib/asks.js';
 import { runBadge } from '../src/lib/background.js';
 import {
   activityLine, activityView, autopilotView, RECENT, checkSummary, alertsClosedWith, bellTargetTracker, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
@@ -680,6 +680,10 @@ test('an ask can outlive the run window, including a staged task draft with the 
 test('an editor opened during a partial read survives the next gap until a complete read closes it', () => {
   const a = { source: 'question', id: 'lantern' };
   const b = { source: 'draft', id: 'lantern' };
+  assert.equal(stillAsked(null, a), true);
+  assert.equal(stillAsked({ items: [b], gaps: ['questions'] }, a), true);
+  assert.equal(stillAsked({ items: [b], gaps: [] }, a), false);
+  assert.equal(stillAsked({ items: [{ ...a }], gaps: [] }, a), true);
   const open = new Set(['question:lantern']);
   const held = retainedAsks([], { items: [a, b], gaps: ['proposals'] }, open);
   assert.deepEqual(held, [a]);

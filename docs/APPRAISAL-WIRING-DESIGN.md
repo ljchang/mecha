@@ -805,8 +805,7 @@ writing only when the owner made every edit *and* the release
 (`OutboxItem::owners_edit`) — the writing miner, the appraiser's input and
 the pointwise edited-draft gold read it only then. Old edits read
 `unknown`. Not chosen, left as residue: refusing `approve` from a
-non-interactive run's shell, and Slack's fixed "rejected from Slack"
-reason. Built by `feat/outbox-edit-actor`.
+non-interactive run's shell. Built by `feat/outbox-edit-actor`.
 **Carried to releases (the owner, 2026-09-27):**
 a draft released unchanged is the owner's +1.0 and an owner-verified
 success only when the release is stamped `owner`

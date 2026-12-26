@@ -77,12 +77,15 @@ check('Send waits for the displayed list and pins it', () => {
   assert.equal(draftCard(saved, { ...read, answerId: 'm2' }).send, null);
 });
 
-check('Discard rejects with a reason', () => {
+check('Discard accepts an optional reason', () => {
   assert.deepEqual(discardRequest(reply, '  Already handled  '), {
     url: '/api/outbox/d1/reject',
     request: { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"reason":"Already handled"}' },
   });
-  assert.equal(discardRequest(reply, ' '), null);
+  for (const reason of [undefined, '', '  ']) {
+    assert.deepEqual(JSON.parse(discardRequest(reply, reason).request.body), { reason: '' });
+  }
+  assert.equal(discardRequest({ ...reply, status: 'sent' }, ''), null);
 });
 
 check('Edit saves only the body and leaves the reply pin for Send', () => {

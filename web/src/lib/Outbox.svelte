@@ -10,7 +10,7 @@
   import { verbOf, isHeldRepeat, HOLD_MS } from './keymap.js';
   import { documentOrigin } from './draft-card.js';
   import { orphaned } from './outbox-orphan.svelte.js';
-  import { readDrafts } from './draft-count.svelte.js';
+  import { readDrafts, refreshDraftCount } from './draft-count.svelte.js';
 
   // The outbox lists every draft waiting on the owner. DraftCard renders
   // the whole reviewable object — taint warning, headers, prose, every
@@ -23,8 +23,8 @@
   // move through them, as in Mail. On a phone it is a list, then a draft.
   //
   // What "reviewed" means: the taint notice, every link's destination on the
-  // page, the source reads, the exact arguments one click away, the reason on
-  // a reject. Send is one press, held five seconds so `z` can take it back.
+  // page, the source reads, the exact arguments one click away.
+  // Send is one press, held five seconds so `z` can take it back.
   // An armed draft used to take a second press, on a
   // sheet of raw JSON — but every draft the assistant writes is armed (it
   // read your mail to write it), so the second press was on every draft and
@@ -127,6 +127,10 @@
       loaded = true;
       listError = null;
       const ids = new Set(pending.map((p) => p.id));
+      if (detail && !ids.has(detail.id)) {
+        detail = null;
+        selectedId = null;
+      }
       for (const id of Object.keys(cache)) if (!ids.has(id)) delete cache[id];
       prefetch(pending.map((p) => p.id).filter((id) => !cache[id]));
       // At a desk the pane is never empty while there is something to read.
@@ -184,7 +188,7 @@
       const d = await fetchDetail(id);
       if (selectedId !== id) return; // a later click won
       if (!hit) show(d);
-      else if (card?.reading()) detail = d;
+      else if (card?.reading() || d.status !== 'pending' || d.delivery_uncertain) detail = d;
     } catch (e) {
       if (selectedId !== id) return;
       const why = String(e?.message ?? e);
@@ -242,10 +246,16 @@
   // longer about what is on screen.
   function written(id) {
     delete cache[id];
-    error = null;
+    if (selectedId === id) error = null;
+  }
+
+  function stillPending({ id }) {
+    const latest = cache[id];
+    return pending.some(p => p.id === id) && (!latest || (latest.status === 'pending' && !latest.delivery_uncertain));
   }
 
   function draftChanged(updated, note) {
+    if (!alive) return refreshDraftCount();
     if (updated.status !== 'pending') {
       delete cache[updated.id];
       if (updated.status === 'rejected') say(withNotes('Rejected.', note));
@@ -396,15 +406,14 @@
     // which keeps focus after a click: click a draft, press ↵, and it must
     // send, not reopen (found in review of #932; the desk's own exception).
     if ((e.key === 'Enter' || e.key === ' ') && t?.closest?.('button, a, select, label') && !t.closest('.row')) return;
-    // The shared keymap (keymap.js): ↵ sends (held), `a` and ⌫ reject —
-    // never send — `e` edits, `z` takes back a held send. `x` stays as reject.
+    // A discard on the current card is newer than any held send.
     const verb = e.key === 'x' ? 'remove' : verbOf(e);
     if (verb === 'undo') {
-      if (!undoHeld()) return;
+      if (!card?.shortcut('undo') && !undoHeld()) return;
       e.preventDefault();
       return;
     }
-    if (card && !card.reading()) return;
+    if (card && !card.reading() && !(card.holding() && ['next', 'prev'].includes(verb))) return;
     if (verb === 'next') move(1);
     else if (verb === 'prev') move(-1);
     // Not on a draft whose delivery is uncertain: it offers reconciliation
@@ -474,7 +483,7 @@
       {#if held}
         <div class="notice holding" role="status">
           <span class="grow">Sending “{held.title}” in {HOLD_MS / 1000} s</span>
-          <button class="undo" onclick={undoHeld}>Undo{#if wide}<kbd>z</kbd>{/if}</button>
+          <button class="undo" onclick={undoHeld}>Undo</button>
         </div>
       {/if}
       <!-- Not an alternative to the hold bar: "this draft just opened" and
@@ -539,9 +548,9 @@
         <dialog bind:this={help} aria-label="Drafts keyboard shortcuts">
           <strong>Drafts keyboard shortcuts</strong>
           <p>j / ↓ next · k / ↑ previous · e edit</p>
-          <p>↵ send · z undo within {HOLD_MS / 1000} seconds</p>
+          <p>↵ send · z undo latest send or discard within {HOLD_MS / 1000} seconds</p>
           <p>Ctrl or ⌘ + ↵ save edited text and send</p>
-          <p>a / ⌫ / Delete / x discard · 1–{REJECT_REASONS.length} choose a reason</p>
+          <p>a / ⌫ / Delete / x discard · 1–{REJECT_REASONS.length} during the hold discard immediately with that reason</p>
           <p>Esc cancel an edit or discard</p>
           <button class="undo" onclick={() => help.close()}>Esc or ? to close</button>
         </dialog>
@@ -551,7 +560,9 @@
 
   {#if detail}
     {#key detail.id}
-      <DraftCard bind:this={card} {detail} {live} desk={{ wide, back, error, origin }} onhold={approve} onchange={draftChanged} onwrite={written} />
+      <DraftCard bind:this={card} {detail} {live} desk={{ wide, back, error, origin }}
+        pending={stillPending}
+        onhold={approve} onchange={draftChanged} onwrite={written} />
     {/key}
   {:else if wide}
     <section class="pane empty-pane">

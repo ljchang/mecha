@@ -384,9 +384,6 @@ fn graph_item_failed(out: &str) -> Option<&str> {
 
 #[derive(Deserialize)]
 pub struct DecideBody {
-    /// Why — required on a reject, recorded on the item for the next reader
-    /// and mined by the learning miner. Ignored by the graph's store, which
-    /// takes no `--reason`.
     #[serde(default)]
     pub reason: String,
     /// The page rendered this item's `show` before offering the buttons.
@@ -399,25 +396,15 @@ pub struct DecideBody {
     pub edit: Option<serde_json::Value>,
 }
 
-/// The argv for one decision, as a function so it can be tested — the bug
-/// that forced this out of the handler could not be reached by any test that
-/// did not spawn a child, and so shipped under a green suite.
-///
-/// **Order is the whole content.** `--` is clap's escape: everything after it
-/// matches *positionals only*, option parsing off for the remainder. Both
-/// reject verbs take one positional and `--reason` as a flag, so a `--reason`
-/// pushed after the separator arrives as an unexpected second positional and
-/// the verb exits non-zero — which made reject fail 100% of the time on the
-/// two stores that require a reason, i.e. every reject this handler can
-/// perform. The separator still earns its place, because the id arrives from
-/// a URL; it just has to come last, with every flag ahead of it.
+/// Flags must precede `--`, which protects the id supplied in the URL.
 fn decide_argv(src: &ReviewSource, id: &str, accepting: bool, reason: &str) -> Vec<String> {
     let mut argv = if accepting {
         src.accept.clone()
     } else {
         src.reject.clone()
     };
-    if !accepting && !src.graph {
+    let reason = reason.trim();
+    if !accepting && !src.graph && !reason.is_empty() {
         argv.push("--reason".into());
         argv.push(reason.to_string());
     }
@@ -438,11 +425,7 @@ async fn decide(store: &str, id: &str, accepting: bool, body: DecideBody) -> Res
         )
             .into_response();
     }
-    let reason = body.reason.trim();
-    if !accepting && !src.graph && reason.is_empty() {
-        return (StatusCode::BAD_REQUEST, "a reject needs a reason\n").into_response();
-    }
-    let mut argv = decide_argv(&src, id, accepting, reason);
+    let mut argv = decide_argv(&src, id, accepting, &body.reason);
     if body.edit.is_some() {
         if !accepting || store != "proposedjobs" {
             return (StatusCode::BAD_REQUEST, "Edits need a job acceptance.").into_response();
@@ -504,6 +487,7 @@ mod tests {
             &child,
             r#"#!/bin/sh
 set -eu
+if [ "$*" = "proposed-jobs reject -- --id" ]; then exit 0; fi
 test "$*" = "proposed-jobs accept --edit-stdin -- --id"
 cat > "$0.body"
 echo 'Accepted.'
@@ -525,6 +509,22 @@ echo 'Accepted.'
                 ] {
                     let res = decide(store, "--id", accept, body(read)).await;
                     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+                }
+                for read in [false, true] {
+                    let body = DecideBody {
+                        read,
+                        reason: "  ".into(),
+                        edit: None,
+                    };
+                    let res = decide("proposedjobs", "--id", false, body).await;
+                    assert_eq!(
+                        res.status(),
+                        if read {
+                            StatusCode::OK
+                        } else {
+                            StatusCode::BAD_REQUEST
+                        }
+                    );
                 }
                 assert!(!child.with_extension("body").exists());
                 let res = decide("proposedjobs", "--id", true, body(true)).await;
@@ -675,8 +675,6 @@ echo 'Accepted.'
         }
     }
 
-    /// A reject on the two stores that keep one must actually carry it, and
-    /// ahead of the separator. The graph store takes no `--reason` at all.
     #[test]
     fn a_reason_rides_ahead_of_the_separator_and_only_where_it_is_kept() {
         for store in [
@@ -686,6 +684,8 @@ echo 'Accepted.'
             "proposed browses",
         ] {
             let src = review_source(store).expect(store);
+            let blank = decide_argv(&src, "id", false, "  ");
+            assert!(!blank.iter().any(|a| a == "--reason"));
             let argv = decide_argv(&src, "id", false, "the evidence does not support it");
             let at = argv.iter().position(|a| a == "--reason").expect(store);
             assert_eq!(argv[at + 1], "the evidence does not support it");

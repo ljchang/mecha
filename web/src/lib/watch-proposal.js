@@ -18,7 +18,7 @@ export function watchEdit(card, fields) {
   return JSON.stringify(edit) === JSON.stringify(card.edit) ? null : edit;
 }
 
-export function watchDecision(card, fields, accepting, reason) {
+export function watchDecision(card, fields, accepting, reason = '') {
   if (!card.pending || !card.edit || !card.id) throw new Error('Read the pending watch first.');
   const body = { read: true };
   if (!accepting) body.reason = reason.trim();

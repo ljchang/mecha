@@ -455,18 +455,18 @@ impl BrowseProposalStore {
         })
     }
 
-    /// The owner's no. Their reason goes back to the conversation as the
-    /// harness's words about the call, never as page text.
+    /// A decline is a harness result, with the owner’s words only if supplied.
     pub fn reject(&self, id: &str, reason: &str, now: DateTime<Utc>) -> Result<BrowseProposal> {
         let reason = reason.trim();
-        ensure!(!reason.is_empty(), "say why, so the record holds a reason");
         self.update(id, |p| {
             Self::undecided(p)?;
             p.status = REJECTED.into();
             p.decided_at = Some(now);
-            p.answer = Some(Answer::harness(format!(
-                "The user declined this browse: {reason}"
-            )));
+            p.answer = Some(Answer::harness(if reason.is_empty() {
+                "The user declined this browse.".to_string()
+            } else {
+                format!("The user declined this browse: {reason}")
+            }));
             Ok(())
         })
     }
@@ -578,10 +578,19 @@ mod tests {
     }
 
     #[test]
-    fn a_declined_browse_never_runs_and_says_why() {
+    fn a_declined_browse_never_runs_and_keeps_an_optional_reason() {
         let (_d, s) = store();
         let p = propose(&s, "look it up");
-        assert!(s.reject(&p.id, "  ", Utc::now()).is_err());
+        let p = s.reject(&p.id, "  ", Utc::now()).unwrap();
+        assert_eq!(p.status, REJECTED);
+        assert_eq!(
+            s.get(&p.id).unwrap().answer,
+            Some(Answer::harness("The user declined this browse."))
+        );
+        assert!(p.owes_an_answer());
+        assert!(s.start(&p.id, Utc::now()).is_err());
+
+        let p = propose(&s, "another task");
         let p = s.reject(&p.id, "too personal", Utc::now()).unwrap();
         let said = p.answer.clone().unwrap();
         assert!(said.text.contains("too personal") && !said.external && said.is_error);

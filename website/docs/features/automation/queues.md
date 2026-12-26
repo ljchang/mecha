@@ -38,6 +38,11 @@ finished in the past seven days and that you have not marked. It is the
 count on Home’s **Job results** card. Open it to mark results read in
 **Tasks → Activity**.
 
+In the web proposal queues, read the proposal and tap **Reject**. You have
+five seconds to **Undo** or **Say why**. A reason is optional. Entity
+proposals keep no reason, so they offer only **Undo**. Accepting an entity
+proposal still asks for confirmation.
+
 The `graph shadow` row is the graph's *surfaced-verdict* queue
 (review-on-use): extracted facts no longer wait in the candidate queue —
 they go live as **shadow facts**, retrievable but rank-discounted and

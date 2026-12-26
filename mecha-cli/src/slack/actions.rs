@@ -152,14 +152,9 @@ impl Action {
                 id.clone(),
                 "-y".into(),
             ],
-            Action::OutboxReject { id } => vec![
-                "mecha".into(),
-                "outbox".into(),
-                "reject".into(),
-                id.clone(),
-                "--reason".into(),
-                "rejected from Slack".into(),
-            ],
+            Action::OutboxReject { id } => {
+                vec!["mecha".into(), "outbox".into(), "reject".into(), id.clone()]
+            }
             Action::RestartUnit { unit } => vec![
                 "systemctl".into(),
                 "--user".into(),
@@ -1468,6 +1463,9 @@ mod tests {
         for action in &samples {
             let argv = action.argv();
             assert!(!argv.is_empty());
+            if matches!(action, Action::OutboxReject { .. }) {
+                assert!(!argv.iter().any(|a| a == "--reason"));
+            }
             assert!(
                 argv[0] == "mecha" || argv[0] == "systemctl" || argv[0] == "mecha-mail",
                 "{argv:?} spawns an unexpected program"

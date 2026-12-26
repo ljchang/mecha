@@ -883,7 +883,7 @@ mecha outbox [list|show|edit|attach|review|approve|reconcile|reject|anticipate|o
 | `reconcile` | `<ID> --outcome delivered\|not-delivered --evidence <TEXT>` | Record an uncertain delivery's observed outcome; never sends. |
 | `reject` | `[IDS]...` | Refuse items. They stay on file as the record of the refusal. |
 | `reject` | `--all` / `--kind <KIND>` / `--via <VIA>` | Every pending item, narrowed by the same filters as `review`. |
-| `reject` | `--reason <REASON>` | Why — recorded on each item for the next reader. |
+| `reject` | `--reason <REASON>` | Optional. Leave blank to reject without a reason. |
 | `anticipate` | `<ID> [--file <FILE>] [--guide\|--observe]` | Read predictions or attach owner evidence to a pending message. `--guide` requires a current, resolved assessment before release; omitting the mode preserves it. |
 | `outcome` | `<ID> --file <FILE>` | Record post-delivery owner feedback linked to the prediction; revisions explicitly supersede prior feedback. |
 
@@ -1359,7 +1359,7 @@ that time, in Tasks → Workflows, with a link back to the chat.
 mecha followups list [--json] [--all]   # waiting on you (--all: decided too)
 mecha followups show <id>               # one whole: what, when, the chat it came from
 mecha followups accept <id>             # schedule it
-mecha followups reject <id> --reason "…"
+mecha followups reject <id> [--reason "…"]
 ```
 
 The tool is offered only with `[features] followups` on (`mecha features
@@ -1381,7 +1381,7 @@ mecha proposed-jobs show --show-check <id>  # expand the program
 mecha proposed-jobs show --json <id>        # includes the editable fields under edit
 mecha proposed-jobs accept <id>             # make it a job
 mecha proposed-jobs accept --edit-stdin <id>  # read a watch’s edited object from stdin
-mecha proposed-jobs reject <id> --reason "…"
+mecha proposed-jobs reject <id> [--reason "…"]
 ```
 
 The tool is offered with `[features] followups` on, unless
@@ -1407,8 +1407,11 @@ mecha browses list [--json] [--all]   # waiting on you (--all: decided too)
 mecha browses show <id>               # the whole task, and its answer once it has run
 mecha browses accept <id>             # run exactly that task and print the answer
 mecha browses accept --background <id>   # start it and return
-mecha browses reject <id> --reason "…"
+mecha browses reject <id> [--reason "…"]
 ```
+
+If you reject the browse, the chat hears that you declined it and any reason
+you gave.
 
 Read the task as something you are about to publish: the websites it visits
 can see it. No setting accepts one for you. The answer also goes back to the
@@ -1946,7 +1949,7 @@ mecha proposals [list|show|accept|reject|supersede] [ARGS]
 | `accept` | `<ID>` | Apply a pending proposal to the live rules. |
 | `accept` | `--force` | Apply even though the live rules changed since the proposal was measured. |
 | `reject` | `<ID>` | Refuse a pending proposal, consuming its reflections. |
-| `reject` | `--reason <REASON>` | Why — recorded on the proposal for the next reader. |
+| `reject` | `--reason <REASON>` | Optional. A reason is kept with the proposal. |
 | `supersede` | `[ID]` | Retire a stale pending proposal, releasing its reflections **unconsumed**. |
 | `supersede` | `--stale` | Instead of one id, sweep every pending proposal measured against a baseline that has since moved. |
 | `supersede` | `--reason <REASON>` | Why — recorded on the proposal for the next reader. |

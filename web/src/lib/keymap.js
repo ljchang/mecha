@@ -8,8 +8,7 @@
 //
 //   ↵         primary   the main thing: send a draft, accept mail's
 //                       suggestion, mark a task done
-//   a         done      finished with it: archive a thread, reject a draft
-//                       (pick a reason), mark a task done
+//   a         done      finished with it: archive a thread, reject a draft, mark a task done
 //   ⌫ / Del   remove    get rid of it: trash a thread, reject a draft,
 //                       drop a task
 //   e         edit      edit what is open; never archives anywhere

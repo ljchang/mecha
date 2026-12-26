@@ -13,6 +13,12 @@ and if it needs a decision it parks a question for you instead of waiting. The
 task stays yours throughout. The agent is delegated to, never assigned, and it
 cannot close the task.
 
+In **Needs you**, open a schedule, follow-up or browse and choose **Reject**,
+or open a draft and choose **Discard**. You have five seconds to **Undo**.
+Closing the card or switching views commits the decision. **Say why** stops
+the timer so you can add an optional reason. Leaving then still rejects it, with
+what you typed. **Back** cancels the decision.
+
 ## The board
 
 `mecha tasks` reads and edits the board through the same `kg_task_*` tools the

@@ -10278,12 +10278,19 @@ Moving to another page of the app commits a held send (the press was the
 decision); a reload or a closed tab leaves it unsent in the outbox — no
 `pagehide` flush, unlike the desk's archives, because for a send not going
 is the safe side. The keys are the shared keymap's
-(`web/src/lib/keymap.js`): `a` and ⌫ open *reject*, never send. Before this,
+(`web/src/lib/keymap.js`): `a` and ⌫ start a discard. Before this,
 `a` sent at once on the Outbox while `a` archived on the mail desk — one
 letter that was harmless in one tab and sent an email in the next.
 Chat and the Mail thread use the card's immediate Send. The mail desk's
 hold commits triage verbs through `/api/mail/act` and flushes on
 `pagehide`. It cannot take the card's captured outbox request.
+
+**Reject and Discard need no reason.** `RejectHold.svelte` holds the decision
+for `HOLD_MS`. A poll must preserve the same card and timer by id. Closing
+the card, changing views or leaving the page commits a pending decision once.
+Say why stops the timer and Back cancels. A bare rejection still counts as
+an act, but `OutboxItem::rejection` has no words for the reflector.
+A declined browse remains a harness result outside denial mining.
 
 **`review now` reaches the web page and the call too, and the call is where
 it gets interesting.** `mecha serve` was the one surface with no release
@@ -10580,12 +10587,11 @@ shell that edits `~/.mecha/outbox/` directly, and — named here because the
 outbox makes it concrete — a local process that calls `mecha serve`'s
 loopback port with the `Tailscale-User-Login` header set, which the web
 review's child then stamps `owner`. The answer to all three is the sandbox,
-as there. **Two more, left as they are by the owner's ruling (2026-09-27):**
+as there. By the owner's ruling (2026-09-27),
 `mecha outbox approve` from a non-interactive run's shell is stamped
-`unknown` but not refused, so such a run can still release a draft; and
-Slack's reject button (`slack::actions::Action::OutboxReject`) sends the
-fixed reason "rejected from Slack", which the tap's child stamps `owner`, so
-that harness sentence is mined as the owner's words.
+`unknown` but not refused, so such a run can still release a draft.
+The Slack reject button and the TUI proposal keys omit `--reason`. A
+surface name in that field can be mined as the owner's own words.
 
 ## Assistant workflows
 

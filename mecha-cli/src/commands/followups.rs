@@ -5,7 +5,7 @@
 //! reminder then comes due in Tasks → workflows and on Home
 //! (`mecha_core::followup`, `ASSISTANT-FOLLOW-THROUGH-DESIGN.md` §Model-proposed
 //! follow-ups). Shaped for `commands::review::review_source`: `list --json`,
-//! `show`, `accept`, `reject --reason`, so the web's proposals pane and the
+//! `show`, `accept`, `reject [--reason TEXT]`, so the web's proposals pane and the
 //! TUI's `/queues` drive it as they drive the other proposal stores.
 
 use anyhow::{ensure, Context, Result};
@@ -32,11 +32,11 @@ pub enum Cmd {
     Show { id: String },
     /// Schedule it: creates the workflow whose reminder comes due at its time.
     Accept { id: String },
-    /// Decline it, saying why.
+    /// Decline it with an optional reason.
     Reject {
         id: String,
         #[arg(long)]
-        reason: String,
+        reason: Option<String>,
     },
     /// What you did within a day of each woken follow-up's answer: replied,
     /// released or rejected a draft, dismissed the reminder, or none. A
@@ -531,10 +531,9 @@ pub fn settle_auto_lines(
 
 pub fn reject(store: &FollowUpStore, id: &str, reason: &str) -> Result<FollowUp> {
     let reason = reason.trim();
-    ensure!(!reason.is_empty(), "say why (`--reason`)");
     let found = store.find(id)?;
     store.decide(&found.id, followup::REJECTED, Utc::now(), |f| {
-        f.reason = Some(reason.to_string());
+        f.reason = (!reason.is_empty()).then(|| reason.to_string());
         Ok(())
     })
 }
@@ -620,7 +619,7 @@ pub fn run(args: Args) -> Result<()> {
             );
         }
         Cmd::Reject { id, reason } => {
-            let f = reject(&store()?, &id, &reason)?;
+            let f = reject(&store()?, &id, &reason.unwrap_or_default())?;
             println!("Rejected {}.", followup::short(&f.id));
         }
         // A read of three stores; it creates none of them.
@@ -853,10 +852,17 @@ mod tests {
     }
 
     #[test]
-    fn a_reject_needs_a_reason_and_keeps_it() {
+    fn a_reject_keeps_an_optional_reason() {
         let (_d, store, _w) = stores();
         let f = proposed(&store, Some("/tmp/w"));
-        assert!(reject(&store, &f.id, "  ").is_err());
+        let done = reject(&store, &f.id, "  ").unwrap();
+        assert_eq!(done.status, followup::REJECTED);
+        assert_eq!(store.get(&f.id).unwrap().reason, None);
+        assert!(!show(&done, chrono_tz::UTC)
+            .lines()
+            .any(|l| l.starts_with("reason ")));
+
+        let f = proposed(&store, Some("/tmp/w"));
         let done = reject(&store, &f.id, "not needed").unwrap();
         assert_eq!(done.status, followup::REJECTED);
         assert_eq!(done.reason.as_deref(), Some("not needed"));

@@ -2866,6 +2866,7 @@
           <DraftCard
             detail={entry.failed ? { ...entry.draft, error: entry.failed } : entry.draft}
             live={draftThreads}
+            pending={d => !entries.some(e => e.id === d.id && (e.kind === 'drafted' || e.draft?.delivery_uncertain))}
             onchange={(updated, note) => {
               draftChanged(updated, note);
               if (updated.status !== 'pending') refreshDraftCount();
