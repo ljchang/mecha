@@ -221,6 +221,212 @@ fn a_clean_writer_never_sees_outside_words_or_labels() {
     }
 }
 
+fn decision() -> Value {
+    let mut v = op();
+    v["kind"] = json!("decided");
+    v["text"] = json!("Use the blue spool");
+    v["source"]["quote"] = json!("blue spool");
+    v
+}
+
+#[test]
+fn progress_cannot_displace_a_decision_even_on_replay() {
+    let mut kept = Kept {
+        passes: vec![write(
+            &Kept::default(),
+            "a",
+            &transcript(false),
+            vec![decision()],
+        )],
+    };
+    for kind in ["done", "open", "learned"] {
+        let mut progress = change("supersede", &kept);
+        progress["kind"] = json!(kind);
+        progress["name"] = json!("");
+        let p = write(&kept, "b", &transcript(false), vec![progress]);
+        assert_eq!(p.records.len(), 1);
+        assert!(p.records[0].entry.supersedes.is_none());
+        assert_eq!(p.dropped["protected_target"], 1);
+    }
+    // A previous writer accepted this link.
+    let mut p = write(&kept, "b", &transcript(false), vec![op()]);
+    p.records[0].entry.supersedes = Some(kept.passes[0].records[0].entry.id.clone());
+    kept.passes.push(p);
+    assert_eq!(kept.current()[0].entries.len(), 2);
+}
+
+#[test]
+fn also_settles_only_open_items_even_in_old_records() {
+    let mut done = op();
+    done["kind"] = json!("done");
+    let mut kept = Kept {
+        passes: vec![write(
+            &Kept::default(),
+            "a",
+            &transcript(false),
+            vec![decision(), decision(), done, op()],
+        )],
+    };
+    let id = |i: usize| &kept.passes[0].records[i].entry.id;
+    let mut v = decision();
+    v["op"] = json!("supersede");
+    v["target"] = json!(id(0));
+    v["also"] = json!([id(1), id(2), id(3)]);
+    let mut p = write(&kept, "b", &transcript(false), vec![v]);
+    let e = &mut p.records[0].entry;
+    assert_eq!(e.supersedes.as_ref(), Some(id(0)));
+    assert_eq!(e.also, vec![id(3).clone()]);
+    assert_eq!(p.dropped["protected_target"], 2);
+    e.also.extend([id(1).clone(), id(2).clone()]);
+    kept.passes.push(p);
+    let entries = &kept.current()[0].entries;
+    assert_eq!(
+        entries.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        [Kind::Decided, Kind::Done, Kind::Decided]
+    );
+}
+
+#[test]
+fn loose_optional_fields_never_cost_a_sourced_decision() {
+    let kept = first();
+    for (also, dropped) in [
+        (Value::Null, 0),
+        (json!({}), 1),
+        (json!(false), 1),
+        (json!([null, 42]), 2),
+    ] {
+        let mut v = decision();
+        v["also"] = also;
+        v["target"] = json!(" ");
+        v["topic_id"] = json!("");
+        v["summary"] = Value::Null;
+        let p = write(&kept, "b", &transcript(false), vec![v]);
+        assert_eq!(p.records.len(), 1);
+        assert_eq!(p.dropped.values().sum::<usize>(), dropped);
+        assert!(p.records[0].entry.targets().next().is_none());
+    }
+    let mut v = decision();
+    v["also"] = Value::Null;
+    v["target"] = json!("missing");
+    v["source"]["quote"] = json!("invented");
+    let p = write(&kept, "b", &transcript(false), vec![v]);
+    assert!(p.records.is_empty());
+    assert_eq!(p.dropped["owner_quote"], 1);
+}
+
+#[test]
+fn the_links_determine_whether_an_operation_replaces_anything() {
+    let kept = first();
+    let id = &kept.passes[0].records[0].entry.id;
+    let p = write(&kept, "b", &transcript(false), vec![change("add", &kept)]);
+    assert_eq!(p.records[0].entry.supersedes.as_ref(), Some(id));
+    for action in ["supersede", "close"] {
+        let mut v = change(action, &kept);
+        v["target"] = Value::Null;
+        let p = write(&kept, "b", &transcript(false), vec![v.clone()]);
+        assert_eq!(p.records.len(), 1);
+        assert!(p.records[0].entry.targets().next().is_none());
+        assert!(p.dropped.is_empty());
+        v["name"] = Value::Null;
+        v["also"] = json!(id);
+        let p = write(&kept, "b", &transcript(false), vec![v]);
+        let e = &p.records[0].entry;
+        assert_eq!(e.targets().collect::<Vec<_>>(), [id.as_str()]);
+        assert_eq!(e.closes.is_some(), action == "close");
+        assert!(e.also.is_empty());
+    }
+}
+
+#[test]
+fn promoting_an_extra_never_promotes_a_decision() {
+    let kept = Kept {
+        passes: vec![write(
+            &Kept::default(),
+            "a",
+            &transcript(false),
+            vec![decision(), op(), op()],
+        )],
+    };
+    let id = |i: usize| &kept.passes[0].records[i].entry.id;
+    let mut v = decision();
+    v["op"] = json!("supersede");
+    v["name"] = json!("");
+    v["also"] = json!(["unknown", id(0), id(1), id(2)]);
+    let p = write(&kept, "b", &transcript(false), vec![v]);
+    assert_eq!(p.records[0].entry.supersedes.as_ref(), Some(id(1)));
+    assert_eq!(p.records[0].entry.also, [id(2).clone()]);
+    assert_eq!(p.dropped["protected_target"], 1);
+    assert_eq!(p.dropped["target"], 1);
+}
+
+#[test]
+fn a_hidden_target_gives_a_clean_writer_no_topic() {
+    let kept = Kept {
+        passes: vec![write(&Kept::default(), "a", &transcript(true), vec![op()])],
+    };
+    let mut v = change("supersede", &kept);
+    v["name"] = Value::Null;
+    let mut named = v.clone();
+    named["name"] = json!("Rims");
+    let p = write(&kept, "b", &transcript(false), vec![v, named]);
+    assert_eq!(p.records.len(), 1);
+    assert_eq!(p.records[0].topic.name, "Rims");
+    assert!(p.records[0].entry.supersedes.is_none());
+}
+
+#[test]
+fn chats_reuse_board_topics_by_name_but_prefer_a_chat_match() {
+    let anchor = Line::GoalAnchor {
+        goal: Some(crate::goal::GoalRef::Task("spool".into())),
+    };
+    let text = format!(
+        "{}{}\n",
+        transcript(false),
+        serde_json::to_string(&anchor).unwrap()
+    );
+    let mut kept = Kept {
+        passes: vec![write(&Kept::default(), "board", &text, vec![op()])],
+    };
+    let mut typo = op();
+    typo["name"] = json!("Spool-size");
+    let p = write(&kept, "b", &transcript(false), vec![typo.clone()]);
+    assert_eq!(p.records[0].topic.id, kept.passes[0].records[0].topic.id);
+    kept.passes.push(p);
+    assert_eq!(kept.current()[0].topic.board.as_deref(), Some("task:spool"));
+    assert_eq!(kept.current()[0].topic.name, "Spool sizes");
+    kept.passes.extend(first().passes);
+    let p = write(&kept, "c", &transcript(false), vec![typo]);
+    assert!(p.records[0].topic.board.is_none());
+    let p = write(&kept, "d", &text, vec![op()]);
+    assert_eq!(p.records[0].topic.board.as_deref(), Some("task:spool"));
+}
+
+#[test]
+fn the_serialised_block_counts_short_entries_and_json_escapes() {
+    for text in ["x".to_string(), "\u{1}".repeat(600)] {
+        let mut v = op();
+        v["text"] = json!(text);
+        let mut kept = Kept::default();
+        for i in 0..11 {
+            kept.passes.push(write(
+                &kept,
+                &i.to_string(),
+                &transcript(false),
+                vec![v.clone(); 64],
+            ));
+        }
+        let req = Writer::new("next", &transcript(false), &kept)
+            .unwrap()
+            .request("m")
+            .unwrap();
+        let ask = req.messages[0].text();
+        let block = ask.split_once("Transcript\n").unwrap().0;
+        assert!(block.chars().count() <= 24_000);
+        let entries = shown(&kept, "next");
+        assert!(entries[0]["entries"].as_array().unwrap().len() >= 6);
+    }
+}
+
 fn shown(kept: &Kept, session: &str) -> Value {
     let text = transcript(false) + &lines(vec![Message::user("Check the rim")], false);
     let req = Writer::new(session, &text, kept)
@@ -258,7 +464,9 @@ fn old_open_items_and_decisions_stay_in_reach_in_store_order() {
         vec![hidden, change("close", &kept)],
     );
     assert_eq!(p.dropped["target"], 1);
-    assert_eq!(p.records.len(), 1);
+    assert_eq!(p.records.len(), 2);
+    assert!(p.records[0].entry.supersedes.is_none());
+    assert_eq!(p.records[1].entry.closes.as_ref(), Some(ids(0)));
 }
 
 #[test]
@@ -281,12 +489,14 @@ fn the_entry_budget_goes_to_the_best_topic_then_the_newest_entries() {
     let topics = shown(&kept, "a");
     assert_eq!(topics.as_array().unwrap().len(), 1);
     let entries = topics[0]["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 40);
-    assert_eq!(entries[0]["id"], kept.passes[0].records[5].entry.id);
-    assert_eq!(entries[39]["id"], kept.passes[0].records[44].entry.id);
+    let n = entries.len();
+    assert!((30..40).contains(&n));
+    assert_eq!(entries[0]["id"], kept.passes[0].records[45 - n].entry.id);
+    assert_eq!(entries[n - 1]["id"], kept.passes[0].records[44].entry.id);
     let topics = shown(&kept, "c");
     assert_eq!(topics[0]["entries"].as_array().unwrap().len(), 7);
-    assert_eq!(topics[1]["entries"].as_array().unwrap().len(), 33);
+    let lower = topics[1]["entries"].as_array().unwrap().len();
+    assert!((n - 8..=n - 7).contains(&lower));
 }
 
 #[test]
@@ -322,14 +532,15 @@ fn a_bad_extra_target_costs_only_itself() {
     let id = |i: usize| &kept.passes[0].records[i].entry.id;
     let mut close = change("close", &kept);
     close["also"] = json!([id(0), id(1), id(1), id(2), id(3), "missing", 42, id(4)]);
-    let mut repeat = close.clone();
+    let mut repeat = change("close", &kept);
     repeat["target"] = json!(id(1));
     let mut replace = change("supersede", &kept);
     replace["target"] = json!(id(5));
     replace["also"] = json!([id(4), id(2)]);
     let p = write(&kept, "b", &transcript(false), vec![close, repeat, replace]);
-    assert_eq!(p.records.len(), 2);
-    assert_eq!(p.dropped.values().sum::<usize>(), 8);
+    assert_eq!(p.records.len(), 3);
+    assert!(p.records[1].entry.closes.is_none());
+    assert_eq!(p.dropped.values().sum::<usize>(), 9);
     kept.passes.push(p);
     let remaining = kept
         .current()
@@ -337,7 +548,7 @@ fn a_bad_extra_target_costs_only_itself() {
         .flat_map(|n| n.entries)
         .filter(|e| e.session == "a")
         .count();
-    assert_eq!(remaining, 1);
+    assert_eq!(remaining, 2);
     // The replacing session grew to hold outside content.
     kept.passes[1].origin = Origin::Quarantined;
     assert_eq!(
@@ -345,7 +556,7 @@ fn a_bad_extra_target_costs_only_itself() {
             .iter()
             .map(|n| n.entries.len())
             .sum::<usize>(),
-        8
+        9
     );
 }
 
@@ -403,7 +614,9 @@ fn apply_guards_clean_targets() {
     for action in ["close", "supersede"] {
         let p = write(&kept, "b", &transcript(true), vec![change(action, &kept)]);
         assert_eq!(p.dropped["protected_target"], 1);
-        assert!(p.records.is_empty());
+        assert_eq!(p.records.len(), 1);
+        assert!(p.records[0].entry.targets().next().is_none());
+        assert_eq!(p.records[0].entry.origin, Origin::Quarantined);
     }
 }
 
@@ -537,13 +750,13 @@ fn the_board_anchor_decides_the_topic_and_the_seed_is_no_decision() {
 }
 
 #[test]
-fn a_change_needs_one_current_target_in_its_own_topic() {
+fn a_bad_target_costs_only_the_link_in_its_own_topic() {
     let mut kept = first();
     let mut second = op();
     second["name"] = json!("Brake pads");
     kept.passes
         .push(write(&kept, "b", &transcript(false), vec![second]));
-    let mut cross = change("close", &kept);
+    let mut cross = change("supersede", &kept);
     cross["topic_id"] = json!(kept.passes[1].records[0].entry.topic_id);
     let mut missing = change("supersede", &kept);
     missing["target"] = json!("missing");
@@ -556,9 +769,13 @@ fn a_change_needs_one_current_target_in_its_own_topic() {
     );
     assert_eq!(p.dropped["target"], 2);
     assert_eq!(p.dropped["protected_target"], 1);
-    assert_eq!(p.records.len(), 1);
+    assert_eq!(p.records.len(), 4);
+    assert_eq!(p.records[0].topic.id, kept.passes[1].records[0].topic.id);
+    for i in [0, 1, 3] {
+        assert!(p.records[i].entry.targets().next().is_none());
+    }
     let mut again = change("close", &kept);
-    again["target"] = json!(p.records[0].entry.id);
+    again["target"] = json!(p.records[2].entry.id);
     kept.passes.push(p);
     let p = write(&kept, "d", &transcript(false), vec![again]);
     assert_eq!(p.dropped["protected_target"], 1);
@@ -646,15 +863,13 @@ fn a_recall_delivery_is_not_an_owner_turn() {
 }
 
 #[test]
-fn a_topic_needs_a_name_and_a_change_needs_a_target() {
+fn a_bad_topic_or_unknown_operation_is_still_refused() {
     for (key, value, reason) in [
         ("name", json!("--"), "topic"),
         ("name", json!("x".repeat(81)), "topic"),
         ("summary", json!("x".repeat(201)), "topic"),
         ("topic_id", json!("missing"), "topic"),
-        ("op", json!("supersede"), "operation"),
         ("op", json!("rewrite"), "operation"),
-        ("target", json!("missing"), "operation"),
         ("kind", json!("future"), "kind"),
     ] {
         let mut v = op();
@@ -702,6 +917,10 @@ fn the_prompt_leaves_draft_status_to_the_outbox_and_keeps_owner_choices() {
         "also",
         "only what the owner said",
         "assistant worked out",
+        "very same matter",
+        "progress report never",
+        "further open items",
+        "Write 'the owner', never he or she",
     ] {
         assert!(system.contains(term), "{term}");
     }

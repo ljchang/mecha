@@ -10534,6 +10534,12 @@ unknown. Web, TUI, Slack and voice children inherit no marker under
 systemd. Start a surface from an agent's shell and even the owner's taps
 inherit it. The reason and edit notices name the marker.
 
+**Check release permission before demoting the stamp.** `ReleaseActor`
+keeps the original reading for briefs, task mail and pinned recipients.
+The stored editor still has to be the owner for a recipient change.
+Passing the demoted stamp to both checks blocked task mail the owner
+asked a coding agent to release.
+
 **Items resolved before the field existed carry no actor and read as
 `unknown`** — fail closed, on the append-only rule; every such reasoned
 reject on the live store had already been mined when this landed. The
@@ -15384,13 +15390,23 @@ the router probe. No agent, tool or recall path reads its output.
   time. Read newest first, a backlog would put an old open item on top of
   the later entry that finished it.
 - **Show what can go stale.** Include current decisions and open items
-  alongside each topic's last six entries. Spend 24,000 characters of
-  entry text in rank order, newest first within a topic, then show them
-  in store order. In a 48-entry topic the last six alone hid both a
-  settled question and a decision the writer kept twice.
+  alongside each topic's last six entries. Spend the 24,000 characters
+  in rank order, newest first within a topic, then show them in store order.
+  Count the whole serialised block, including labels, ids and escapes.
+  Counting text alone let 704 short entries take 64,884 characters.
 - **Only a quarantined writer may use an outside label.** Give it the
   name and summary before matching or showing topics. Identical
-  placeholders mixed unrelated work and hid near duplicates.
+  placeholders mixed unrelated work and hid near duplicates. A chat
+  matches names across boards, preferring a topic without a board.
+  Skipping board topics split one subject into two identically named notes.
+- **Only another decision can replace a decision.** Check both on write
+  and in the fold. Only the primary target can be a decision, and
+  `also` takes only open items, even when one supplies a missing target.
+  In five chats just 10 of 21 decisions survived progress reports and
+  replacements on other matters.
+- **Drop a bad link and keep a sourced entry if its topic resolves.**
+  Guessing an unseen topic is still forbidden. A missing target and
+  variations in the shape of `also` cost the writer whole decisions.
 - **A replacement belongs to the later session.** It names the earlier
   entry and up to eight others by shown id. A store dependency would erase
   the replacement when its predecessor was forgotten. Editing the

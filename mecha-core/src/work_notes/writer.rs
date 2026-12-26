@@ -15,9 +15,10 @@ waiting, superseded or sent. The outbox tracks draft status. Reply with JSON onl
 {"operations":[{"op":"add","name":"Build cache","summary":"Cache layout","kind":"decided","text":"Use a shared cache","source":{"message":0,"quote":"use a shared cache"}}]}
 Pick a topic by subject. Use its topic_id or start a new one if none fits.
 Check current entries before adding. If these messages settle, change or repeat
-one, replace it instead of adding beside it. Use op supersede for any kind,
-or close for open items with a new done entry. Give the entry id in "target"
-and up to eight more in "also" (a list of ids from the same topic).
+one, supersede it or close an open item with a new done entry. Use its id
+in "target". Only a new owner decision on the very same matter can supersede
+a decision. A progress report never does. List up to eight further open items
+this settles in "also", by id in the same topic. Write 'the owner', never he or she.
 For decided, quote the owner exactly and write only what the owner said in
 that message. What the assistant worked out is learned. Use done for finished
 work and open for unfinished work. Keep text under 600 characters.
@@ -81,7 +82,7 @@ struct Operation {
     summary: Option<String>,
     target: Option<String>,
     #[serde(default)]
-    also: Vec<Value>,
+    also: Value,
     kind: Kind,
     text: String,
     source: Source,
@@ -132,6 +133,16 @@ fn quote_words(text: &str) -> String {
 }
 
 const WINDOW: usize = 24_000;
+const CURRENT_ENTRIES: usize = 24_000;
+
+// Only what the writer sees. A previous quote is no evidence for this chat.
+fn entry_json(e: &Entry) -> Value {
+    serde_json::json!({"id":e.id, "kind":e.kind, "text":e.text, "origin":e.origin})
+}
+
+fn topic_json(topic: &Topic, entries: Vec<Value>) -> Value {
+    serde_json::json!({"topic":topic, "entries":entries})
+}
 
 /// Parse one snapshot for all its windows. The next unread message's
 /// line starts at the byte offset we can safely commit.
@@ -244,16 +255,19 @@ impl Writer {
                 n.entries.last().map(|e| e.created_at),
             ))
         });
-        // Spend the block newest first, then show it in store order.
-        // Even six full entries on the best match cost only 3,600.
-        let mut left = 24_000;
+        // Count the JSON, including escapes. With short entries the ids
+        // and field names can take more room than the text.
+        let mut left = CURRENT_ENTRIES - "Current entries\n[]\n".len();
         for note in candidates.into_iter().take(8) {
+            let header = topic_json(&note.topic, vec![]).to_string().chars().count();
+            left = left.saturating_sub(header + usize::from(!self.shown.is_empty()));
             let mut entries = Vec::new();
             for (age, entry) in note.entries.iter().rev().enumerate() {
                 if age >= 6 && !matches!(entry.kind, Kind::Open | Kind::Decided) {
                     continue;
                 }
-                let size = entry.text.chars().count();
+                let size = entry_json(entry).to_string().chars().count()
+                    + usize::from(!entries.is_empty());
                 if size > left {
                     left = 0;
                     break;
@@ -336,7 +350,7 @@ impl Writer {
                 name: Some(format!("{} calls", episode.tool)),
                 summary: Some("Failed calls and what worked".into()),
                 target: None,
-                also: vec![],
+                also: Value::Null,
                 kind: Kind::Learned,
                 text,
                 source: Source {
@@ -358,24 +372,12 @@ impl Writer {
             return None;
         }
         let text = &self.rendered;
-        // The old source quotes are not evidence for the new session.
-        let topics: Vec<_> = self
-            .shown
-            .iter()
-            .map(|n| {
-                let entries: Vec<_> = n
-                    .entries
-                    .iter()
-                    .map(|e| {
-                        serde_json::json!({
-                            "id":e.id, "kind":e.kind, "text":e.text, "origin":e.origin
-                        })
-                    })
-                    .collect();
-                serde_json::json!({"topic":n.topic, "entries": entries})
-            })
-            .collect();
-        let topics = Value::Array(topics);
+        let topics = Value::Array(
+            self.shown
+                .iter()
+                .map(|n| topic_json(&n.topic, n.entries.iter().map(entry_json).collect()))
+                .collect(),
+        );
         Some(
             crate::quarantine::QuarantinedPass::new(model, crate::provider::LOCAL_MAX_TOKENS)
                 .local_only()
@@ -445,22 +447,6 @@ impl Writer {
         Ok(())
     }
 
-    fn target(&self, id: &str) -> Check<&Entry> {
-        if self
-            .pass
-            .records
-            .iter()
-            .any(|r| r.entry.targets().any(|t| t == id))
-        {
-            return Err("target");
-        }
-        self.shown
-            .iter()
-            .flat_map(|n| &n.entries)
-            .find(|e| e.id == id)
-            .ok_or("target")
-    }
-
     fn apply(&mut self, mut op: Operation, now: DateTime<Utc>) -> Check<Record> {
         if self.pass.records.len() >= 64 {
             return Err("limit");
@@ -472,12 +458,24 @@ impl Writer {
             return Err("text");
         }
         self.check_source(&mut op)?;
-        let target = match (op.op.as_str(), op.target.as_deref()) {
-            ("add", None) if op.also.is_empty() => None,
-            ("close" | "supersede", Some(id)) => Some(self.target(id)?),
+        let close = match op.op.as_str() {
+            "close" => true,
+            "supersede" | "add" => false,
             _ => return Err("operation"),
         };
-        let topic = self.topic(&op, target)?;
+        let primary = op.target.take().filter(|s| !s.trim().is_empty());
+        let also = match op.also.take() {
+            Value::Null => vec![],
+            Value::Array(ids) => ids,
+            one => vec![one],
+        };
+        op.topic_id = op.topic_id.filter(|s| !s.trim().is_empty());
+        op.name = op.name.filter(|s| !s.trim().is_empty());
+        let mut topic = if op.topic_id.is_some() || op.name.is_some() {
+            Some(self.topic(&op)?)
+        } else {
+            None
+        };
         let mut entry = Entry {
             id: id(&format!(
                 "{}:{}:{}:{}",
@@ -489,91 +487,120 @@ impl Writer {
             session: self.pass.session.clone(),
             created_at: now,
             origin: self.pass.origin,
-            topic_id: topic.id.clone(),
+            topic_id: String::new(),
             text: op.text,
             kind: op.kind,
             source: op.source,
-            supersedes: op.target.clone().filter(|_| op.op == "supersede"),
-            closes: op.target.filter(|_| op.op == "close"),
+            supersedes: None,
+            closes: None,
             also: vec![],
         };
-        if target.is_some_and(|e| !entry.can_replace(e)) {
-            return Err("protected_target");
+        // A bad link costs only that link. A shown entry can still tell us
+        // the topic even when it must survive the proposed replacement.
+        let mut fallback = None;
+        let explicit = primary.is_some();
+        let promote = !explicit && op.op != "add";
+        let links = primary.map(Value::String).into_iter().chain(also);
+        for (i, value) in links.enumerate() {
+            let extra = !explicit || i > 0;
+            let why = if i >= MAX_ALSO + usize::from(explicit) {
+                "limit"
+            } else if let Some(old) = value.as_str().and_then(|id| self.shown_entry(id)) {
+                fallback.get_or_insert_with(|| old.topic_id.clone());
+                entry
+                    .topic_id
+                    .clone_from(topic.as_ref().map_or(&old.topic_id, |t| &t.id));
+                match self.check_target(&entry, old, close || extra) {
+                    Err(why) => why,
+                    Ok(()) if extra && !promote && entry.targets().next().is_none() => "target",
+                    Ok(()) => {
+                        if topic.is_none() {
+                            topic = Some(self.shown_topic(&old.topic_id)?);
+                        }
+                        entry.link(old.id.clone(), close);
+                        continue;
+                    }
+                }
+            } else {
+                "target"
+            };
+            *self.pass.dropped.entry(why.into()).or_default() += 1;
         }
-        for (i, value) in op.also.into_iter().enumerate() {
-            if let Err(why) = self.add_target(&mut entry, i, value) {
-                *self.pass.dropped.entry(why.into()).or_default() += 1;
-            }
-        }
+        let topic = match topic {
+            Some(topic) => topic,
+            None => self.shown_topic(&fallback.ok_or("topic")?)?,
+        };
+        entry.topic_id.clone_from(&topic.id);
         Ok(Record { topic, entry })
     }
 
-    fn add_target(&self, entry: &mut Entry, index: usize, value: Value) -> Check<()> {
-        if index >= MAX_ALSO {
-            return Err("limit");
-        }
-        let Value::String(id) = value else {
-            return Err("target");
-        };
-        if entry.targets().any(|t| t == id) {
+    fn check_target(&self, entry: &Entry, old: &Entry, open_only: bool) -> Check<()> {
+        let used = |e: &Entry| e.targets().any(|id| id == old.id);
+        if used(entry) || self.pass.records.iter().any(|r| used(&r.entry)) {
             return Err("target");
         }
-        if !entry.can_replace(self.target(&id)?) {
+        if !entry.can_replace(old, open_only) {
             return Err("protected_target");
         }
-        entry.also.push(id);
         Ok(())
     }
 
-    fn topic(&self, op: &Operation, target: Option<&Entry>) -> Check<Topic> {
-        let board = &self.board;
-        let named = op.topic_id.as_ref().or(target.map(|e| &e.topic_id));
-        let topic = if let Some(t) = named {
-            self.shown
-                .iter()
-                .find(|n| &n.topic.id == t)
-                .ok_or("topic")?
-                .topic
-                .clone()
-        } else {
-            let name = op.name.as_deref().unwrap_or_default().trim();
-            let summary = op.summary.as_deref().unwrap_or_default().trim();
-            if normalized(name).is_empty()
-                || name.chars().count() > 80
-                || summary.chars().count() > 200
-            {
-                return Err("topic");
-            }
-            let existing = self
-                .topics
-                .iter()
-                .map(|n| &n.topic)
-                .chain(self.pass.records.iter().map(|r| &r.topic))
-                .find(|t| {
-                    if board.is_some() {
-                        &t.board == board
-                    } else {
-                        t.board.is_none() && near(&t.name, name)
-                    }
-                });
-            let key = board
-                .clone()
-                .unwrap_or_else(|| format!("name:{}", normalized(name)));
-            // A topic only quarantined entries have is shown without its
-            // name. Keep the one this session gave it.
-            let label = existing.filter(|t| t.name != UNLABELLED);
-            Topic {
-                id: existing.map_or_else(|| id(&key), |t| t.id.clone()),
-                name: label.map_or(name, |t| &t.name).into(),
-                summary: label.map_or(summary, |t| &t.summary).into(),
-                board: board.clone(),
-            }
-        };
-        if board.is_some() && &topic.board != board {
+    fn shown_entry(&self, id: &str) -> Option<&Entry> {
+        self.shown
+            .iter()
+            .flat_map(|n| &n.entries)
+            .find(|e| e.id == id)
+    }
+
+    fn shown_topic(&self, id: &str) -> Check<Topic> {
+        let topic = &self
+            .shown
+            .iter()
+            .find(|n| n.topic.id == id)
+            .ok_or("topic")?
+            .topic;
+        if self.board.is_some() && topic.board != self.board {
             return Err("board");
         }
-        // Kept as given. `Kept::current` decides which name a reader sees.
-        Ok(topic)
+        Ok(topic.clone())
+    }
+
+    fn topic(&self, op: &Operation) -> Check<Topic> {
+        let board = &self.board;
+        if let Some(t) = &op.topic_id {
+            return self.shown_topic(t);
+        }
+        let name = op.name.as_deref().unwrap_or_default().trim();
+        let summary = op.summary.as_deref().unwrap_or_default().trim();
+        if normalized(name).is_empty() || name.chars().count() > 80 || summary.chars().count() > 200
+        {
+            return Err("topic");
+        }
+        let existing = self
+            .topics
+            .iter()
+            .map(|n| &n.topic)
+            .chain(self.pass.records.iter().map(|r| &r.topic))
+            .filter(|t| {
+                if board.is_some() {
+                    &t.board == board
+                } else {
+                    near(&t.name, name)
+                }
+            })
+            .min_by_key(|t| t.board.is_some());
+        let key = board
+            .clone()
+            .unwrap_or_else(|| format!("name:{}", normalized(name)));
+        // A topic only quarantined entries have is shown without its
+        // name. Keep the one this session gave it.
+        let label = existing.filter(|t| t.name != UNLABELLED);
+        Ok(Topic {
+            id: existing.map_or_else(|| id(&key), |t| t.id.clone()),
+            name: label.map_or(name, |t| &t.name).into(),
+            summary: label.map_or(summary, |t| &t.summary).into(),
+            board: existing.map_or(board, |t| &t.board).clone(),
+        })
     }
 }
 

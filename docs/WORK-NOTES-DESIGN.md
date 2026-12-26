@@ -130,12 +130,15 @@ current notes for its likely topics, and returns operations.
   2026-12-25). Never personas, incognito, calls, front-door or mail runs,
   tests, experiments or driven runs.
 - **Which topic.** A board task's or project's id where there is one.
-  Otherwise the writer picks from existing topics and may propose a new one;
-  code refuses a near-duplicate name.
+  A chat can reuse a board topic by name and keeps its board. A matching
+  topic without a board comes first. Ignoring boards duplicated topics.
 - **What to replace.** Show open items and decisions plus the last six
-  entries per topic, within 24,000 characters of entry text. One operation
-  can replace a shown entry and up to eight more in the same topic. Only
-  a quarantined writer sees or matches a quarantined topic's outside label.
+  entries per topic within 24,000 characters including JSON. Only a
+  quarantined writer sees or matches a quarantined topic's outside label.
+  Only a new owner decision on the same matter replaces a decision.
+  Up to eight further targets must all be open items in the same topic.
+  Keep a valid entry as an addition when its link fails. In a five-chat
+  trial, progress reports and unrelated decisions erased 11 of 21 decisions.
 - **Most sessions write nothing.** A lookup or a greeting returns no
   operations, and that is recorded as read, not as failed.
 

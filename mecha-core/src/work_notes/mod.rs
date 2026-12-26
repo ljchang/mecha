@@ -78,10 +78,21 @@ impl Entry {
             })
     }
 
-    fn can_replace(&self, earlier: &Entry) -> bool {
+    fn link(&mut self, id: String, close: bool) {
+        if self.closes.is_some() || self.supersedes.is_some() {
+            self.also.push(id);
+        } else if close {
+            self.closes = Some(id);
+        } else {
+            self.supersedes = Some(id);
+        }
+    }
+
+    fn can_replace(&self, earlier: &Entry, open_only: bool) -> bool {
         self.topic_id == earlier.topic_id
             && (self.origin == Origin::Clean || earlier.origin == Origin::Quarantined)
-            && (self.closes.is_none() || earlier.kind == Kind::Open)
+            && (earlier.kind != Kind::Decided || self.kind == Kind::Decided)
+            && (!open_only || earlier.kind == Kind::Open)
     }
 }
 
@@ -244,9 +255,11 @@ impl Kept {
                     outside_summary: String::new(),
                     entries: Vec::new(),
                 });
-                for id in entry.targets() {
+                for (i, id) in entry.targets().enumerate() {
+                    // Older writers let a progress report erase several decisions.
+                    let open_only = entry.closes.is_some() || i > 0;
                     note.entries
-                        .retain(|old| old.id != id || !entry.can_replace(old));
+                        .retain(|old| old.id != id || !entry.can_replace(old, open_only));
                 }
                 if entry.origin == Origin::Clean && !topic.name.is_empty() {
                     note.topic = topic.clone();

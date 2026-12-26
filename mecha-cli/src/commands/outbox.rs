@@ -251,7 +251,9 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
             }
             result.map(|_| ())
         }
-        Cmd::Review { selection } => review(global, &store, &selection, acting_actor()).await,
+        Cmd::Review { selection } => {
+            review(global, &store, &selection, ReleaseActor::current()).await
+        }
         Cmd::Approve {
             selection,
             yes,
@@ -264,7 +266,7 @@ pub async fn execute(global: &GlobalOpts, args: Args) -> Result<()> {
                 &store,
                 &selection,
                 yes,
-                acting_actor(),
+                ReleaseActor::current(),
                 held.as_ref(),
                 &accept_address,
             )
@@ -361,18 +363,46 @@ pub(crate) fn acting_actor() -> Actor {
 }
 
 fn acting_actor_explained() -> (Actor, Option<String>) {
-    let reading = super::actor::acting_actor_explained();
-    if reading.0 != Actor::Owner {
-        return reading;
+    let (by, why) = ReleaseActor::explained();
+    (by.stamp, why)
+}
+
+/// The shell marker changes whose words we can learn from. Using it
+/// for permission also stopped the owner delegating a mail release.
+#[derive(Clone, Copy)]
+struct ReleaseActor {
+    gate: Actor,
+    stamp: Actor,
+}
+
+impl ReleaseActor {
+    const OWNER: Self = Self {
+        gate: Actor::Owner,
+        stamp: Actor::Owner,
+    };
+
+    fn current() -> Self {
+        Self::explained().0
     }
-    match mecha_core::closure::coding_agent_shell(|key| std::env::var_os(key)) {
-        Some(marker) => (
-            Actor::OwnerApproved,
-            Some(format!(
-                "this command inherited {marker} from a coding agent's shell"
-            )),
-        ),
-        None => reading,
+
+    fn explained() -> (Self, Option<String>) {
+        let (gate, why) = super::actor::acting_actor_explained();
+        if gate == Actor::Owner {
+            if let Some(marker) =
+                mecha_core::closure::coding_agent_shell(|key| std::env::var_os(key))
+            {
+                return (
+                    Self {
+                        gate,
+                        stamp: Actor::OwnerApproved,
+                    },
+                    Some(format!(
+                        "this command inherited {marker} from a coding agent's shell"
+                    )),
+                );
+            }
+        }
+        (Self { gate, stamp: gate }, why)
     }
 }
 
@@ -1367,12 +1397,12 @@ impl Surface {
     ///
     /// **The caller must hold the store lock**, because the pending check is
     /// [`claim_for_release`] and it has to happen inside that lock. `by` is
-    /// who is releasing ([`acting_actor`]), stamped on the resolved item.
+    /// read once, before the review or batch begins.
     async fn release(
         &self,
         store: &OutboxStore,
         item: &OutboxItem,
-        by: Actor,
+        by: ReleaseActor,
         held: Option<&Value>,
     ) -> Result<String> {
         self.release_checked(store, item, by, held, &[], None).await
@@ -1382,14 +1412,14 @@ impl Surface {
         &self,
         store: &OutboxStore,
         item: &OutboxItem,
-        by: Actor,
+        by: ReleaseActor,
         held: Option<&Value>,
         accepted: &[String],
         request: Option<(&mecha_core::work_brief::Request, &str)>,
     ) -> Result<String> {
         let item = &claim_for_release(store, item)?;
         anyhow::ensure!(
-            item.work_review().is_none() || by == Actor::Owner,
+            item.work_review().is_none() || by.gate == Actor::Owner,
             "Only the owner can release mail from a brief."
         );
         if let Some((row, account)) = request {
@@ -1421,7 +1451,7 @@ impl Surface {
             store.record_error(&item.id, reason)?;
             bail!("{reason}");
         }
-        let mut args = match release_args(item, by, held, tool.release_only_arg()) {
+        let mut args = match release_args(item, by.gate, held, tool.release_only_arg()) {
             Ok(args) => args,
             Err(why) => {
                 let msg = format!("`{}` {why}", item.tool);
@@ -1493,7 +1523,7 @@ impl Surface {
             "sent",
             None,
             kept,
-            by,
+            by.stamp,
             ctx.mail_receipt.and_then(|s| s.get().cloned()),
         )?;
         log_reply(store, &released, self.tools.config.outbox.dir.as_deref());
@@ -1599,7 +1629,7 @@ async fn release_request(
         .release_checked(
             store,
             &draft,
-            Actor::Owner,
+            ReleaseActor::OWNER,
             None,
             &[],
             Some((row, &item.thread.account)),
@@ -1957,7 +1987,7 @@ async fn send(
     store: &OutboxStore,
     selection: &Selection,
     yes: bool,
-    by: Actor,
+    by: ReleaseActor,
     held: Option<&Value>,
     accepted: &[String],
 ) -> Result<()> {
@@ -2092,7 +2122,7 @@ async fn review(
     global: &GlobalOpts,
     store: &OutboxStore,
     selection: &Selection,
-    by: Actor,
+    by: ReleaseActor,
 ) -> Result<()> {
     // Deliberately *not* holding the store lock across the loop: this waits on
     // a human, and `edit` shells out to `$EDITOR`. Each action takes the lock
@@ -2191,7 +2221,7 @@ async fn review(
                     break;
                 }
                 "e" | "edit" => {
-                    if let Err(e) = edit(store, &current.id, false, None, by) {
+                    if let Err(e) = edit(store, &current.id, false, None, by.stamp) {
                         eprintln!("{e:#}");
                     }
                     // Round again with what the edit produced, so the thing
@@ -2200,7 +2230,7 @@ async fn review(
                 }
                 "r" | "reject" => {
                     let _lock = store.lock()?;
-                    store.resolve(&current.id, "rejected", None, by)?;
+                    store.resolve(&current.id, "rejected", None, by.stamp)?;
                     rejected += 1;
                     println!("rejected; nothing was sent");
                     break;
@@ -2931,7 +2961,7 @@ mod tests {
         let _lock = store.lock()?;
         std::fs::write(&path, serde_json::to_vec(&draft)?)?;
         assert!(surface
-            .release(&store, &draft, Actor::Owner, None)
+            .release(&store, &draft, ReleaseActor::OWNER, None)
             .await
             .is_err());
         let mut different = draft.clone();
@@ -2939,17 +2969,17 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&different)?)?;
         let start = Some((&row, "mint"));
         assert!(surface
-            .release_checked(&store, &draft, Actor::Owner, None, &[], start)
+            .release_checked(&store, &draft, ReleaseActor::OWNER, None, &[], start)
             .await
             .is_err());
         assert!(got.lock().unwrap().is_empty());
         std::fs::write(&path, serde_json::to_vec(&draft)?)?;
         surface
-            .release_checked(&store, &draft, Actor::Owner, None, &[], start)
+            .release_checked(&store, &draft, ReleaseActor::OWNER, None, &[], start)
             .await?;
         assert_eq!(*got.lock().unwrap(), vec![args]);
         assert!(surface
-            .release_checked(&store, &draft, Actor::Owner, None, &[], start)
+            .release_checked(&store, &draft, ReleaseActor::OWNER, None, &[], start)
             .await
             .is_err());
         Ok(())
@@ -3230,7 +3260,7 @@ mod tests {
         edit["now"] = json!(true);
         let edited = store.update_args(&staged.id, edit, Actor::Owner).unwrap();
         let err = surface
-            .release(&store, &edited, Actor::Owner, None)
+            .release(&store, &edited, ReleaseActor::OWNER, None)
             .await
             .unwrap_err();
         assert!(err.to_string().starts_with("Blocked by policy:"));
@@ -3241,7 +3271,7 @@ mod tests {
             .update_args(&staged.id, staged.args.clone(), Actor::Owner)
             .unwrap();
         surface
-            .release(&store, &restored, Actor::Owner, None)
+            .release(&store, &restored, ReleaseActor::OWNER, None)
             .await
             .unwrap();
         assert_eq!(
@@ -3292,7 +3322,7 @@ mod tests {
         }));
         let _lock = store.lock().unwrap();
         surface
-            .release(&store, &staged, Actor::Owner, None)
+            .release(&store, &staged, ReleaseActor::OWNER, None)
             .await
             .unwrap();
         assert_eq!(
@@ -3393,14 +3423,14 @@ mod tests {
         let _lock = store.lock().unwrap();
         for item in [&as_written, &changed] {
             surface
-                .release(&store, item, Actor::Owner, None)
+                .release(&store, item, ReleaseActor::OWNER, None)
                 .await
                 .unwrap();
         }
         // A tool that is not there: the release fails before any send.
         let lost = stage("mail__mail_gone", json!({"thread_id": "t3"}));
         assert!(surface
-            .release(&store, &lost, Actor::Owner, None)
+            .release(&store, &lost, ReleaseActor::OWNER, None)
             .await
             .is_err());
 
@@ -3546,7 +3576,7 @@ mod tests {
             let _lock = store.lock().unwrap();
 
             let err = surface
-                .release(&store, &staged, Actor::Owner, None)
+                .release(&store, &staged, ReleaseActor::OWNER, None)
                 .await
                 .unwrap_err()
                 .to_string();
@@ -3649,7 +3679,17 @@ mod tests {
                 got: got.clone(),
             }));
             let _lock = store.lock().unwrap();
-            let result = surface.release(&store, &edited, by, pin).await;
+            let result = surface
+                .release(
+                    &store,
+                    &edited,
+                    ReleaseActor {
+                        gate: by,
+                        stamp: by,
+                    },
+                    pin,
+                )
+                .await;
             let after = store.item(&edited.id).unwrap();
             let got = got.lock().unwrap();
             if let Some(reason) = refusal {
@@ -3698,7 +3738,7 @@ mod tests {
         }));
         let _lock = store.lock().unwrap();
         let why = surface
-            .release(&store, &edited, Actor::Owner, None)
+            .release(&store, &edited, ReleaseActor::OWNER, None)
             .await
             .unwrap_err()
             .to_string();
@@ -3733,7 +3773,7 @@ mod tests {
         let _lock = store.lock().unwrap();
         let pin = held_list(r#"{"to":["sender@example.edu"]}"#).unwrap();
         surface
-            .release(&store, &staged, Actor::Owner, Some(&pin))
+            .release(&store, &staged, ReleaseActor::OWNER, Some(&pin))
             .await
             .unwrap();
         let sent = store.item(&staged.id).unwrap();
@@ -3780,7 +3820,7 @@ mod tests {
             }));
             let _lock = store.lock().unwrap();
             let released = surface
-                .release(&store, &staged, Actor::Owner, Some(&list))
+                .release(&store, &staged, ReleaseActor::OWNER, Some(&list))
                 .await;
             let after = store.item(&staged.id).unwrap();
             let got = got.lock().unwrap();
@@ -3831,7 +3871,7 @@ mod tests {
         }));
         let _lock = store.lock().unwrap();
         surface
-            .release(&store, &staged, Actor::Owner, None)
+            .release(&store, &staged, ReleaseActor::OWNER, None)
             .await
             .unwrap();
         assert_eq!(got.lock().unwrap()[0], json!({"thread_id": "t1"}));
@@ -3920,7 +3960,7 @@ mod tests {
         assert!(surface.ctx.outbox_release.is_none());
         let _lock = store.lock().unwrap();
         surface
-            .release(&store, &staged, Actor::Owner, None)
+            .release(&store, &staged, ReleaseActor::OWNER, None)
             .await
             .unwrap();
         let sent = tool.0.lock().unwrap().clone().expect("the send ran");
@@ -4065,7 +4105,7 @@ mod tests {
             .unwrap();
 
         let err = empty_surface()
-            .release(&store, &staged, Actor::Owner, None)
+            .release(&store, &staged, ReleaseActor::OWNER, None)
             .await
             .unwrap_err()
             .to_string();
