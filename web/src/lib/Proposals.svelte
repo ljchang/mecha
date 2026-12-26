@@ -61,9 +61,14 @@
   $effect(() => { if (!single) loadStores(); });
   // Re-runs whenever the chip selection changes; `store` is a prop so a deep
   // link (#review/rules) lands on the right store with no extra plumbing.
+  // Both are read through a derived value: a poll replaces the object a parent
+  // reads them from, and the same id again must not reload the open card. That
+  // threw away a reason being typed (12-26).
+  const from = $derived(store);
+  const only = $derived(single);
   $effect(() => {
-    store;
-    if (single) { untrack(() => open({ id: single })); return; }
+    from;
+    if (only) { const id = only; untrack(() => open({ id })); return; }
     reading = null;
     loadList();
   });
@@ -125,7 +130,7 @@
       // The child's own first line: an accept can *apply* something —
       // a merge — and what it did is the child's to say.
       const out = JSON.parse(text);
-      if (single) return ondecide();
+      if (single) return ondecide(out.said || (accepting ? 'Accepted.' : 'Rejected.'));
       toast = out.said || `${verb}ed`;
       setTimeout(() => (toast = null), 5000);
       error = null;
@@ -236,7 +241,7 @@
       {:else if reading.card}
         {#key reading.card.id}
           <WatchProposal card={reading.card} ondecide={(line) => {
-            if (single) return ondecide();
+            if (single) return ondecide(line);
             toast = line;
             setTimeout(() => (toast = null), 5000);
             back();
