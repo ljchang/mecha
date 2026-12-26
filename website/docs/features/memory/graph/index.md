@@ -147,7 +147,7 @@ and none of them is the privileged one:
   underneath.
 - **`/queues` in the TUI** — the graph's merge queue in the same list as every
   other store waiting on you. See [the unified queue](/docs/features/automation/queues).
-- **Review → Graph queue in [the web surface](/docs/features/interfaces/web)** — the same
+- **Review queues → Graph queue in [the web surface](/docs/features/interfaces/web)** — the same
   deck on a phone.
 - **The graph page itself**, which is the interesting one. Opening an entity
   shows every fact the graph holds about it, and a fact the graph has *served

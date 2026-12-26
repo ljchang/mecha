@@ -35,7 +35,8 @@ Further rows follow the same shape: follow-ups and scheduled jobs a
 conversation proposed, `run results`, image library candidates and mail
 rules. `run results` counts scheduled runs and woken follow-ups that
 finished in the past seven days and that you have not marked. It is the
-same count as the web app's Results list, where you mark them.
+count on Home’s **Job results** card. Open it to mark results read in
+**Tasks → Activity**.
 
 The `graph shadow` row is the graph's *surfaced-verdict* queue
 (review-on-use): extracted facts no longer wait in the candidate queue —

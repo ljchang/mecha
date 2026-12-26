@@ -1,5 +1,5 @@
 import { byMine } from './home-view.js';
-import { boardColumns, closed, running } from './task-view.js';
+import { boardColumns, closed, running, shortDay, waitOf } from './task-view.js';
 
 const FOLDS_KEY = 'mecha.task-folds.v1';
 
@@ -175,4 +175,19 @@ export function taskSummary(t, state, due, board) {
     t.now && 'Now', due, t.context,
     (board || !t.project_listed || closed(t) || t.parked_at) && t.project,
   ].filter(Boolean).join(' · ');
+}
+
+export const refreshProjects = (poll, last, now) => !poll || now - last >= 60_000;
+
+export function foldedState(task, state, questions, plan) {
+  if (state === 'needs') return questions?.some(q => q.kind === 'plan') ? 'Plan ready for you' : 'Stopped on your question';
+  if (state === 'working' && !plan?.earlier) {
+    const at = plan?.items?.findIndex(step => step.status === 'in_progress');
+    return 'mecha is working' + (at >= 0 ? `, step ${at + 1} of ${plan.items.length}` : '');
+  }
+  if (state === 'waiting') {
+    const wait = waitOf(task);
+    if (wait) return wait.line + (task.wait.since && !wait.line.includes(' since ') ? ' since ' + shortDay(task.wait.since) : '');
+  }
+  return null;
 }

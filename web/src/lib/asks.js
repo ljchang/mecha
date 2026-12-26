@@ -18,20 +18,31 @@ export function askGaps(list) {
 
 // Keep the server's order. Only a task id joins rows, never a shared title or chat.
 export const askKey = a => a.source + ':' + a.id;
-export function askGroups(items) {
-  const groups = new Map();
-  for (const a of items) {
-    const key = a.task ? 'task:' + a.task : askKey(a);
-    if (!groups.has(key)) groups.set(key, { key, task: a.task, name: a.name, rows: [] });
-    groups.get(key).rows.push(a);
+export const askCount = list => list && !list.gaps.length ? list.items.length : null;
+export const tasksById = items => new Map((items ?? []).map(t => [t.id, t]));
+
+// Retain only open editors. A partial answer can update a row but cannot
+// establish that a missing ask was resolved.
+export function retainedAsks(previous, list, opened) {
+  const keep = new Map();
+  if (!list || list.gaps.length) {
+    for (const a of previous) if (opened.has(askKey(a))) keep.set(askKey(a), a);
   }
-  return [...groups.values()];
+  for (const a of list?.items ?? []) if (opened.has(askKey(a))) keep.set(askKey(a), a);
+  return [...keep.values()];
 }
 
-export function needsLine(count, alerts, partial) {
-  const parts = [];
-  if (count) parts.push(`${count} thing${count === 1 ? '' : 's'} waiting on you`);
-  if (alerts) parts.push(`${alerts} run${alerts === 1 ? '' : 's'} to check`);
-  if (parts.length) return `${parts.join(' and ')}${partial ? ' in the records available' : ''}.`;
-  return partial ? 'Could not check everything that might need you.' : 'Nothing waits for you.';
+export function askHeading(ask, tasks) {
+  const q = ask.question;
+  const task = tasks.get(ask.task);
+  const kind = q?.kind === 'plan' ? 'Plan ready' : q ? 'Question' :
+    ({ draft: 'Draft to release', job: 'Schedule proposal', browse: 'Browse proposal',
+      'follow-up': 'Follow-up proposal' })[ask.source] ?? ask.kind;
+  // The warning belongs before outside words, even when the row is folded.
+  const question = q?.kind !== 'plan' && q?.tainted === false && q.question;
+  const title = question || task?.name || ask.name || ask.schedule || ask.handle || kind;
+  return {
+    title,
+    subtitle: [kind, ask.blocks === 'overdue' && 'Overdue', ask.schedule !== title && ask.schedule, task?.project].filter(Boolean).join(' · '),
+  };
 }

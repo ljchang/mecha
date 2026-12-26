@@ -1,9 +1,10 @@
 <script>
+  import { workView } from './work-tabs.js';
   import { draftCount } from './draft-count.svelte.js';
   import { features } from './features.svelte.js';
   import { VIEW_FEATURE, isShown, banner } from './features.js';
 
-  let { view = 'home', navigate } = $props();
+  let { view = 'home', navigate, needs } = $props();
 
   const items = [
     ['home', 'M4 11l8-7 8 7M6 10v10h12V10'],
@@ -12,9 +13,7 @@
     ['mail', 'M3 7l9 6 9-6M3 5h18v14H3z'],
     ['drafts', 'M4 5h10M4 5v15h15V10M10 14l1-4 8-8 3 3-8 8z'],
     ['graph', 'M5 7a2 2 0 104 0 2 2 0 10-4 0M15 17a2 2 0 104 0 2 2 0 10-4 0M15 5.5a2 2 0 104 0 2 2 0 10-4 0M8.7 8.2l5.4 7.4M9 6.7l4-0.5'],
-    ['review', 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5'],
     ['tasks', 'M4 6h2M4 12h2M4 18h2M9 6h11M9 12h11M9 18h11'],
-    ['autopilot', 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M16 8l-2.5 5.5L8 16l2.5-5.5z'],
     ['personas', 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20c.8-3.5 3.8-5.5 7.5-5.5s6.7 2 7.5 5.5'],
     ['library', 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01'],
     // A sawtooth roof and a stack: the instruments on the public surface.
@@ -25,22 +24,12 @@
   // unclickable, and an unready feature must stay one tap from its fix
   // (FEATURES-DESIGN.md §4.2 item 3). Unready and unknown keep their place
   // and a mark; Settings → Features lists everything, off included.
-  // One tab for tasks and review since 2026-12-01 (Work.svelte): while the
-  // board is on, `tasks` is that tab and lights for `#review/…` too. With the
-  // board off there is no To do, so Review keeps its own entry.
-  // With Mail off, Drafts takes its place and carries the same count.
   const mailOn = $derived(isShown(features.rows, 'mail'));
-  const boardOn = $derived(isShown(features.rows, VIEW_FEATURE.tasks));
-  // Both directions: with the board off, `#tasks/jobs` (Home's Questions
-  // card) still opens, and Review is the entry it belongs under.
-  const lit = (label) =>
-    view === label ||
-    (boardOn && label === 'tasks' && view === 'review') ||
-    (!boardOn && label === 'review' && view === 'tasks');
+  const lit = label => view === label || (label === 'tasks' && workView(view));
   const shown = $derived(
     items
-      .filter(([label]) => isShown(features.rows, VIEW_FEATURE[label]))
-      .filter(([label]) => !(boardOn && label === 'review') && !(mailOn && label === 'drafts'))
+      .filter(([label]) => label === 'tasks' || isShown(features.rows, VIEW_FEATURE[label]))
+      .filter(([label]) => !(mailOn && label === 'drafts'))
       .map(([label, d]) => [label, d, banner(features.rows, VIEW_FEATURE[label]) !== null]),
   );
   // Settings deliberately takes no slot here: it is chrome, and the shell
@@ -65,6 +54,9 @@
            says which, with its error line. -->
       {#if label === (mailOn ? 'mail' : 'drafts') && $draftCount}
         <span class="badge" aria-label={`${$draftCount} drafts waiting`}>{$draftCount}</span>
+      {/if}
+      {#if label === 'tasks' && needs}
+        <span class="badge" aria-label={`${needs} waiting on you`}>{needs}</span>
       {/if}
       <span>{label}</span>
     </button>

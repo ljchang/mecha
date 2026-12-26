@@ -186,7 +186,7 @@ mecha outbox
 
 Answer a parked question with `mecha questions answer`, or review a draft with
 `mecha outbox review`. In the browser, open **Mail → Drafts** or use
-**Drafts** on Home, even with Mail off. Questions are in **Review → Results**. See
+**Drafts** on Home, even with Mail off. Questions are in **Tasks → Needs you**. See
 [Workflows and Today](/docs/features/automation/workflows) to add commitments, reminders,
 and explicit completion checks.
 

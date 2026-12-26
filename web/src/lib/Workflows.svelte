@@ -2,11 +2,7 @@
   import { apiFetch as fetch } from './api.js';
   import { commitmentLine } from './commitment.js';
   import { workflowGroups } from './home-view.js';
-  // The workflows `workflow today` reports — follow-through the assistant is
-  // carrying — as Autopilot's Follow-ups view (`#autopilot/followups`). It
-  // lived on the home page until 2026-09-28, where a list of every open
-  // decision was what made home unusable, then on the task board
-  // (`#tasks/workflows`) until 2026-12-21; home shows one line that opens it.
+  // Keep follow-ups under Schedules. Listing every open decision crowded Home.
   //
   // Only workflows: the loose drafts and questions `workflow today` also
   // reports have their own places (Drafts, and this board's waiting
@@ -122,7 +118,7 @@
   article.urgent { border-left: 3px solid var(--hazard); }
   p { margin: 4px 0 0; font-size: 13px; color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-  button { font: inherit; font-size: 13px; color: var(--text); background: transparent; border: 1px solid var(--accent-900); border-radius: var(--radius-chip); min-height: 40px; padding: 8px 12px; cursor: pointer; }
+  button { font: inherit; font-size: 13px; color: var(--text); background: transparent; border: 1px solid var(--accent-900); border-radius: var(--radius-chip); min-height: 44px; padding: 8px 12px; cursor: pointer; }
   button:hover:not(:disabled) { border-color: var(--accent-700); }
   button:disabled { opacity: 0.5; cursor: wait; }
   .finished { margin-top: 18px; }

@@ -306,15 +306,12 @@ test('the open card alone shows a clean proposal and accepts changes', () => {
   assert.match(html, /<button(?![^>]*disabled)[^>]*>Approve, mecha decides the rest<\/button>/);
   assert.match(html, /Change the plan/);
   assert.doesNotMatch(html, />Approve<|Show plan/);
-  for (const review of [true, false]) {
-    const face = draw(parked, { questions: [proposal], open: false, review });
-    assert.doesNotMatch(face, /Count crates|Check lamps|Which gaskets|Approve plan|>Approve<|answer &amp; resume/);
-    if (review) assert.match(face, /A plan with 2 steps[\s\S]*Open task/);
-  }
+  const face = draw(parked, { questions: [proposal], open: false });
+  assert.doesNotMatch(face, /Count crates|Check lamps|Which gaskets|Approve plan|>Approve<|answer &amp; resume|Open task/);
 });
 
 const { default: AskRow } = await import('../src/lib/AskRow.svelte');
-test('the task and Autopilot share the warning, draft link and proposal review controls', () => {
+test('the task and Needs you share the warning, draft link and proposal review controls', () => {
   const asks = [
     { kind: 'approve', source: 'draft', id: 'box 1' },
     ...['job', 'browse', 'follow-up'].map(source => ({ kind: 'approve', source, id: 'box', tainted: false })),
@@ -497,7 +494,7 @@ test('the demo card hides the saved list even though the current run is clean', 
 test('step words appear only in What mecha wrote on an open card', () => {
   for (const board of [false, true]) {
     const face = draw(clean, { board, plan, open: false });
-    assert.match(face, /mecha is on it/);
+    assert.match(face, /mecha is working, step 2 of 3/);
     assert.doesNotMatch(face, /Pack the crates/);
     const html = draw(clean, { board, plan });
     assert.match(html, /Activity[\s\S]*3 steps: 1 done, 1 in progress, 1 to do[\s\S]*What mecha wrote[\s\S]*Pack the crates[\s\S]*Comment/);
@@ -553,11 +550,25 @@ test('the card shows a mail label above the muted generated name only', () => {
 });
 
 const { default: RunCard } = await import('../src/lib/RunCard.svelte');
-test('a delegated mail task keeps both lines in Autopilot', () => {
+test('Activity shows a mail title in the open detail and links the task by id', () => {
   const row = { kind: 'task', task: 'crates', state: 'done', questions: [],
     name: 'Mail on 2026-12-18', mail_title: 'Check the lamps' };
   const html = render(RunCard, { props: { row, now: 0 } }).body;
-  assert.match(html, /Check the lamps[\s\S]*Mail on 2026-12-18/);
+  assert.doesNotMatch(html, /Check the lamps|Open task/);
+  const task = { id: 'crates', project: 'Green lamps' };
+  const opened = render(RunCard, { props: { row, now: 0, open: true, task } }).body;
+  assert.match(opened, /Mail on 2026-12-18[\s\S]*Green lamps[\s\S]*Check the lamps[\s\S]*Open task/);
+});
+
+test('the result warning precedes the answer and the run keeps its drafts and earlier unread history', () => {
+  const row = { key: 'r', kind: 'trigger', name: 'lanterns', state: 'done', questions: [],
+    result: { id: 'r', unread: true }, taint: { untrusted: false } };
+  const result = { id: 'r', answer: 'Count the wicks', earlier: ['first'], taint: { untrusted: true },
+    drafts: [{ id: 'wax', status: 'pending', summary: 'Request more wax' }] };
+  const props = { row, result, now: 0 };
+  assert.doesNotMatch(render(RunCard, { props }).body, /Count the wicks|Mark read/);
+  const html = render(RunCard, { props: { ...props, open: true } }).body;
+  assert.match(html, /outside content[\s\S]*Count the wicks[\s\S]*Request more wax[\s\S]*1 earlier run unread[\s\S]*Drafts[\s\S]*Mark read/);
 });
 
 const lookup = { ...old, lane: 'mecha', shape: 'look-up', offer: 'mecha can look this up and say where it found the answer.' };

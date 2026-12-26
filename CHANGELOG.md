@@ -182,6 +182,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Tasks now includes List, Activity and Schedules. The badge counts open
+  asks. Review questions, plans and drafts in Needs you. Activity shows
+  run problems and unread answers. Find Pause all, system timers and
+  Follow-ups in Schedules. Existing links still work with the board off.
+
 - **Qwen4 writes a few percent faster.** Its draft model now samples its
   guesses the way the main model does, so more of them are kept. A router
   already running picks this up when it restarts.

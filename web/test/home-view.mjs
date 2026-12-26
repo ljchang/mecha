@@ -1,3 +1,4 @@
+import { workRoute } from '../src/lib/work-tabs.js';
 // The home page's pure half, and the doors it opens.
 //
 // `npm test` in web/. Home is counts, so the rules worth pinning are about
@@ -156,11 +157,13 @@ const board = read('Tasks.svelte');
 assert.match(board, /import \{[^}]*\bisActionable\b[^}]*\} from '\.\/home-view\.js'/, 'Tasks imports the shared predicate');
 assert.match(board, /\['actionable', isActionable,/, "the board's default view is filtered by isActionable");
 const views = [...board.matchAll(/^\s*\['(\w+)', (?:\(t\) =>|isActionable,)/gm)].map((m) => m[1]);
-views.push(board.match(/const JOBS = '(\w+)'/)[1]);
-assert.ok(['actionable', 'waiting', 'jobs'].every((v) => views.includes(v)), `Tasks views parsed as ${views}`);
+assert.ok(['actionable', 'waiting'].every((v) => views.includes(v)), `Tasks views parsed as ${views}`);
 const targets = [...read('Home.svelte').matchAll(/'tasks\/(\w+)'/g)].map((m) => m[1]);
 assert.ok(targets.length >= 1, 'home links into the board, so the loop below checks something');
-for (const t of targets) assert.ok(views.includes(t), `home links to tasks/${t}, which Tasks does not have (${views})`);
+for (const t of targets) {
+  if (t === 'jobs') assert.equal(workRoute('tasks', t).tab, 'activity');
+  else assert.ok(views.includes(t), `home links to tasks/${t}, which Tasks does not have (${views})`);
+}
 
 // Narrower than "home stays counts": home does read mail, tasks and today
 // in full to reduce each to a number. What this pins is that it does not

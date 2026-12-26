@@ -269,7 +269,7 @@
           link back to the chat it came from.
         {:else if store === 'proposedjobs'}
           Accepting makes it a job, switched on: it runs on its schedule, reads only, and holds
-          anything it would send in Drafts. Edit, pause or delete it in Autopilot → Schedules.
+          anything it would send in Drafts. Edit, pause or delete it in Tasks → Schedules.
         {:else if store === 'browses'}
           Accepting sends exactly this task to a new browser, signed in nowhere. The websites it
           visits can see these words. The answer goes back to the chat that asked.

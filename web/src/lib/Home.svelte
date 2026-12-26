@@ -75,9 +75,6 @@
   const health = $derived(healthLine(summary?.doctor));
   const resultLine = $derived(homeLine(results));
 
-  // The four places that are yours. `to` is where a tap lands; the question
-  // card lands on Autopilot, which is where a paused run's
-  // question is answered.
   // A backlog card whose count is unknown shows the backlog's own reason.
   const fromQueue = (label, to, sub) => {
     const c = queueCount(summary, cardQueue[label]);
@@ -89,7 +86,7 @@
     [
       isShown(features.rows, 'mail') && { label: 'Mail', to: 'mail', n: Array.isArray(needs) ? needs.length : needs, sub: fyi(mail) ? `need you · ${fyi(mail)} FYI` : 'need you' },
       fromQueue('Drafts', 'drafts', 'drafts to review'),
-      fromQueue('Questions', 'autopilot', 'a run waits on your answer'),
+      fromQueue('Questions', 'tasks', 'a run waits on your answer'),
       isShown(features.rows, 'tasks') && { label: 'Tasks', to: 'tasks', n: Array.isArray(open) ? open.length : open, sub: overdue ? `to do · ${overdue} overdue` : 'to do next', hot: overdue > 0 },
     ].filter(Boolean),
   );
@@ -153,7 +150,7 @@
   // you cannot have to be told apart before the tap, not after it.
   const queueTargets = {
     'outbox drafts': 'drafts',
-    'blocked questions': 'autopilot',
+    'blocked questions': 'tasks',
     'front-door requests': 'review/frontdoor',
     'graph candidates': 'review/graph',
     'graph shadow': 'review/graph',

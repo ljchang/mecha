@@ -561,7 +561,7 @@ first page loads, because the browser would bring in outside content.
 `[security] blocked_domains` and `allowed_domains` apply to it. `mecha eval`
 turns it off (`--no-browse`).
 
-While a browse runs, its row in the web chat and its card in Autopilot show
+While a browse runs, its row in the web chat and its card in Tasks → Activity show
 the page. You can pause it, take the controls and hand them back; a pause
 nobody returns to for 30 minutes ends the browse, and a scheduled job's own
 time limit still counts while you hold it. Do not sign in there: the
@@ -594,7 +594,7 @@ ledger and revocation remain available while disabled.
 
 `followups` defaults off. On, the web chat, its voice calls and the TUI offer
 `propose_follow_up`: a conversation can offer to check back on something
-later, and each offer waits in Review → Proposals → Follow-ups until you
+later, and each offer waits in Review queues → Proposals → Follow-ups until you
 accept it. `[tools] disabled = ["propose_follow_up"]` takes the tool away too.
 Switching it off stops new proposals only; ones already made stay in Review,
 and `mecha followups` still lists, accepts and rejects them.
@@ -602,8 +602,8 @@ and `mecha followups` still lists, accepts and rejects them.
 The same switch offers `propose_job`: a conversation can propose a scheduled
 job with a name, a description, a prompt and a schedule. Code mode adds an
 optional [check](/docs/features/automation/triggers#only-when-something-changes).
-Accept or edit a watch in web chat or Review → Proposals → Jobs.
-An accepted proposal becomes a read-only job in Autopilot → Schedules,
+Accept or edit a watch in web chat or Review queues → Proposals → Jobs.
+An accepted proposal becomes a read-only job in Tasks → Schedules,
 where you can edit it. `[tools] disabled = ["propose_job"]` takes this tool away and
 leaves follow-ups on. `mecha proposed-jobs` lists, shows, accepts and rejects
 them.

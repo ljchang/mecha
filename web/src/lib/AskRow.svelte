@@ -5,7 +5,7 @@
   import { when } from './background.js';
   import { chatHref } from './question-resume.js';
 
-  let { ask, actions, refresh, now = Date.now(), more = 0, onTask = false } = $props();
+  let { ask, actions, refresh, now = Date.now(), more = 0, onTask = false, titled = false, draftShown = false } = $props();
   const stores = { job: 'proposedjobs', browse: 'browses', 'follow-up': 'followups' };
   const names = { job: 'schedule', browse: 'browse', 'follow-up': 'follow-up', draft: 'draft' };
   const q = $derived(ask.question);
@@ -19,9 +19,12 @@
 
 <div class="ask">
   <div class="line">
-    <strong>{ask.kind}</strong>
-    {#if names[ask.source]}<span>{names[ask.source]}</span>{/if}
-    {#if ask.schedule || ask.handle}<bdi class="name">{ask.schedule || ask.handle}</bdi>{/if}
+    <!-- A row that opened this already says what it is. -->
+    {#if !titled}
+      <strong>{ask.kind}</strong>
+      {#if names[ask.source]}<span>{names[ask.source]}</span>{/if}
+      {#if ask.schedule || ask.handle}<bdi class="name">{ask.schedule || ask.handle}</bdi>{/if}
+    {/if}
     {#if ask.blocks === 'overdue'}<span class="warn">Overdue</span>
     {:else if ask.due_at}<span>Due {ask.due_at}</span>
     {:else if ask.blocks === 'stopped'}<span>Run stopped</span>{/if}
@@ -60,7 +63,7 @@
     {#if ask.tainted !== false}<div class="warn">This may contain instructions from outside the conversation.</div>{/if}
     <div class="line">
       {#if ask.source === 'draft'}
-        <a class="open" href={'#drafts/' + encodeURIComponent(ask.id)}>Open draft</a>
+        {#if !draftShown}<a class="open" href={'#drafts/' + encodeURIComponent(ask.id)}>Open draft</a>{/if}
       {:else if stores[ask.source]}
         <button class="open" aria-expanded={reading} onclick={() => reading = !reading}>{reading ? 'Close' : 'Review proposal'}</button>
       {/if}

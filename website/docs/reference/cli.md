@@ -1372,7 +1372,7 @@ when the proposing conversation had read content from outside.
 Scheduled jobs a conversation proposed with `propose_job`, waiting on your
 answer. A proposal is a name, a one-line description, a prompt and a
 schedule, optionally with a check. Acceptance creates the
-job, read-only and switched on, in Autopilot → Schedules.
+job, read-only and switched on, in Tasks → Schedules.
 
 ```bash
 mecha proposed-jobs list [--json] [--all]   # waiting on you (--all: decided too)
@@ -1393,7 +1393,7 @@ sample, or mecha cannot tell what it had read, the watch waits for you.
 An untried or edited address is sampled twice on acceptance. Matching
 readings set the baseline. A failure leaves the proposal pending. Accept
 refuses when a job of that name already exists. Edit or delete the job
-afterwards in Autopilot → Schedules or with `mecha trigger`.
+afterwards in Tasks → Schedules or with `mecha trigger`.
 
 ## `browses`
 
@@ -1418,7 +1418,7 @@ and idle. The tool is offered in the web chat wherever `browse` is, unless
 
 ## `asks`
 
-`mecha asks` lists the same open items as **Autopilot → Needs you**.
+`mecha asks` lists the same open items as **Tasks → Needs you**.
 It prints the command to open each item. Review and answer it through
 its original command or card. Asks for one task stay together.
 

@@ -200,7 +200,7 @@ for (const route of ROUTES) {
       await page.waitForFunction(() => document.querySelector('dialog.sheet').offsetHeight === visualViewport.height);
       const ok = await dialog.evaluate((sheet, height) => {
         const pane = sheet.querySelector('.fields');
-        const board = sheet.parentElement.querySelector('.scroll');
+        const board = sheet.closest('[data-work-scroll]');
         const before = board.scrollTop;
         pane.scrollTop = pane.scrollHeight;
         const notes = pane.querySelector('textarea').getBoundingClientRect();

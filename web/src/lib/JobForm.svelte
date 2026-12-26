@@ -239,7 +239,7 @@
     <p>It {permissionWords(job?.permission ?? 'read_only')}.</p>
     {#if conditional && address}<p>The job has only the check’s reads. It cannot fetch a page itself.</p>{:else if job?.tools?.length}<p>Limited to these tools (set in its file): {job.tools.join(', ')}.</p>{:else if !job?.tool_profile}<p>It has the tools a read-only chat has.</p>{/if}
     {#if job?.kept?.length}<p>Also set in its file, and kept as it is: {job.kept.join(' · ')}.</p>{/if}
-    <p>{noun === 'schedule' ? 'See what happened in Runs.' : 'What it comes back with lands in Review → Results.'}</p>
+    <p>See what happened in Activity.</p>
   </div>
 
   {#if error}<div class="err" role="alert">{error}</div>{/if}
@@ -261,9 +261,10 @@
   .bad { font-size: 12px; color: var(--hazard); line-height: 1.45; }
   .fromchat { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); border-left: 2px solid var(--accent-400); padding-left: 12px; }
   textarea, input[type='text'], input[type='time'], input[type='number'], select {
-    font: inherit; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); padding: 9px 10px; min-height: 40px; box-sizing: border-box;
+    font: inherit; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); padding: 9px 10px; min-height: 44px; box-sizing: border-box;
   }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  select { max-width: 100%; }
   textarea { resize: vertical; line-height: 1.5; width: 100%; }
   input[type='text'] { width: 100%; }
   input:disabled { color: var(--text-muted); }
@@ -271,14 +272,14 @@
   .when .cron { flex: 1; min-width: 220px; font-family: var(--mono); font-size: 13px; }
   .minute { width: 80px; }
   .at { font-size: 13px; color: var(--text-muted); }
-  .tz { display: flex; align-items: center; gap: 8px; }
+  .tz { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .tz input { max-width: 260px; font-family: var(--mono); font-size: 13px; }
-  .check { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.45; cursor: pointer; }
+  .check { display: flex; min-height: 44px; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.45; cursor: pointer; }
   .check input { margin-top: 3px; width: 18px; height: 18px; flex-shrink: 0; }
   .facts { display: flex; flex-direction: column; gap: 4px; border-left: 2px solid var(--accent-900); padding-left: 12px; }
   .facts p { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  button { font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius-chip); min-height: 40px; padding: 8px 12px; cursor: pointer; }
+  button { font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius-chip); min-height: 44px; padding: 8px 12px; cursor: pointer; }
   button.primary { color: var(--accent-400); border-color: var(--accent-400); }
   button:disabled { opacity: 0.5; cursor: default; }
   button.plain { border-color: transparent; background: none; }

@@ -44,7 +44,7 @@
   // a card, so a draft folded and opened again is not read again at once.
   // onwrite tells the page a write to this draft is about to be sent, so
   // a page that keeps a copy can drop it whatever the answer is.
-  let { detail, onchange, onhold, desk, live: threads, onwrite, onlater, footnote } = $props();
+  let { detail, onchange, onhold, desk, live: threads, onwrite, onlater, footnote, active = true, ask } = $props();
   const mailOn = $derived(isShown(features.rows, 'mail'));
   const wide = $derived(desk?.wide);
   const id = untrack(() => detail.id);
@@ -152,9 +152,14 @@
   // provider round-trip (review of #275).
   const LIVE_SETTLE_MS = 300;
   onMount(() => {
-    if (doc) readAsks().then(list => {
+    if (doc && ask) task = reviewTask([ask], id);
+    else if (doc) readAsks().then(list => {
       if (alive) task = reviewTask(list.items, id);
     }).catch(() => { /* A missing board cannot establish a task link. */ });
+    return () => { alive = false; };
+  });
+  $effect(() => {
+    if (!active) return;
     const settleTimer = setTimeout(() => checkLive(detail), LIVE_SETTLE_MS);
     // The open draft's "no new messages" is a claim about now; keep it one.
     // `shouldReread` (outbox-view.js) sets the cadence: a good read every two
@@ -163,7 +168,6 @@
       if (!document.hidden && mode === 'read') checkLive(detail);
     }, 30_000);
     return () => {
-      alive = false;
       clearInterval(timer);
       clearTimeout(settleTimer); // a reread must not fire for a page that is gone
     };

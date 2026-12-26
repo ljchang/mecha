@@ -1,64 +1,62 @@
-// Behaviour checks for the merged Tasks tab's routing (src/lib/work-tabs.js).
-//
-// `npm test` in web/. What is worth pinning: every link that existed before
-// the merge still lands somewhere sensible, including the old default.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { workTab, reviewChip, movedRoute, REVIEW_CHIPS, REVIEW_PANES, PROPOSAL_STORES, REVIEW_TASK_SUBS } from '../src/lib/work-tabs.js';
+import { workRoute, movedRoute, workView, REVIEW_CHIPS, REVIEW_PANES, PROPOSAL_STORES, reviewChip } from '../src/lib/work-tabs.js';
+import { bounceFor } from '../src/lib/features.js';
 
-let pass = 0;
-let fail = 0;
-const t = (name, cond) => {
-  if (cond) {
-    pass += 1;
-    console.log('  ok   ', name);
-  } else {
-    fail += 1;
-    console.log('  FAIL ', name);
-  }
+const route = (path, board = true, runs) => {
+  const [view, sub, item] = movedRoute(path).split('/');
+  assert.ok(workView(view));
+  return workRoute(view, sub, item, board, runs);
 };
-
-t('#tasks is To do', workTab('tasks', null) === 'todo');
-t('the board views are To do', ['actionable', 'scheduled', 'waiting', 'done'].every((s) => workTab('tasks', s) === 'todo'));
-t('#tasks/jobs is Review', workTab('tasks', 'jobs') === 'review');
-// The Jobs sub-tab is gone (2026-12-21). Every hash it had lands in Autopilot.
-t('#jobs lands on Schedules', movedRoute('jobs') === 'autopilot/schedules');
-t('#jobs/new opens the schedule form', movedRoute('jobs/new') === 'autopilot/schedules/new');
-t('any other #jobs/… lands on Schedules', movedRoute('jobs/xyz') === 'autopilot/schedules');
-t('Running now lands on Runs', movedRoute('tasks/background') === 'autopilot');
-t('Workflows lands on Follow-ups', movedRoute('tasks/workflows') === 'autopilot/followups');
-t('every other route is left alone', ['tasks', 'tasks/jobs', 'tasks/waiting', 'review/graph', 'autopilot', 'home', 'jobsx'].every((p) => movedRoute(p) === p));
-for (const sub of [null, 'xyz', 'workflows']) {
-  t(`#review${sub ? '/' + sub : ''} opens Review and lights Results`,
-    workTab('review', sub) === 'review' && reviewChip('review', sub) === REVIEW_CHIPS[0][1]);
+for (const path of ['tasks', 'tasks/working', 'tasks/done', 'tasks/waiting?whose=both', 'tasks/board', 'tasks/plan/q']) {
+  assert.equal(route(path).tab, 'list');
+  assert.equal(route(path, false).tab, 'activity');
+  assert.equal(bounceFor(new Map([['tasks', { shown: false }]]), 'tasks', path.split('/')[1]), null);
 }
-const work = fs.readFileSync(new URL('../src/lib/Work.svelte', import.meta.url), 'utf8');
-t('Drafts has left the Tasks tab', !work.includes('<Outbox') && !REVIEW_PANES.includes('outbox') && !REVIEW_CHIPS.some(([, path]) => path === 'review/outbox'));
-t('every other review pane is Review', ['graph', 'frontdoor', 'rules', 'entities', 'followups', 'proposedjobs', 'browses'].every((s) => workTab('review', s) === 'review'));
-t('a proposal store lights Proposals', reviewChip('review', 'rules') === 'review/rules' && reviewChip('review', 'entities') === 'review/rules' && reviewChip('review', 'followups') === 'review/rules' && reviewChip('review', 'proposedjobs') === 'review/rules');
-t('each chip lights itself', REVIEW_CHIPS.every(([, route]) => reviewChip(...route.split('/')) === route));
-t('every chip route lands on Review', REVIEW_CHIPS.every(([, route]) => workTab(...route.split('/')) === 'review'));
-
-// One list of Review's panes, read off Review.svelte so the two cannot drift.
-{
-  const src = fs.readFileSync(new URL('../src/lib/Review.svelte', import.meta.url), 'utf8');
-  const panes = JSON.parse(src.match(/const panes = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
-  t('REVIEW_PANES is Review.svelte\'s panes', JSON.stringify(panes) === JSON.stringify(REVIEW_PANES));
-  const own = JSON.parse(src.match(/const ownPanes = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
-  t('PROPOSAL_STORES is Review.svelte\'s proposal stores', JSON.stringify(panes.filter((p) => !own.includes(p))) === JSON.stringify(PROPOSAL_STORES));
+for (const path of ['autopilot', 'tasks/jobs', 'review', 'review/missing', 'tasks/background']) {
+  assert.equal(route(path).tab, 'activity');
 }
-
-{
-  const board = fs.readFileSync(new URL('../src/lib/Tasks.svelte', import.meta.url), 'utf8');
-  const sub = (c) => board.match(new RegExp(`const ${c} = '(\\w+)'`))[1];
-  t('REVIEW_TASK_SUBS is Tasks.svelte\'s own Review view', JSON.stringify([sub('JOBS')]) === JSON.stringify(REVIEW_TASK_SUBS));
-  t('the board has no view of its own left', !/const (WORKFLOWS|BACKGROUND) =/.test(board));
-  const app = fs.readFileSync(new URL('../src/App.svelte', import.meta.url), 'utf8');
-  const views = JSON.parse(app.match(/const views = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
-  t('every moved route lands on a view the app has', ['jobs', 'jobs/new', 'tasks/background', 'tasks/workflows'].every((p) => views.includes(movedRoute(p).split('/')[0])) && !views.includes('jobs'));
-  const pilot = fs.readFileSync(new URL('../src/lib/Autopilot.svelte', import.meta.url), 'utf8');
-  t('Autopilot has the views the moved routes name', ['schedules', 'followups'].every((s) => pilot.includes(`sub === '${s}'`)));
-  t('the Tasks tab offers no Jobs', !/>Jobs</.test(work));
+for (const path of ['jobs', 'jobs/new', 'jobs/other', 'autopilot/schedules/new', 'tasks/workflows', 'autopilot/followups']) {
+  assert.equal(route(path, false).tab, 'schedules');
 }
-
-console.log(`\n${pass} passed, ${fail} failed`);
-if (fail) process.exit(1);
+assert.equal(route('jobs/new').schedule, 'new');
+assert.equal(route('tasks/workflows').schedule, 'followups');
+assert.equal(route('tasks/jobs').results, true);
+const row = { key: 'task:r/a', session: 's/a', run_id: 'r/a' };
+const runs = { checks: [], running: [], waits: [], finished: [row], targets: new Map() };
+for (const path of ['autopilot/session/s%2Fa', 'autopilot/run/r%2Fa', 'autopilot/task%3Ar%2Fa']) {
+  assert.equal(route(path, true, runs).target, row.key);
+}
+runs.targets.set(row.key, 'question:q');
+for (const board of [true, false]) {
+  const bell = route('autopilot/task%3Ar%2Fa', board, runs);
+  assert.equal(bell.tab, board ? 'list' : 'activity');
+  assert.equal(bell.ask, 'question:q');
+}
+assert.equal(route('autopilot/session/s%2Fa', true, runs).tab, 'activity');
+assert.equal(route('tasks/plan/q').ask, 'question:q');
+assert.ok(!workView('mail'));
+const read = file => fs.readFileSync(new URL('../src/' + file, import.meta.url), 'utf8');
+const review = read('lib/Review.svelte');
+const array = name => JSON.parse(review.match(new RegExp('const ' + name + ' = (\\[[^\\]]*\\]);'))[1].replaceAll("'", '"'));
+assert.deepEqual(REVIEW_PANES, array('panes'));
+assert.deepEqual(PROPOSAL_STORES, REVIEW_PANES.filter(p => !array('ownPanes').includes(p)));
+for (const pane of REVIEW_PANES) {
+  assert.equal(route('review/' + pane).tab, 'review');
+  assert.equal(reviewChip(pane), PROPOSAL_STORES.includes(pane) ? 'review/rules' : 'review/' + pane);
+}
+assert.deepEqual(REVIEW_CHIPS.map(([name]) => name), ['Graph queue', 'Front door', 'Proposals']);
+const nav = read('lib/Nav.svelte');
+assert.doesNotMatch(nav, /\['(?:autopilot|review)', 'M/);
+assert.equal(nav.match(/\['tasks', 'M/g)?.length, 1);
+assert.equal(read('App.svelte').match(/<Work /g)?.length, 1);
+assert.equal(route('tasks/scheduled').status, 'scheduled');
+assert.equal(route('tasks/working').status, 'working');
+assert.equal(route('tasks/waiting?whose=both').status, undefined);
+assert.equal(route('tasks/working?order=due').status, 'working');
+const failed = { ...runs, gaps: ['questions'], targets: new Map() };
+const selected = route('autopilot/task%3Ar%2Fa', true, runs);
+assert.equal(workRoute('autopilot', 'task%3Ar%2Fa', null, true, failed, selected).ask, 'question:q');
+assert.equal(workRoute('autopilot', 'other', null, true, failed, selected).tab, 'activity');
+assert.equal(workRoute('autopilot', 'task%3Ar%2Fa', null, true, { ...failed, gaps: [] }, selected).tab, 'activity');
+console.log('Tasks routes ok');
