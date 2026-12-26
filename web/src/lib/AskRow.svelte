@@ -5,7 +5,7 @@
   import { when } from './background.js';
   import { chatHref } from './question-resume.js';
 
-  let { ask, actions, refresh, now = Date.now(), more = 0, onTask = false, titled = false, draftShown = false } = $props();
+  let { ask, actions, refresh, now = Date.now(), more = 0, onTask = false, titled = false, draftShown = false, ondecided } = $props();
   const stores = { job: 'proposedjobs', browse: 'browses', 'follow-up': 'followups' };
   const names = { job: 'schedule', browse: 'browse', 'follow-up': 'follow-up', draft: 'draft' };
   const q = $derived(ask.question);
@@ -71,7 +71,7 @@
     </div>
     {#if reading}
       <Proposals store={stores[ask.source]} single={ask.id} onclose={() => reading = false}
-        ondecide={() => { reading = false; refresh(); }} />
+        ondecide={(line) => { reading = false; ondecided?.(line); refresh(); }} />
     {/if}
   {/if}
 </div>

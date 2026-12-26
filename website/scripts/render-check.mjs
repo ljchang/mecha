@@ -223,6 +223,68 @@ for (const route of ROUTES) {
   await context.close();
 }
 
+// The page rereads what is waiting every few seconds. A schedule card being
+// rejected must keep its reason through that, then send it and say so in view.
+{
+  const context = await browser.newContext({viewport: {width: 390, height: 844}, hasTouch: true});
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  try {
+    await page.goto(`${base}#home`, {waitUntil: 'networkidle'});
+    await page.evaluate(() => {
+      const id = 'job-demo-watch';
+      const real = globalThis.fetch;
+      const edit = {name: 'tide-watch', description: 'Watch the tide table', watching: 'The tide table', address: '',
+        schedule: '0 * * * *', timezone: 'UTC', prompt: 'Say what changed.\n'.repeat(40), program: 'print(1)', tools: ['fs_read']};
+      window.reads = {asks: 0, card: 0, sent: null};
+      globalThis.fetch = async (url, init) => {
+        const answer = (body) => new Response(JSON.stringify(body), {headers: {'content-type': 'application/json'}});
+        const path = String(url).split('?')[0];
+        if (path === '/api/asks') {
+          window.reads.asks += 1;
+          return answer({gaps: [], items: window.reads.sent ? [] : [{source: 'job', id, kind: 'accept', name: 'tide-watch', schedule: 'tide-watch', tainted: false}]});
+        }
+        if (path === `/api/proposals/proposedjobs/${id}`) {
+          window.reads.card += 1;
+          return answer({id, text: 'tide-watch', pending: true, edit, reads: 'Files', reading: 'high at noon'});
+        }
+        if (path === `/api/proposals/proposedjobs/${id}/reject`) {
+          window.reads.sent = JSON.parse(init.body);
+          return answer({ok: true, said: 'Rejected tide-watch.'});
+        }
+        return real(url, init);
+      };
+      location.hash = '#tasks';
+    });
+    const row = page.locator('.needs article').filter({hasText: 'tide-watch'}).first();
+    await row.locator('.summary').tap();
+    await row.getByRole('button', {name: 'Review proposal', exact: true}).tap();
+    await row.getByRole('button', {name: 'Reject…', exact: true}).tap();
+    const reason = row.getByLabel('Reason for declining');
+    await reason.fill('Not needed');
+    const before = await page.evaluate(() => window.reads.asks);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForFunction((n) => window.reads.asks > n, before);
+    await page.waitForTimeout(300);
+    if (await reason.count() !== 1 || await reason.inputValue() !== 'Not needed') {
+      throw new Error('a refresh threw away the reason being typed');
+    }
+    if (await page.evaluate(() => window.reads.card) !== 1) throw new Error('a refresh reloaded the open card');
+    await row.getByRole('button', {name: 'Reject', exact: true}).tap();
+    const said = page.getByText('Rejected tide-watch.', {exact: true});
+    await said.waitFor();
+    await row.waitFor({state: 'detached'});
+    const box = await said.boundingBox();
+    if (!box || box.y < 0 || box.y > 700) throw new Error('the result of the reject is out of view');
+    const sent = await page.evaluate(() => window.reads.sent);
+    if (sent.reason !== 'Not needed' || sent.read !== true) throw new Error('the reject did not carry the reason');
+  } catch (e) {
+    failures.push(`reject a schedule: ${String(e.message).split('\n')[0]}`);
+  }
+  checked += 1;
+  await context.close();
+}
+
 // The interactive claim: the docs say a reader can send a message and watch a
 // turn run. A page that loads but whose scripted run never arrives would pass
 // every check above.
