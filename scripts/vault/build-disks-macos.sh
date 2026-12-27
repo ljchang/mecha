@@ -37,13 +37,8 @@ target=${CARGO_TARGET_DIR:-$root/target}
 work=$(mktemp -d)
 tag=mecha-vault-disks:$$
 trap 'rm -rf "$work"; "$container" image delete "$tag" >/dev/null 2>&1 || true' EXIT
-mkdir -p "$work/inside/src"
 cp "$root/mecha-vault/disk/Containerfile" "$work/"
-cp "$root/mecha-vault/disk/init.Cargo.toml" "$work/inside/Cargo.toml"
-cp "$root/mecha-vault/disk/init.Cargo.lock" "$work/inside/Cargo.lock"
-cp "$root/mecha-vault/disk/init.rs" "$work/inside/src/main.rs"
-cp "$root/mecha-core/src/browser/relay.rs" "$root/mecha-core/src/browser/inside.rs" \
-  "$root/mecha-vault/src/site/screen.rs" "$work/inside/src/"
+"$root/scripts/vault/lay-out-init.sh" "$work/inside"
 "$target/release/mecha-vault" browser-policy > "$work/policy.json"
 "$target/release/mecha-vault" window-files "$work/window"
 "$container" build -t "$tag" -f "$work/Containerfile" "$work"
