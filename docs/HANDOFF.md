@@ -48,7 +48,8 @@ start after 03:15 UTC; not checked since). Open work:
 #1277) in `9278ca410` on 2026-12-27, built with `memory-prototype`, with
 mecha-graph at schema 37. One part of step 9 is missing: a schedule
 cannot belong to a project. HISTORY has the entry. Everything below is in
-that build unless it says otherwise. Since #1267 the
+that build unless it says otherwise (*Environment as left* has what is on
+the machine). Since #1267 the
 Autopilot and Review pages are views of one Tasks page (List, Activity,
 Schedules); where this file says Autopilot or the Jobs tab, read Tasks.
 Open work:
@@ -119,7 +120,8 @@ Open work:
 - **A capture is read, and a look-up is offered** (#1178, #1271,
   `capture::read_shape`, `lane_of`, `offer`). `mecha tasks sweep`, every
   fifth minute (`CAPTURE_SWEEP_MINUTES`), reads unread names of any age, or
-  only the last week's when the Someday move failed.
+  only the last week's when the Someday move failed. Still not seen in a
+  browser: a look-up's offer and its Start.
   Open in it: a shape or lane cannot go back to unread; a graph that takes
   the fields and drops them fails every sweep with no trace, and the
   doctor does not say so.
@@ -3232,7 +3234,16 @@ binary is absent |
 
 ## Environment as left
 
-**2026-12-23, what is installed:** `mecha --version` reads `mecha 0.1.25
+**2026-12-27, what is installed:** `mecha --version` reads `mecha 0.1.25
+(git e6ef87d9a)`, installed that afternoon (UTC) with `--features
+memory-prototype`, minutes after `9278ca410`. The web bundle was built at
+`9278ca410` and no web file differs between the two; it was read through
+the 8443 door. `mecha-slack`, `mecha-triggers`, `mecha-drain` and
+`mecha-serve` were restarted. `deployed-local` is stale and names an
+older commit. The mail programs were not reinstalled or checked. This
+replaces the `mecha`, web and service lines below.
+
+**2026-12-23, what was installed then:** `mecha --version` read `mecha 0.1.25
 (git f55288728)`, installed at 17:34Z with `--features memory-prototype`;
 `mecha-mail` and its siblings were installed with it, `deployed-local`
 names the same commit, and the web bundle is a build of it, read through
