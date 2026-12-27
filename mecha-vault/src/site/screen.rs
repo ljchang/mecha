@@ -23,6 +23,8 @@
 //!   put on a key after it typed what the key had before. So a letter on
 //!   none is refused, with nothing typed.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 /// Where the extension asks which pages are the site's own. The wall's
@@ -106,6 +108,12 @@ pub const LETTERS: &str = "\
 #[cfg(target_os = "linux")]
 pub use imp::*;
 
+/// How long a browser that was asked to close has.
+pub const CLOSES: Duration = Duration::from_secs(8);
+/// And then what it leaves running. `window.rs` holds both under what the
+/// vault waits, which this file, built into a VM's first program, cannot see.
+pub const REST_CLOSES: Duration = Duration::from_secs(4);
+
 #[cfg(target_os = "linux")]
 mod imp {
     use std::hash::Hasher;
@@ -131,7 +139,7 @@ mod imp {
     use super::super::inside::{install_filter, probe_vm, relay_connection, Inside};
     use super::super::inside::{INSIDE_ENV, RELAY_PORT};
     use super::super::relay::Driver;
-    use super::{Ask, Said, Told, LETTERS, LIST_PORT, MOST_SAID, TOLD};
+    use super::{Ask, Said, Told, CLOSES, LETTERS, LIST_PORT, MOST_SAID, REST_CLOSES, TOLD};
 
     const SCREEN: &str = "/usr/bin/Xvfb";
     const DISPLAY: &str = "7";
@@ -144,15 +152,6 @@ mod imp {
     /// Between one way of asking it to and the next. Most have closed in a
     /// tenth of a second.
     const ASKS: Duration = Duration::from_secs(1);
-    /// How long a browser that was asked to close has.
-    const CLOSES: Duration = Duration::from_secs(8);
-    /// And then what it leaves running.
-    const REST_CLOSES: Duration = Duration::from_secs(4);
-    // The vault kills a wall that takes longer than this to end, and a Chrome
-    // that is killed loses the sign-in. The rest is for the wall's own end.
-    const _: () = assert!(
-        CLOSES.as_secs() + REST_CLOSES.as_secs() + 5 <= 2 * crate::site::END_LIMIT.as_secs()
-    );
     /// How far a page goes for one turn of a mouse's wheel, in its own pixels.
     const NOTCH: f64 = 53.0;
     const QUALITY: u8 = 70;
