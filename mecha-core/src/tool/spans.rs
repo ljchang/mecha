@@ -807,12 +807,28 @@ fn admitted(header: &str, trial: bool) -> Option<bool> {
     .then_some(true)
 }
 
+/// The owner switched notes off: nothing would read their vectors again or
+/// drop one, and the last read says nothing of now.
+fn drop_notes(index: &Path) -> Result<()> {
+    let mut conn = open(index)?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    tx.execute("DELETE FROM note_vectors", [])?;
+    tx.execute("DELETE FROM meta WHERE key = 'notes_readable'", [])?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// Forget a session: every passage the index holds from it, and the mark
 /// that it was read. Returns how many passages went. The index is a store
 /// that copies from transcripts, so the owner's "permanently delete"
 /// (`crate::forget`) has to reach it: a refresh would drop a gone session's
 /// passages too, but only when the next run that uses the index starts, and
 /// until then they would be found and handed over.
+///
+/// Every work note's vector goes with it. They are kept by digest alone, so
+/// none can be told to be this session's, and a vector of forgotten words is
+/// something left of them (review of #1272). The next refresh makes the
+/// others again.
 pub fn forget(home: &Path, session: &str) -> Result<usize> {
     let index = dir_in(home);
     if !index.join("index.db").exists() {
@@ -822,6 +838,7 @@ pub fn forget(home: &Path, session: &str) -> Result<usize> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let gone = tx.execute("DELETE FROM spans WHERE session = ?1", [session])?;
     tx.execute("DELETE FROM sessions WHERE session = ?1", [session])?;
+    tx.execute("DELETE FROM note_vectors", [])?;
     tx.commit()?;
     Ok(gone)
 }
@@ -1524,6 +1541,12 @@ impl Spans {
             }
         }
         let source = self.notes.lock().expect("note source").clone();
+        // The door's index only: a one-shot run brings the same file up to
+        // date and is never given notes, whatever the switches say.
+        if source.is_none() && self.web {
+            let index = self.index.clone();
+            tokio::task::spawn_blocking(move || drop_notes(&index)).await??;
+        }
         let index = self.index.clone();
         let notes = tokio::task::spawn_blocking(move || {
             let work = read_notes(&index, &source?)?;
@@ -3642,6 +3665,32 @@ mod tests {
         index.embedder = Embedder::new(&embeddings_padded(4).await).unwrap();
         index.refresh().await.unwrap();
         assert_eq!(read(), (1, 48));
+        let held = || {
+            open(&dir_in(&home))
+                .unwrap()
+                .query_row("SELECT count(*) FROM note_vectors", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        // A one-shot run on the same file has no notes and takes none away.
+        let run = Spans::new(
+            dir_in(&home),
+            home.join("sessions"),
+            home.join("sessions/now.jsonl"),
+            Embedder::new(&embeddings_padded(4).await).unwrap(),
+        );
+        run.refresh().await.unwrap();
+        assert_eq!(held(), 1);
+        // Forgetting any session leaves no note's vector behind.
+        forget(&home, "unique-session").unwrap();
+        assert_eq!(held(), 0);
+        index.refresh().await.unwrap();
+        assert_eq!(held(), 1);
+        index.set_notes(None);
+        index.refresh().await.unwrap();
+        assert_eq!(held(), 0);
+        assert_eq!(standing(&home).unwrap().unwrap().notes_readable, None);
     }
 
     #[tokio::test]

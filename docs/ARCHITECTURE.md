@@ -15465,13 +15465,19 @@ for the whole door (`serve::chat::Recall`).
   another refresh. Only a quarantined entry may use an outside label.
   The plaintext index caches a vector keyed by the digest of the topic
   name, summary and entry text. Refresh drops obsolete vectors, clears
-  both kinds on a width change and embeds missing texts. A search skips
+  both kinds on a width change and embeds missing texts. Forgetting
+  any session drops every note vector, since a digest names no session, and
+  the next refresh makes the rest again; switching notes off drops them too. A search skips
   entries without vectors. An unreadable fold leaves passages available,
   logs a warning and shows up on the `work_notes` row.
   `memory_session::current_notes` keeps the last read while the store, its
   key and identity and the marks ledger are untouched, and never while a
   journal is there: one open and scan took 0.65 s on the owner's home, and
   a turn can make five searches.
+- **Two lists say what is history.** `quotable` decides whose passages are
+  indexed, and `work_notes::eligible` whose sessions are noted, which adds
+  terminal chats and board tasks. A chat can so be handed a note from a
+  session whose passages it would not be. The entry's origin still governs it.
 - **Notes and passages share two places.** Rank notes first, omit passages
   from their sessions and show each body once. Count uncommon words over
   the union of conversations. A note's label helps match it but cannot
