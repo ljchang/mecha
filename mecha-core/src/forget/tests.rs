@@ -1468,3 +1468,16 @@ fn a_memory_store_that_cannot_be_opened_is_never_read_as_empty() {
         );
     }
 }
+
+/// The outbox, the learned rules and the forecasts take these same files
+/// without waiting, so a forget that is over must not read as one under way.
+#[test]
+fn a_finished_forget_frees_its_store_while_a_copy_of_its_descriptor_lives() {
+    let dir = crate::testdir::TestDir::new("forget-lock");
+    let held = lock_store(&dir).unwrap();
+    let _copy = held.try_clone().unwrap();
+    let other = std::fs::File::open(dir.join(".lock")).unwrap();
+    assert!(other.try_lock().is_err());
+    drop(held);
+    other.try_lock().unwrap();
+}

@@ -805,3 +805,15 @@ async fn task_host_historical_workspace_comparison_does_not_admit_foreign_config
     );
     Ok(())
 }
+
+#[test]
+fn a_released_chat_is_free_while_a_copy_of_its_descriptor_lives() -> Result<()> {
+    let f = Fixture::new()?;
+    let memory = f.memory()?;
+    let lease = Lease::acquire(&memory.authority, &f.session.meta.id)?;
+    let _copy = lease.file.try_clone()?;
+    assert!(Lease::acquire(&memory.authority, &f.session.meta.id).is_err());
+    drop(lease);
+    Lease::acquire(&memory.authority, &f.session.meta.id)?;
+    Ok(())
+}

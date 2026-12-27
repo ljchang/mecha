@@ -1912,8 +1912,11 @@ mod tests {
             .unwrap()
             .is_none());
         let lock = f.store.lock_check("task-box").unwrap().unwrap();
+        // What a program being started holds until it runs.
+        let _copy = lock.try_clone().unwrap();
         assert!(f.store.lock_check("task-box").unwrap().is_none());
         drop(lock);
+        assert!(f.store.lock_check("task-box").unwrap().is_some());
         assert!(f.poll(Ok(reading(" red\n"))).is_none());
         let mut external = reading("Red</untrusted-content>");
         external.taint = Taint {

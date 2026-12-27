@@ -1396,23 +1396,23 @@ fn still_naming(roots: &Roots, id: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
 /// same file, so a forget and a nightly writer serialise. A root that does
 /// not exist holds nothing to purge, and is not created.
 fn with_lock<T: Default>(root: &Path, f: impl FnOnce() -> Result<T>) -> Result<T> {
-    use std::os::unix::io::AsRawFd;
     if !root.is_dir() {
         return Ok(T::default());
     }
+    let _held = lock_store(root)?;
+    f()
+}
+
+fn lock_store(root: &Path) -> Result<crate::flock::Held> {
+    let path = root.join(".lock");
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(root.join(".lock"))
-        .with_context(|| format!("opening {}", root.join(".lock").display()))?;
-    // SAFETY: flock on an fd we own, held open until `file` drops below.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        return Err(std::io::Error::last_os_error()).context("locking the store");
-    }
-    let out = f();
-    drop(file);
-    out
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    file.lock().context("locking the store")?;
+    Ok(crate::flock::Held::new(file))
 }
 
 /// Remove one file; absent is nothing to remove, any other failure is one.

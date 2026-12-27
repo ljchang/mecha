@@ -1430,7 +1430,7 @@ pub struct LearningStore {
 /// Holds the store's writer lock for as long as it lives. See
 /// [`LearningStore::lock`].
 pub struct StoreLock {
-    _file: std::fs::File,
+    _file: crate::flock::Held,
 }
 
 impl LearningStore {
@@ -2188,7 +2188,9 @@ impl LearningStore {
         let op = libc::LOCK_EX | if block { 0 } else { libc::LOCK_NB };
         // SAFETY: flock on an fd we own, held open by the returned guard.
         if unsafe { libc::flock(file.as_raw_fd(), op) } == 0 {
-            return Ok(Some(StoreLock { _file: file }));
+            return Ok(Some(StoreLock {
+                _file: crate::flock::Held::new(file),
+            }));
         }
         let err = std::io::Error::last_os_error();
         if !block && err.raw_os_error() == Some(libc::EWOULDBLOCK) {
@@ -6119,6 +6121,8 @@ mod tests {
     fn the_writer_lock_excludes_a_second_pass_until_dropped() {
         let store = temp_store();
         let held = store.lock().unwrap();
+        // What a program being started holds until it runs.
+        let _copy = held._file.try_clone().unwrap();
         // flock is per open-file-description, so a second open contends even
         // within one process — which is also exactly the reflect-vs-reflect
         // case, since each detached pass is its own process.

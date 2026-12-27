@@ -336,7 +336,7 @@ pub fn record(
 /// on: the staging path must not hang on a `forget` rewrite (review of
 /// #401). A lock still held after a short while is an error, which the
 /// staging logs and the readout counts as an unforecast draft.
-fn lock(dir: &Path) -> Result<std::fs::File> {
+fn lock(dir: &Path) -> Result<crate::flock::Held> {
     use std::os::unix::io::AsRawFd;
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -347,7 +347,7 @@ fn lock(dir: &Path) -> Result<std::fs::File> {
     for _ in 0..20 {
         // SAFETY: flock on an fd we own, held open until `file` drops.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(file);
+            return Ok(crate::flock::Held::new(file));
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

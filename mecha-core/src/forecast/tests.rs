@@ -11,6 +11,16 @@ fn root(tag: &str) -> PathBuf {
 
 const DAY: i64 = 24;
 
+#[test]
+fn a_released_ledger_is_free_while_a_copy_of_its_descriptor_lives() {
+    let dir = crate::testdir::TestDir::new("forecast-lock");
+    let held = lock(&dir).unwrap();
+    let _copy = held.try_clone().unwrap();
+    assert!(lock(&dir).is_err());
+    drop(held);
+    let _again = lock(&dir).unwrap();
+}
+
 fn hours(h: i64) -> chrono::Duration {
     chrono::Duration::hours(h)
 }

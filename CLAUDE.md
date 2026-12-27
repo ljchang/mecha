@@ -254,6 +254,8 @@ hold.rs      which runs hold a router's model, and a switch waiting on them —
 frontdoor.rs inbound requests from strangers, and the quarantine over them
 instrument.rs a factory manifest's home half: a booking's hours read and set in place,
              by the owner's page only — no verb, no tool
+flock.rs     a file lock that ends when its holder lets go, whoever has a copy of the
+             descriptor; not for one handed to a child on purpose
 form_draft.rs a form's draft beside what is served; Publish is a push, never a write in place
 goal.rs      what a run is for: charter, board task, or setpoint, by reference
 charter.rs   the owner's standing priorities, ranked by file order — the owner
