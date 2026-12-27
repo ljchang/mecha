@@ -7330,7 +7330,7 @@ run can see the shape. A saved lane survives the reading. Checklist items
 are not read, here or by the sweep, including the recheck before saving.
 For other captures, the scheduler's tick starts `tasks sweep`
 every fifth minute (`CAPTURE_SWEEP_MINUTES`)
-and never while schedules are paused. The three calls go to shapes first,
+and never while schedules are paused. The three readings go to shapes first,
 then project readings, newest first in each pass. The reader asks nothing
 of a model when the graph's rows carry no `shape` field at all.
 
@@ -7347,14 +7347,20 @@ The log names the harness.
 
 **A project reading cannot authorize work** (W24). Under the same
 `capture.lock` and seat, `capture::read_project` sees only the quoted task
-name and numbered names of active projects that are not checklists. A
-single in-range number selects an existing id. A list item sees only
-checklists and gets an offer, since a task filed on one loses its Start. The owner's tap uses the usual filing route. Skip generated mail
-names and any task with a parent or **any** project event, including a
-clear. Before saving a match, compare the choices, the owner's log count,
-the absence of project events and the whole row. The activity stamp
-covers edits the log omits. The graph has no conditional project write,
-so a change after this check can still race the update.
+name and numbered names of active projects that are not checklists. A single
+in-range number selects an existing id, and it must be the same project when
+the list is asked again in reverse. Asked once, the model filed 42 of 90
+vague names like "Buy paint"; asked twice in stricter words, 7, for 86 of 90
+clear ones filed instead of 88 (made-up names, qwen4-35b, 2026-12-27). Those
+stricter words also turned milk away from Groceries, so a list item is asked
+in looser ones. A list item sees only checklists and gets an offer, since a
+task filed on one loses its Start. The owner's tap uses the usual filing
+route. Skip generated mail names and any task with a parent or **any**
+project event, including a clear. Before saving a match, compare the
+choices, the owner's log count, the absence of project events and the whole
+row. The activity stamp covers edits the log omits. The graph has no
+conditional project write, so a change after this check can still race the
+update.
 
 A changed parent and its event both count as activity in the graph.
 Parking first keeps an idle task from getting another sixty days.

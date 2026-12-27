@@ -297,7 +297,17 @@ esac"#,
                         json!([{"task":"t","kind":"notes","actor":"owner","to":"changed"}]);
                     fs::write(home.join("board.json"), data.to_string())?;
                 }
-                self.0
+                match self.0 {
+                    // The place Lamp has in this order of the list.
+                    "1" => text
+                        .split(". \"Lamp\"")
+                        .next()
+                        .unwrap()
+                        .rsplit('\n')
+                        .next()
+                        .unwrap(),
+                    other => other,
+                }
             };
             Ok(CompletionResponse {
                 stop_reason: StopReason::EndTurn,
