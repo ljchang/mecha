@@ -383,13 +383,30 @@ async fn place_project<'a>(
     let request = crate::quarantine::QuarantinedPass::new(model, crate::provider::LOCAL_MAX_TOKENS)
         .system(frame)
         .no_thinking()
+        // Left to itself the model often explains before it answers, and a
+        // clear match is then read as none.
+        .response_schema(provider.structured_output().then(|| {
+            let mut places: Vec<_> = (1..=projects.len()).map(|n| n.to_string()).collect();
+            places.push("none".into());
+            serde_json::json!({
+                "type": "object",
+                "properties": {"project": {"type": "string", "enum": places}},
+                "required": ["project"],
+                "additionalProperties": false,
+            })
+        }))
         .ask(question);
     let response = provider.complete(&request, None).await?;
     if response.stop_reason != crate::message::StopReason::EndTurn {
         return Ok(None);
     }
     let text = response.message.text();
-    let answer = text.trim();
+    let form = serde_json::from_str::<serde_json::Value>(&text).ok();
+    let answer = form
+        .as_ref()
+        .and_then(|v| v["project"].as_str())
+        .unwrap_or(&text)
+        .trim();
     // "2." is how some templates end a sentence, and as good as "2".
     let answer = answer.strip_suffix('.').unwrap_or(answer);
     Ok(answer

@@ -1302,7 +1302,6 @@ async fn read_tasks(
     rows.retain(|row| {
         open_task(row)
                 && row["project_layout"] != "checklist"
-                && row["parked_at"].is_null()
                 // Even a graph that lost the reading must never send a
                 // generated mail name to the model. Old names still qualify.
                 && !mail_name(row).is_some_and(capture::is_harness_mail_name)

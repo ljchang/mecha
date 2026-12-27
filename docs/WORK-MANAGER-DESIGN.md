@@ -785,8 +785,8 @@ wire format, so an unknown word loads as unknown. It cannot be rebuilt
 afterwards, which is why it was the first thing built. **It is the
 graph's `task_event` log**, with the actor and surface mecha stamps on
 a task's creation and on an update that carries a status
-(`closure::LogWords`, `tasks::stamp`; an edit with no status is neither
-stamped nor logged until its own step, §13 step 1;
+(`closure::LogWords`, `tasks::stamp`; other edits joined it in their own
+steps, §13;
 `ARCHITECTURE.md`, "Every task change carries who and where"). It is not
 a second file beside `closures.jsonl`, which keeps only the moves across
 the open and closed line.

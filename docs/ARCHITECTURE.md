@@ -7349,19 +7349,22 @@ The log names the harness.
 `capture.lock` and seat, `capture::read_project` sees only the quoted task
 name and numbered names of active projects that are not checklists. A single
 in-range number selects an existing id, and it must be the same project when
-the list is asked again in reverse. Asked once, the model filed 42 of 90
-vague names like "Buy paint"; asked twice in stricter words, 7, for 86 of 90
-clear ones filed instead of 88 (made-up names, qwen4-35b, 2026-12-27). Those
-stricter words also turned milk away from Groceries, so a list item is asked
-in looser ones. A list item sees the checklists first and gets an offer, since a
-task filed on one loses its Start. One that fits no checklist is then read
-like any other name: planks for a shed are bought for the shed. The owner's tap uses the usual filing
-route. Skip generated mail names and any task with a parent or **any**
-project event, including a clear. Before saving a match, compare the
-choices, the owner's log count, the absence of project events and the whole
-row. The activity stamp covers edits the log omits. The graph has no
-conditional project write, so a change after this check can still race the
-update.
+the list is asked again in reverse. The reply is held to a schema: left
+free, the model explains itself first, and with one project on offer 15 of
+24 clear names were read as no match. Of names made up for five projects, 29
+of 30 clear ones are filed and 4 of 30 vague ones like "Buy paint"; asked
+once and freely in looser words it filed 42 of 90 vague ones (qwen4-35b,
+2026-12-27). A reading is two calls, or four for a list item that fits no
+checklist. Those stricter words also turned milk away from Groceries, so a
+list item is asked in looser ones. A list item sees the checklists first and
+gets an offer, since a task filed on one loses its Start. One that fits no
+checklist is then read like any other name: planks for a shed are bought for
+the shed. The owner's tap uses the usual filing route. Skip generated mail
+names and any task with a parent or **any** project event, including a
+clear. Before saving a match, compare the choices, the owner's log count,
+the absence of project events and the row. The activity stamp covers
+edits the log omits. The graph has no conditional project write, so a change
+after this check can still race the update.
 
 A changed parent and its event both count as activity in the graph.
 Parking first keeps an idle task from getting another sixty days.
@@ -9231,11 +9234,11 @@ name fails on every start rather than only on the runs that needed it.
 
 ### Every task change carries who and where
 
-The graph logs creation, status moves, changes to shape, lane and `now`, and the fact
-that notes changed. Its `task_event` rows (mecha-graph's `gtd::TaskEvent`)
+The graph logs creation, status moves, changes to shape, lane, project and `now`,
+moves to and from Someday, and the fact that notes changed. Its `task_event` rows (mecha-graph's `gtd::TaskEvent`)
 keep the time spent in each status and never contain the note text.
 On each `kg_task_create` and each `kg_task_update` that sets status,
-shape, lane, notes or now, `tasks::stamp` adds two words for who made the change
+shape, lane, project, notes or now, `tasks::stamp` adds two words for who made the change
 and through which door (`closure::LogWords`).
 
 - **The words are closed and are never a name.** The graph stores what
