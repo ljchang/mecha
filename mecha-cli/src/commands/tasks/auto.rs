@@ -1,7 +1,8 @@
 //! A sweep can spend one attempt. Even a spawn failure spends it.
 use super::*;
+use crate::commands::someday::Holds;
 use mecha_core::tool::{Registry, Tool, ToolCtx};
-use mecha_core::{asks, capture::auto::AutoStarts, trigger::TriggerStore, work::mecha_home};
+use mecha_core::{capture::auto::AutoStarts, trigger::TriggerStore, work::mecha_home};
 use std::{fs::File, io::Write, path::PathBuf, sync::Arc};
 
 pub(super) fn show(shape: Option<String>, state: Option<String>) -> Result<()> {
@@ -19,32 +20,46 @@ pub(super) fn show(shape: Option<String>, state: Option<String>) -> Result<()> {
     Ok(())
 }
 
-/// The card's ordinary offer. Reply owed has its own Start, always manual.
-fn eligible(settings: &AutoStarts, row: &Value) -> bool {
+/// The card's ordinary offer. Reply owed has its own Start, always manual,
+/// and a task put off to a later day waits for that day.
+fn eligible(settings: &AutoStarts, board: &Value, row: &Value) -> bool {
     row["reply_owed"].is_null()
         && offer_for(row).is_some()
+        && !put_off(board, row)
         && row["shape"]
             .as_str()
             .and_then(|s| settings.since(s))
             .is_some()
 }
 
-fn holds(board: &Value) -> Result<std::collections::HashSet<String>> {
-    let asks = asks::Listing::read(asks::outbox_root(), None).ordered(asks::Board::Read(board));
-    anyhow::ensure!(
-        asks.gaps.is_empty(),
-        "Could not check everything waiting on you. No task started."
-    );
-    let mut held: std::collections::HashSet<_> =
-        asks.items.into_iter().filter_map(|a| a.task).collect();
-    if let Some(store) = TriageStore::open_existing_default() {
-        for r in store.list()?.iter().filter(|r| r.needs_reply_check()) {
-            if let Some(id) = r.reply_task_id() {
-                held.insert(id.to_owned());
-            }
+/// The board says what today is. A day that cannot be read is still ahead.
+fn put_off(board: &Value, row: &Value) -> bool {
+    let day = |v: &Value| v.as_str()?.get(..10)?.parse::<chrono::NaiveDate>().ok();
+    !row["defer_until"].is_null()
+        && match (day(&row["defer_until"]), day(&board["today"])) {
+            (Some(until), Some(today)) => until > today,
+            _ => true,
         }
-    }
-    Ok(held)
+}
+
+/// Whether every word the run would be opened with is the owner's, or the
+/// harness's. A model can create a task or write its notes after reading a
+/// stranger's text, and the owner's tap on Start is what reviews that
+/// (`WORK-MANAGER-DESIGN.md` §4). With no tap, the graph's log must name the
+/// owner. A task from before the log has no line, so it is offered only.
+fn words_are_the_owners(row: &Value) -> Result<bool> {
+    let id = row["id"].as_str().context("Missing task id")?;
+    let log = crate::commands::review::graph_json(&["task-log", "--json", "--", id])?;
+    let log = log
+        .as_array()
+        .context("The graph's log of the task could not be read.")?;
+    let by_owner = |e: &Value| e["task_id"] == id && e["actor"] == "owner";
+    let of = |kind: &str| log.iter().filter(|e| e["kind"] == kind).collect::<Vec<_>>();
+    let (created, notes) = (of("created"), of("notes"));
+    let named = mail_name(row).is_some_and(capture::is_harness_mail_name)
+        || (!created.is_empty() && created.into_iter().all(by_owner));
+    let noted = notes.into_iter().all(by_owner);
+    Ok(named && noted)
 }
 
 fn attempt(task: &str) -> Result<PathBuf> {
@@ -66,33 +81,29 @@ pub(super) async fn start_one(
         .as_array()
         .context("The board did not return a task list.")?;
 
-    let mut candidates: Vec<_> = rows.iter().filter(|r| eligible(&settings, r)).collect();
+    let mut candidates: Vec<_> = rows
+        .iter()
+        .filter(|r| eligible(&settings, &board, r))
+        .collect();
     if candidates.is_empty() {
         return Ok(());
     }
     candidates.sort_by_key(|r| created(r).unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC));
-    let held = holds(&board)?;
+    let holds = Holds::read(&board)?;
     let seats = permits()?;
     let pool = seats.read_live()?;
     if pool.live.len() + pool.unreadable >= seats.capacity() {
         return Ok(());
     }
-    let briefs = mecha_core::work_brief::Store::in_home(&mecha_home()?);
-    let mail = TriageStore::open_existing_default();
     for row in candidates {
         let Some(id) = row["id"].as_str() else {
             continue;
         };
         if !is_bare_path_component(id)
             || id.starts_with('-')
-            || held.contains(id)
-            || mail
-                .as_ref()
-                .map(|s| s.for_task(row))
-                .transpose()?
-                .flatten()
-                .is_some()
-            || briefs.for_task(id)?.is_some()
+            || holds.settling(row)
+            || attempt(id)?.try_exists()?
+            || !words_are_the_owners(row)?
         {
             continue;
         }
@@ -143,10 +154,11 @@ pub(super) fn claim(id: &str, token: &str) -> Result<bool> {
     Ok(settings.any_enabled() && TriggerStore::paused_default().is_none())
 }
 
-pub(super) fn allowed(board: &Value, row: &Value, id: &str) -> Result<bool> {
-    Ok(!holds(board)?.contains(id)
-        && eligible(&AutoStarts::read(&mecha_home()?)?, row)
-        && TriggerStore::paused_default().is_none())
+pub(super) fn allowed(board: &Value, row: &Value) -> Result<bool> {
+    Ok(eligible(&AutoStarts::read(&mecha_home()?)?, board, row)
+        && TriggerStore::paused_default().is_none()
+        && !Holds::read(board)?.settling(row)
+        && words_are_the_owners(row)?)
 }
 
 // Setup can take seconds. Check the actual seed against a fresh listing
@@ -172,7 +184,7 @@ pub(super) async fn begin(
         .as_array()
         .is_some_and(|rows| rows.contains(seed))
         || mail.for_task(seed)?.is_some()
-        || !allowed(&board, seed, id)?
+        || !allowed(&board, seed)?
     {
         return Ok(None);
     }
@@ -218,13 +230,27 @@ pub(super) async fn restore(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::testenv::HomeGuard;
+    use crate::testenv::{GraphBin, HomeGuard};
     use std::fs;
 
-    fn board() -> (HomeGuard, GlobalOpts) {
+    /// Every task is the owner's unless `log-<id>` says otherwise.
+    fn log(home: &HomeGuard) -> GraphBin {
+        GraphBin::new(
+            home,
+            &format!(
+                r#"[ "$1" = task-log ] || exit 2
+cat "{}/log-$4" 2>/dev/null ||
+printf '[{{"task_id":"%s","kind":"created","actor":"owner"}}]' "$4"
+"#,
+                home.dir.display()
+            ),
+        )
+    }
+
+    fn board() -> (GraphBin, HomeGuard, GlobalOpts) {
         let home = HomeGuard::new("auto-start");
         let graph = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../eval/fixtures/board_server.py");
@@ -241,6 +267,7 @@ mod tests {
         ]});
         fs::write(home.dir.join("board.json"), board.to_string()).unwrap();
         (
+            log(&home),
             home,
             GlobalOpts {
                 global_config_only: true,
@@ -251,7 +278,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_oldest_offer_once_even_if_spawn_fails() -> Result<()> {
-        let (home, global) = board();
+        let (_graph, home, global) = board();
         let never = |_: &str, _: &str| -> Result<()> { panic!("unexpected start") };
         start_one(&global, never).await?;
         let path = home.dir.join("task-auto.json");
@@ -268,7 +295,7 @@ mod tests {
         let reply = json!({"id":"task-owed","status":"next","shape":"look-up",
             "lane":"mecha","reply_owed":{"task":"task-owed"}});
         assert!(offer_for(&reply).is_some());
-        assert!(!eligible(&AutoStarts::read(&home.dir)?, &reply));
+        assert!(!eligible(&AutoStarts::read(&home.dir)?, &json!({}), &reply));
         let triggers = TriggerStore::open(TriggerStore::default_root()?)?;
         triggers.pause()?;
         start_one(&global, never).await?;
@@ -279,6 +306,21 @@ mod tests {
             .collect();
         start_one(&global, never).await?;
         drop(full);
+        // A task a model made waits for the owner's tap, and spends nothing.
+        fs::write(
+            home.dir.join("log-task-old"),
+            json!([{"task_id":"task-old","kind":"created","actor":"model"}]).to_string(),
+        )?;
+        let mut first = String::new();
+        start_one(&global, |id, _| {
+            first = id.into();
+            Ok(())
+        })
+        .await?;
+        assert_eq!(first, "task-new");
+        fs::remove_file(attempt("task-new")?)?;
+        assert!(!attempt("task-old")?.exists());
+        fs::remove_file(home.dir.join("log-task-old"))?;
         let err = start_one(&global, |id, _| {
             assert_eq!(id, "task-old");
             assert!(attempt(id)?.exists());
@@ -304,7 +346,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_ask_holds_its_task_and_a_later_edit_beats_the_put_back() -> Result<()> {
-        let (home, global) = board();
+        let (_graph, home, global) = board();
         fs::write(
             home.dir.join("task-auto.json"),
             json!({"look-up":chrono::Utc::now()}).to_string(),
@@ -345,5 +387,53 @@ mod tests {
         assert_eq!(row["context"], "@shop");
         assert_eq!(row["status"], "waiting");
         Ok(())
+    }
+
+    #[test]
+    fn a_task_starts_by_itself_only_on_words_the_owner_wrote() -> Result<()> {
+        let home = HomeGuard::new("auto-words");
+        let _graph = log(&home);
+        let row = json!({"id":"task-lamp","name":"Find the lamp"});
+        let line =
+            |kind: &str, actor: &str| json!({"task_id":"task-lamp","kind":kind,"actor":actor});
+        let with = |row: &Value, lines: Vec<Value>| {
+            fs::write(home.dir.join("log-task-lamp"), json!(lines).to_string()).unwrap();
+            words_are_the_owners(row)
+        };
+        let mine = || line("created", "owner");
+        assert!(with(&row, vec![mine(), line("shape", "harness")])?);
+        assert!(with(&row, vec![mine(), line("notes", "owner")])?);
+        for lines in [
+            vec![],
+            vec![line("shape", "harness")],
+            vec![line("created", "model")],
+            vec![line("created", "run")],
+            vec![line("created", "unknown")],
+            vec![mine(), line("notes", "model")],
+            vec![mine(), line("notes", "owner"), line("notes", "run")],
+            vec![json!({"task_id":"task-crate","kind":"created","actor":"owner"})],
+        ] {
+            assert!(!with(&row, lines.clone())?, "{lines:?}");
+        }
+        // The harness named this one from typed fields, whoever made it.
+        let mail =
+            json!({"id":"task-lamp","name":"Mail on 2026-12-18","captured_from":{"kind":"mail"}});
+        assert!(capture::is_harness_mail_name("Mail on 2026-12-18"));
+        assert!(with(&mail, vec![line("created", "harness")])?);
+        assert!(!with(&mail, vec![line("notes", "model")])?);
+        fs::write(home.dir.join("log-task-lamp"), "{").unwrap();
+        assert!(words_are_the_owners(&row).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_task_put_off_waits_for_its_day() {
+        let board = json!({"today":"2026-06-02"});
+        let off = |v: Value| put_off(&board, &json!({"defer_until":v}));
+        assert!(
+            !off(Value::Null) && !off(json!("2026-06-02")) && !off(json!("2026-06-01 00:00:00"))
+        );
+        assert!(off(json!("2026-06-03")) && off(json!("soon")) && off(json!(7)));
+        assert!(put_off(&json!({}), &json!({"defer_until":"2026-06-01"})));
     }
 }

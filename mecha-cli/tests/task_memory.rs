@@ -1093,9 +1093,18 @@ fn a_manager_child_rechecks_the_offer_and_returns_failed_work_quietly() {
     let attempts = home.join("task-attempts");
     fs::create_dir(&attempts).unwrap();
     let marker = attempts.join(mecha_core::document::sha256_hex(b"task-1"));
+    let graph = b.root.join("graph");
+    let made_by = |actor: &str| {
+        let log = json!([{"task_id":"task-1","kind":"created","actor":actor}]);
+        fs::write(&graph, format!("#!/bin/sh\necho '{log}'\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&graph, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    made_by("owner");
     let run = || {
         fs::write(&marker, "once").unwrap();
         b.command()
+            .env("MECHA_GRAPH_BIN", &graph)
             .args([
                 "tasks",
                 "work",
@@ -1120,6 +1129,10 @@ fn a_manager_child_rechecks_the_offer_and_returns_failed_work_quietly() {
     assert!(run().status.success());
     assert!(!workflow.exists(), "no offer");
     seed("mecha");
+    made_by("model");
+    assert!(run().status.success());
+    assert!(!workflow.exists(), "made by a model");
+    made_by("owner");
     let read = |path: &PathBuf| {
         serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap()
     };

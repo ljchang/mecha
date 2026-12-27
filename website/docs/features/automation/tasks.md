@@ -126,7 +126,10 @@ someone** or **Gather and draft**. All three start off. You can also use
 `mecha tasks auto look-up on` and `mecha tasks auto look-up off`.
 
 Every five minutes mecha can start one task, oldest first, including
-tasks already on your board. The card must have an offer. Tasks with
+tasks already on your board. The card must have an offer, and you must
+have made the task yourself. A task mecha added in a chat, or whose notes
+mecha wrote, waits for you to choose **Start**, and so does one put off
+until a later day. Tasks with
 an open question, another decision waiting for you or a reply owed
 stay put. **Pause all** stops new automatic starts. You can still
 choose **Start** yourself.
@@ -140,7 +143,8 @@ run could not start.
 
 ### Idle tasks move to Someday
 
-A task with no activity for 60 days and no date ahead moves to
+A task with no activity for 60 days, and no due or return date ahead or
+in those 60 days, moves to
 **Someday**, out of the main view. It stays open, and **Bring back**
 returns it. A task stays on the board while it waits on someone, is marked
 now, has a place you dragged it to, or has unfinished work or a question

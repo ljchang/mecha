@@ -140,6 +140,56 @@ fn check_notifications(home: &Path) -> Vec<Finding> {
     out
 }
 
+/// The halves of the scheduler's sweep, and what stops while one fails.
+pub const SWEEP_HALVES: [(&str, &str); 2] = [
+    (
+        "someday",
+        "idle tasks have not moved to Someday, and older tasks are not being read",
+    ),
+    (
+        "starts",
+        "mecha has not been able to start tasks on its own",
+    ),
+];
+
+/// Where a half of the sweep leaves why it failed, until it works.
+pub fn sweep_failure(home: &Path, half: &str) -> PathBuf {
+    home.join(format!("sweep-{half}-failed.json"))
+}
+
+/// The scheduler starts the sweep detached, so a store it cannot read would
+/// stop it for good with nobody told.
+pub fn check_sweep(home: &Path) -> Vec<Finding> {
+    let mut findings = vec![];
+    for (half, stopped) in SWEEP_HALVES {
+        let path = sweep_failure(home, half);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => format!("{}: {e}", path.display()),
+        };
+        let said = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+        findings.push(Finding {
+            component: "tasks".into(),
+            severity: Severity::Attention,
+            summary: format!(
+                "{stopped}, since {}",
+                said["since"].as_str().unwrap_or("an unknown time")
+            ),
+            detail: said["why"].as_str().unwrap_or(&text).to_string(),
+            remedy: (half == "someday").then(|| Remedy {
+                description: "try the move again without changing anything, and see what stops it"
+                    .into(),
+                argv: ["mecha", "tasks", "sweep", "--dry-run"]
+                    .map(Into::into)
+                    .into(),
+                needs_terminal: false,
+            }),
+        });
+    }
+    findings
+}
+
 /// The corrections file (`attempts`): one that cannot be read hands nothing
 /// to any run and says so nowhere else, and a line that cannot be read is a
 /// verdict or an attempt silently missing. A file that is not there is the
@@ -1021,6 +1071,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_corrections(home));
     findings.extend(check_mail_events(home));
     findings.extend(check_work_briefs(home));
+    findings.extend(check_sweep(home));
     findings.extend(check_image_learning(home));
     findings.extend(check_runs(&home.join("sessions"), charter));
     findings.extend(check_unfinished_forgets(&home.join("sessions")));

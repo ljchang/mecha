@@ -1010,6 +1010,24 @@ impl Store {
         Ok(found)
     }
 
+    /// Every item still in play, agreed or not. One that cannot be read is
+    /// an error: it may name the task the caller is asking about.
+    pub fn in_play(&self) -> Result<Vec<Item>> {
+        let mut items = vec![];
+        for path in self.paths()? {
+            if path.extension().is_some_and(|e| e == "ended") {
+                continue;
+            }
+            let item = self
+                .read(&path)
+                .with_context(|| format!("Cannot check work item {}", path.display()))?;
+            if !item.ended() {
+                items.push(item);
+            }
+        }
+        Ok(items)
+    }
+
     fn paths(&self) -> Result<Vec<PathBuf>> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,

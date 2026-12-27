@@ -1299,7 +1299,8 @@ Use `mecha tasks auto` to list your choices. Only you can turn on
 `look-up`, `reach-someone` or `assemble-and-draft`. All are off by default.
 For example, `mecha tasks auto look-up on` includes existing offers.
 Use `mecha tasks auto look-up off` to stop new automatic look-ups.
-An open ask or a reply owed holds the task back. Each task gets one
+Only tasks you made yourself start, never one a model added or noted.
+An open ask, a reply owed or a later start day holds the task back. Each task gets one
 automatic attempt. If mecha cannot read `task-auto.json` in the mecha
 home, automatic starts stop and `mecha doctor` reports the problem.
 

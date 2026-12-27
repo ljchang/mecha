@@ -1366,34 +1366,61 @@ impl TriageStore {
         self.list_with_warning(|warning| eprintln!("{warning}"))
     }
 
-    fn list_with_warning(&self, mut warn: impl FnMut(String)) -> Result<Vec<Record>> {
+    /// Every record, or an error if any could not be read. For a caller to
+    /// whom a missing row would read as "no reply is owed".
+    pub fn list_whole(&self) -> Result<Vec<Record>> {
+        let entries = std::fs::read_dir(&self.root)
+            .with_context(|| format!("reading {}", self.root.display()))?;
+        let mut skipped = 0;
+        let rows = self.list_counting(entries, |_| {}, &mut skipped);
+        anyhow::ensure!(skipped == 0, "{skipped} mail record(s) could not be read");
+        Ok(rows)
+    }
+
+    fn list_with_warning(&self, warn: impl FnMut(String)) -> Result<Vec<Record>> {
+        Ok(match std::fs::read_dir(&self.root) {
+            Ok(entries) => self.list_counting(entries, warn, &mut 0),
+            Err(_) => vec![],
+        })
+    }
+
+    fn list_counting(
+        &self,
+        entries: std::fs::ReadDir,
+        mut warn: impl FnMut(String),
+        skipped: &mut usize,
+    ) -> Vec<Record> {
         let mut warned = false;
         let mut out = Vec::new();
-        let Ok(entries) = std::fs::read_dir(&self.root) else {
-            return Ok(out);
-        };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let Ok(entry) = entry else {
+                *skipped += 1;
+                continue;
+            };
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                if let Ok(mut rec) = serde_json::from_str::<Record>(&text) {
-                    reply::decode(&mut rec);
-                    rule_records::overlay_with_warning(&self.root, &mut rec, |warning| {
-                        if !warned {
-                            warn(warning);
-                            warned = true;
-                        }
-                    });
-                    out.push(rec);
+            let read = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Record>(&text).ok());
+            let Some(mut rec) = read else {
+                *skipped += 1;
+                continue;
+            };
+            reply::decode(&mut rec);
+            rule_records::overlay_with_warning(&self.root, &mut rec, |warning| {
+                if !warned {
+                    warn(warning);
+                    warned = true;
                 }
-            }
+            });
+            out.push(rec);
         }
         out.sort_by_key(|record| {
             std::cmp::Reverse(chrono::DateTime::parse_from_rfc3339(&record.date).ok())
         });
-        Ok(out)
+        out
     }
 
     pub fn get(&self, account: &str, thread_id: &str) -> Option<Record> {

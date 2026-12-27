@@ -342,7 +342,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             recent,
             limit,
             json,
-        } => read(global, task.as_deref(), recent, limit, json).await,
+        } => read(global, None, task.as_deref(), recent, limit, json).await,
         Cmd::Auto { shape, state } => auto::show(shape, state),
         Cmd::Sweep { dry_run } => sweep(global, dry_run).await,
         Cmd::Lane {
@@ -1123,26 +1123,47 @@ pub(super) fn offer_for(row: &Value) -> Option<&'static str> {
 /// How many names one sweep reads.
 const SWEEP_READS: usize = 3;
 
-/// Park first: saving a reading is activity to the graph, so an idle task
-/// read first would start its sixty days again. When parking fails, only
-/// new captures are read, for the same reason.
 async fn sweep(global: &GlobalOpts, dry_run: bool) -> Result<()> {
-    let parked = super::someday::sweep(dry_run).await;
+    // One startup of the graph's server for both halves. The board itself is
+    // read again after parking, which changes it.
+    let mut prepared = None;
+    let parked = super::someday::sweep(dry_run, async || {
+        let tools = prepared.insert(setup::prepare_tools(global, false).await?);
+        call_with(tools, "kg_task_list", json!({"include_closed": false})).await
+    })
+    .await;
     if dry_run {
         if parked? == 0 {
             println!("No task would move to Someday.");
         }
         return Ok(());
     }
-    let read = read(global, None, parked.is_err(), SWEEP_READS, false).await;
-    parked.context("Could not move idle tasks to Someday.")?;
-    read?;
+    super::someday::note("someday", parked.as_ref().err());
+    then_read(parked, async |recent| {
+        read(global, prepared, None, recent, SWEEP_READS, false).await
+    })
+    .await?;
     // read_tasks has dropped both capture.lock and the reader's seat.
-    auto::start_one(global, super::serve::start_manager_task).await
+    let started = auto::start_one(global, super::serve::start_manager_task).await;
+    super::someday::note("starts", started.as_ref().err());
+    started
+}
+
+/// Parking comes first: saving a reading is activity to the graph, so an
+/// idle task read first would start its sixty days again. When parking
+/// fails, only new captures are read, for the same reason.
+async fn then_read(
+    parked: Result<usize>,
+    read: impl AsyncFnOnce(bool) -> Result<()>,
+) -> Result<()> {
+    let read = read(parked.is_err()).await;
+    parked.context("Could not move idle tasks to Someday.")?;
+    read
 }
 
 async fn read(
     global: &GlobalOpts,
+    prepared: Option<setup::PreparedTools>,
     task: Option<&str>,
     recent: bool,
     limit: usize,
@@ -1161,6 +1182,7 @@ async fn read(
     };
     let result = read_tasks(
         global,
+        prepared,
         task,
         recent,
         limit,
@@ -1197,6 +1219,7 @@ async fn read(
 
 async fn read_tasks(
     global: &GlobalOpts,
+    prepared: Option<setup::PreparedTools>,
     task: Option<&str>,
     recent: bool,
     limit: usize,
@@ -1222,7 +1245,10 @@ async fn read_tasks(
     let Ok(_seat) = permits()?.take("tasks read")? else {
         return Ok(());
     };
-    let prepared = setup::prepare_tools(global, false).await?;
+    let prepared = match prepared {
+        Some(prepared) => prepared,
+        None => setup::prepare_tools(global, false).await?,
+    };
     let board = call_with(&prepared, "kg_task_list", json!({"include_closed": false})).await?;
     let now = chrono::Utc::now();
     let week = (now - chrono::Duration::days(7))..=now;
@@ -4580,7 +4606,7 @@ async fn work(
         .find(|t| t["id"].as_str() == Some(task_id));
     if manager {
         let Some(row) = found else { return Ok(()) };
-        if !auto::allowed(&board, row, task_id)? {
+        if !auto::allowed(&board, row)? {
             return Ok(());
         }
     }
@@ -7125,6 +7151,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_move_to_someday_still_reads_new_captures_and_only_those() {
+        for (parked, recent) in [(Ok(0), false), (Err(anyhow::anyhow!("offline")), true)] {
+            let failed = parked.is_err();
+            let mut asked = None;
+            let out = then_read(parked, async |r| {
+                asked = Some(r);
+                Ok(())
+            })
+            .await;
+            assert_eq!(asked, Some(recent));
+            assert_eq!(out.is_err(), failed);
+        }
+    }
+
+    #[tokio::test]
     async fn capture_writes_only_verified_readings_and_stops_at_the_first_failure() {
         use mecha_core::message::{
             Block, CompletionRequest, CompletionResponse, Message, StopReason,
@@ -7203,6 +7244,7 @@ mod tests {
             let result = read_tasks(
                 &global,
                 None,
+                None,
                 true,
                 3,
                 |_| {
@@ -7230,6 +7272,7 @@ mod tests {
             );
             read_tasks(
                 &global,
+                None,
                 Some("task-2"),
                 false,
                 1,
@@ -7240,6 +7283,7 @@ mod tests {
             .unwrap();
             let err = read_tasks(
                 &global,
+                None,
                 None,
                 true,
                 3,
@@ -7268,6 +7312,7 @@ mod tests {
                 let mut saved = vec![];
                 read_tasks(
                     &global,
+                    None,
                     None,
                     recent,
                     3,

@@ -567,8 +567,8 @@ pub(crate) fn child_cwd() -> Option<std::path::PathBuf> {
     Some(dir)
 }
 
-/// Both the web capture and the clock start a short-lived, best-effort
-/// reader. Keep the clock out of a possibly project-configured directory.
+/// The web capture starts a short-lived, best-effort reader, and the clock
+/// the sweep that includes one. Keep the clock out of a possibly project-configured directory.
 pub(super) fn read_capture(target: &str) {
     start_tasks("read", target.into());
 }
