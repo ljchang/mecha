@@ -246,7 +246,7 @@ impl Opener {
         match sign_in(&self.config, provider.as_ref(), &model, site).await? {
             Ended::SignedIn => Ok(()),
             Ended::Owner(why) => Err(format!(
-                "the site has to be signed in to by the owner, on the vault's page: {why}"
+                "the site has to be signed in to by the owner, on the vault's page (\"Sign in myself\" there): {why}"
             )),
         }
     }

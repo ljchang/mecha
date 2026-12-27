@@ -215,6 +215,54 @@ Mac's own tests of hosts, sessions and sandbox (`site/wall_tests.rs`, eight
 runs). Not measured, and in step 1's gate: x86_64, and a host whose AppArmor
 rules refuse user namespaces.
 
+### 3.4 The window the owner signs in to by hand
+
+**A site that asks whether a person is there gets one, in an ordinary
+Chrome.** The vault's own browser has no window and is driven over DevTools,
+and a human check refused it even with the owner clicking (2026-12-23). The
+same check passed when the owner clicked it in a Chrome with a window and
+nothing attached (2026-12-24). So the wall has a second mode: Chrome on a
+screen of its own (`Xvfb`), the screen's picture sent to the vault's page,
+and the owner's clicks and keys put on that screen. Nothing is disguised, no
+check is answered by mecha, and the profile is the site's own, so what the
+owner signs in to is what the vault opens afterwards.
+
+It takes "Sign in myself" on the vault's page and the same passkey signature
+as "Open". It ends at "I am signed in", at fifteen minutes, or after ninety
+seconds unseen. The vault then opens the site as it does for itself and says
+whether it is signed in there; the owner's word is not taken for it.
+
+**What holds without DevTools:**
+
+| | How |
+|---|---|
+| A main page opens only on the hosts the site may open | An extension the policy forces in, with the list asked of the wall. `URLBlocklist` cannot do it: it stops a page's frames as well |
+| Nothing leaves before that rule is set | The wall's relay takes no connection until the extension has said so. Before it did, Chrome brought back the last session's tab first, and a page off the list was asked for in 5 of 20 starts; since, 0 of 40 |
+| Any request is to a host on the list | The vault's proxy, as in the other mode |
+| Nothing is saved, printed, opened from the disk, or looked at with developer tools | Policy (`site/window.rs`), which only this mode has: `DeveloperToolsAvailability` also ends the pipe the other mode is driven by |
+| Nothing the vault sends reaches Chrome except as a click or a key | The screen's own socket, with a key only the wall's program and Chrome are given |
+
+**It is closed as a person closes it, with its own key.** Told by a signal,
+Chrome takes the machine to be going down and ends in the middle of writing
+its cookies: three of four sign-ins were lost that way in the Mac's VM
+(2026-12-27). Cookies that last for a session need the policy
+`RestoreOnStartup` beside the flag; with the flag alone they went at every
+close.
+
+**On Linux it is a second pair of units** (`mecha-vault-site-window.socket`
+and `@.service`), the first pair's twin with the window's policy bound over
+Chrome's own, and the machine needs the package `xvfb`. On a Mac both are
+in the disk that `install-macos.sh --site` places.
+
+Measured on the owner's Mac (2026-12-27): 1.2 s to open in the wall, about
+2 s to the first picture on the page, some 50 ms from a key to the picture
+that shows it, 1.5 s for the check afterwards.
+
+**Not covered**: a site that signs in only with its own passkey; "Sign in
+with Google" and anything else that opens a second window; pasting; letters
+the screen has no key for, which are refused whole. Not measured: the
+owner's network, x86_64, Google's branded Chrome on Linux.
+
 ## 4. Build steps, for both systems together
 
 Each step lands on Linux and the Mac before the next starts; the Mac's
@@ -240,8 +288,9 @@ signed-in site, and any of it inside the Linux unit, which is installed by
 the owner.
 
 **Where the owner is still needed**, so that it is said once: setting up a
-site, with a passkey; a CAPTCHA, a new-device check or a site that signs in
-only by its own passkey or through Google, in the live view; the first time
+site, with a passkey; a CAPTCHA, a new-device check or a code, in a window of
+the owner's own (§3.4). A site that signs in only by its own passkey or through
+Google is not reached yet. And the first time
 a site needs a new kind of read allowed; and, from step 6, a write. A run
 that meets one stops with a question and does not wait at a screen. After setting up,
 none of these sends the owner to another page: each is a card where the run

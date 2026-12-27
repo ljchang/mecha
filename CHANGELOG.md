@@ -97,6 +97,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Sign in to a site yourself, in a window of your own.** For a site that
+  checks you are a person or sends you a code, press "Sign in myself" on
+  the vault's page. You get an ordinary Chrome window for that site. Press
+  "I am signed in" and the vault checks that it is signed in too. Sites
+  that need a passkey or "Sign in with Google" do not work yet. Run the
+  vault's installer again to get it; Linux also needs the package `xvfb`.
+
 - **Choose which tasks mecha starts on its own.** Turn on look-ups,
   contact tasks or drafts in Tasks → Schedules or with `mecha tasks auto`.
   All start off. Each sweep can start one task. Only a request for
