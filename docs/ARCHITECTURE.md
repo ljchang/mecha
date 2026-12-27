@@ -11242,6 +11242,32 @@ never receive it. An otherwise quiet answer with open asks still
 delivers. Its token remains recorded so the carry skips it, and its
 conclusion still governs the bell.
 
+**The week belongs to a delivery.** Under the per-trigger run lock,
+`list_asks` also checks `RunRecord::week_of` against the ISO week year
+and week in the schedule's zone at delivery. A catch-up slot can belong
+to last week. Only a successful delivery carrying the section gets the
+mark, and only when the board and its log both answered: a graph slow to
+start on Monday leaves the week owed for one more delivery, marked
+`partial`, and never longer, or a graph that is gone would repeat the
+section in every briefing. A list cut short by the server's cap
+spends it, since it would be cut short every day. With no notify command, Results is the delivery. A crash after
+notify but before the ledger append can repeat it. Keep the text after
+the asks in `ask_briefing`. On a quiet day only a fixed heading or the
+ask count enters `summary`. Carry and distillation read the transcript.
+Slack picks up its own thread's turns and reads just status for the
+schedule list.
+
+`week::summary` joins the current board to the whole task log. The
+latest status dates a wait. Recent board activity can mean a new
+hand-off under that same status, so the old date alone cannot prove
+a long wait. A label correction can replace a filing older than seven
+days. Count only explicit harness filings and moves.
+The bell omits most manager runs. Use clock starts from the ledger,
+woken follow-ups and the latest task start a workflow can attribute.
+Read its outcome between the start and end events, since a later chat
+turn could otherwise hide a failure. Keep the readable parts and name
+any gap. The terminal reads the same view without spending the week.
+
 `closed_over_three_days` uses the original opening and decision times
 for settled records. A missing or reversed interval is a gap. Open
 records never enter that count.

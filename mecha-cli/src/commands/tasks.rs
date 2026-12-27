@@ -99,6 +99,8 @@ pub enum Cmd {
     },
     /// Count project labels mecha applied and how often you corrected them.
     Labels,
+    /// Show the past seven days and which open tasks are stuck.
+    Week,
     /// List automatic starts or turn a kind on or off.
     Auto {
         #[arg(requires = "state")]
@@ -355,6 +357,14 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
                 json,
             )
             .await
+        }
+        Cmd::Week => {
+            let text = super::asks::week().await?;
+            println!(
+                "{}",
+                text.as_deref().unwrap_or("Nothing to report this week.")
+            );
+            Ok(())
         }
         Cmd::Labels => {
             println!("{}", labels::report()?);
@@ -1096,15 +1106,7 @@ async fn correct(
 }
 
 fn created(row: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
-    let at = row["created_at"].as_str()?;
-    chrono::DateTime::parse_from_rfc3339(at)
-        .map(|dt| dt.to_utc())
-        .ok()
-        .or_else(|| {
-            chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M:%S%.f")
-                .ok()
-                .map(|dt| dt.and_utc())
-        })
+    mecha_core::week::graph_time(row["created_at"].as_str()?)
 }
 
 pub(super) fn open_task(row: &Value) -> bool {

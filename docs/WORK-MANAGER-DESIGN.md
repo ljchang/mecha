@@ -1208,6 +1208,8 @@ that design, it says so, and it is built once.
       **2026-12-27.** The sweep applies one clear match or offers a
       checklist on the card. `mecha tasks labels` counts owner corrections.
    5. The weekly summary (W28).
+      **2026-12-27.** Schedules with `list_asks` add the last seven days
+      once a week at delivery. `mecha tasks week` shows the same view now.
 10. **The dashboard**, once the log holds enough (W28).
 11. **Discovery**, and manager changes through the gate.
 12. **Retire the old Tasks sub-tabs**, which is step 8 of the Autopilot

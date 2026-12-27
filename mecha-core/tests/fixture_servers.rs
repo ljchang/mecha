@@ -186,6 +186,7 @@ async fn the_board_fixture_persists_across_processes_in_the_real_servers_shapes(
         "about",
         "session",
         "completed_at",
+        "last_activity_at",
         "captured_from",
     ] {
         assert!(

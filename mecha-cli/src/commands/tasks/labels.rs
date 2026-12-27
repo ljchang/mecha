@@ -4,6 +4,7 @@ use super::*;
 use crate::commands::review::graph_json;
 use capture::Project;
 use mecha_core::document::sha256_hex;
+use mecha_core::week::{applied, corrected};
 use std::{collections::HashMap, fs, path::Path};
 
 /// One oldest-first log for the whole board, including tasks since closed.
@@ -30,18 +31,11 @@ fn history() -> Result<History> {
         let previous = h.last.insert(id.to_owned(), e.clone());
         if applied(e) {
             h.applied += 1;
-        } else if auto::by_owner(e)
-            && matches!(e["to"].as_str(), Some("changed" | "cleared"))
-            && previous.as_ref().is_some_and(applied)
-        {
+        } else if corrected(e, previous.as_ref()) {
             h.corrected += 1;
         }
     }
     Ok(h)
-}
-
-fn applied(e: &Value) -> bool {
-    e["actor"] == "harness" && e["to"] == "applied"
 }
 
 pub(super) fn report() -> Result<String> {
