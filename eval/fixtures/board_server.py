@@ -134,6 +134,11 @@ class Store:
                 changed = True
         return changed
 
+    def reload_board(self):
+        """The real store is a database, so a list sees another door's edit."""
+        if not self.ephemeral:
+            self.board = self._load(self.board_path, self.board)
+
     def save_board(self):
         if self.ephemeral:
             return
@@ -251,6 +256,7 @@ def order_key(t):
 
 
 def kg_task_list(store, args):
+    store.reload_board()
     include_closed = bool(args.get("include_closed", False))
     entity = args.get("entity")
     node = None
