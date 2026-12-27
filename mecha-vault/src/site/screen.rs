@@ -148,6 +148,11 @@ mod imp {
     const CLOSES: Duration = Duration::from_secs(8);
     /// And then what it leaves running.
     const REST_CLOSES: Duration = Duration::from_secs(4);
+    // The vault kills a wall that takes longer than this to end, and a Chrome
+    // that is killed loses the sign-in. The rest is for the wall's own end.
+    const _: () = assert!(
+        CLOSES.as_secs() + REST_CLOSES.as_secs() + 5 <= 2 * crate::site::END_LIMIT.as_secs()
+    );
     /// How far a page goes for one turn of a mouse's wheel, in its own pixels.
     const NOTCH: f64 = 53.0;
     const QUALITY: u8 = 70;

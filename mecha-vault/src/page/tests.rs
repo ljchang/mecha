@@ -1138,6 +1138,74 @@ async fn a_window_is_the_owners_and_what_came_of_it_is_the_vaults_to_see() {
     }
 }
 
+/// The site is removed, or every view ended, after the owner has said they are
+/// signed in and before the vault has looked. The window is closed, and the
+/// vault does not open the site and make it a profile again.
+#[tokio::test(start_paused = true)]
+async fn a_site_removed_before_the_vault_has_looked_is_not_opened_again() {
+    for removed in [true, false] {
+        let lives = live::Lives::default();
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let note = |what: &'static str| {
+            let asked = asked.clone();
+            move || asked.lock().unwrap().push(what.into())
+        };
+        let windows: live::Windows = {
+            let asked = asked.clone();
+            Arc::new(move |_, _| {
+                let window = crate::site::window::tests::scripted(asked.clone());
+                Box::pin(async move { Ok(window) })
+            })
+        };
+        let opener: live::Opener = {
+            let opened = note("opened");
+            Arc::new(move |_| {
+                opened();
+                Box::pin(async { anyhow::bail!("a removed site was opened") })
+            })
+        };
+        let forgetter: live::Forgetter = {
+            let deleted = note("deleted");
+            Arc::new(move |_| {
+                deleted();
+                Box::pin(async { Ok(()) })
+            })
+        };
+        let acme = crate::enrolled::tests::acme();
+        let signings = crate::signing::Signings::default;
+        let said = lives
+            .open_window(acme.clone(), (900, 700), windows, opener, signings())
+            .unwrap();
+        let token = Digest::of(said["view"].as_str().unwrap().as_bytes());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        // Whoever removes it is first in line, and the owner's word comes
+        // while they wait.
+        let turn = lives.hold_starting().await;
+        let forgetting = tokio::spawn({
+            let lives = lives.clone();
+            async move { lives.forget("acme".into(), forgetter, signings()).await }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let said = lives.check(&token, signings()).await.unwrap();
+        assert_eq!(said["state"], "checking");
+        if !removed {
+            forgetting.abort();
+            lives.end_all();
+        }
+        drop(turn);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let all = asked.lock().unwrap().clone();
+        match removed {
+            true => {
+                forgetting.await.unwrap().unwrap();
+                assert_eq!(all, ["end", "deleted"]);
+            }
+            false => assert_eq!(all, ["end"]),
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_vault_with_no_browser_says_so() {
     let tmp = tempfile::tempdir().unwrap();

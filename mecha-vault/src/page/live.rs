@@ -78,10 +78,21 @@ impl Shown {
 enum State {
     Starting,
     Open(Shown),
-    /// The owner said they signed in, and the vault's browser is looking.
-    Checking,
+    /// The owner said they signed in. The window is closed and then the
+    /// vault's browser looks; until it is, the site still has one open.
+    Checking(Shown),
     /// Over, and why, for the device that had it.
     Closed(String),
+}
+
+impl State {
+    /// What may still be running, for whoever has to end it.
+    fn running(self) -> Option<Shown> {
+        match self {
+            State::Open(shown) | State::Checking(shown) => Some(shown),
+            State::Starting | State::Closed(_) => None,
+        }
+    }
 }
 
 struct Live {
@@ -119,6 +130,11 @@ fn trouble(e: anyhow::Error) -> Refused {
 impl Lives {
     fn held(&self) -> std::sync::MutexGuard<'_, Option<Live>> {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg(test)]
+    pub(super) async fn hold_starting(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.starting.clone().lock_owned().await
     }
 
     /// Opens `site`, in place of a view already open. What a passkey was
@@ -174,7 +190,7 @@ impl Lives {
             let turn = lives.starting.clone().lock_owned().await;
             // The one before may be this same site, whose profile one
             // browser holds at a time.
-            if let Some(State::Open(view)) = before.map(|l| l.state) {
+            if let Some(view) = before.and_then(|l| l.state.running()) {
                 let _ = view.end().await;
             }
             let ours = |l: &Live| l.token == given && matches!(l.state, State::Starting);
@@ -276,10 +292,7 @@ impl Lives {
     fn over(&self, token: &Digest, why: String) -> Option<Shown> {
         let mut held = self.held();
         let live = held.as_mut().filter(|l| l.token == *token)?;
-        match std::mem::replace(&mut live.state, State::Closed(why)) {
-            State::Open(view) => Some(view),
-            _ => None,
-        }
+        std::mem::replace(&mut live.state, State::Closed(why)).running()
     }
 
     /// Closes it in a task of its own: whoever asked may be gone before it
@@ -320,7 +333,7 @@ impl Lives {
                 std::mem::replace(&mut l.state, why)
             })
         };
-        if let Some(State::Open(view)) = view {
+        if let Some(view) = view.and_then(State::running) {
             let _ = view.end().await;
         }
         signings.give_way(&name).await;
@@ -337,7 +350,7 @@ impl Lives {
 
     /// Ends whatever view there is, whoever has it.
     pub(super) fn end_all(&self) {
-        if let Some(State::Open(view)) = self.held().take().map(|l| l.state) {
+        if let Some(view) = self.held().take().and_then(|l| l.state.running()) {
             let starting = self.starting.clone();
             tokio::spawn(async move {
                 let _turn = starting.lock_owned().await;
@@ -373,7 +386,7 @@ impl Lives {
                 match &live.state {
                     State::Starting => return Ok(json!({ "state": "starting" })),
                     State::Closed(why) => return Ok(json!({ "state": "closed", "why": why })),
-                    State::Checking => return Ok(json!({ "state": "checking" })),
+                    State::Checking(_) => return Ok(json!({ "state": "checking" })),
                     State::Open(shown) => shown.clone(),
                 }
             }
@@ -469,7 +482,7 @@ impl Lives {
                     let live = held.as_mut().filter(|l| l.token == *token);
                     let live = live.filter(|l| matches!(l.state, State::Open(_)));
                     let live = live.ok_or_else(|| Refused::new(409, "the site is not open"))?;
-                    live.state = State::Checking;
+                    live.state = State::Checking(Shown::Window(window.clone(), opener.clone()));
                     live.site.clone()
                 };
                 let (lives, token) = (self.clone(), *token);
@@ -477,14 +490,19 @@ impl Lives {
                     // Nothing else opens the site between the two.
                     let _turn = lives.starting.clone().lock_owned().await;
                     let closed = window.end().await;
+                    let ours = |l: &Live| l.token == token && matches!(l.state, State::Checking(_));
+                    if !lives.held().as_ref().is_some_and(ours) {
+                        // Over meanwhile: the site may have been removed, and
+                        // a browser would make it a profile again.
+                        return;
+                    }
                     signings.give_way(&site.name).await;
                     let mut why = what_came_of_it(&site, &opener).await;
                     if let Err(e) = closed {
                         why = format!("{why} The window did not close cleanly: {e:#}");
                     }
                     let mut held = lives.held();
-                    let live = held.as_mut().filter(|l| l.token == token);
-                    if let Some(live) = live.filter(|l| matches!(l.state, State::Checking)) {
+                    if let Some(live) = held.as_mut().filter(|l| ours(l)) {
                         live.state = State::Closed(why);
                     }
                 });
