@@ -46,9 +46,8 @@ start after 03:15 UTC; not checked since). Open work:
 `WORK-MANAGER-DESIGN.md` §13, the one build order for it and
 `AUTOPILOT-DESIGN.md`, are merged and installed, the last of them (#1275,
 #1277) in `9278ca410` on 2026-12-27, built with `memory-prototype`, with
-mecha-graph at schema 37. Two parts of step 9 are missing: a schedule
-cannot belong to a project, and the dashboard (step 10) waits for the log
-to hold enough. HISTORY has the entry. Since #1267 the
+mecha-graph at schema 37. One part of step 9 is missing: a schedule
+cannot belong to a project. HISTORY has the entry. Since #1267 the
 Autopilot and Review pages are views of one Tasks page (List, Activity,
 Schedules); where this file says Autopilot or the Jobs tab, read Tasks.
 Open work:
