@@ -533,6 +533,7 @@ pub(super) fn configure_notes(
         }
         Some(Arc::new(mecha_core::memory_session::current_notes(home)))
     };
+    index.set_zone(config.agent.timezone());
     index.set_notes(source());
 }
 

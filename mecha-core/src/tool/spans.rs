@@ -1076,19 +1076,40 @@ struct Work {
     topic: String,
 }
 
+/// The day a note speaks of, on the owner's calendar: when its session
+/// began, read from the session's id. Not when the note was written, which a
+/// reread of old sessions makes today, and an old open item then read as a
+/// current one. An id with no time in it leaves only the day of writing,
+/// and that is said.
+fn note_day(entry: &Entry, zone: Option<chrono_tz::Tz>) -> String {
+    let day = |at: chrono::DateTime<chrono::Utc>| match zone {
+        Some(zone) => at.with_timezone(&zone).date_naive(),
+        None => at.date_naive(),
+    };
+    let began = entry
+        .session
+        .split('-')
+        .next()
+        .and_then(|stamp| chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%S").ok());
+    match began {
+        Some(at) => day(at.and_utc()).to_string(),
+        None => format!("written {}", day(entry.created_at)),
+    }
+}
+
 impl Work {
     fn text(&self) -> String {
         format!("{}\n{}", self.topic, self.entry.text)
     }
 
-    fn render(&self) -> String {
+    fn render(&self, zone: Option<chrono_tz::Tz>) -> String {
         let e = &self.entry;
         let kind = format!("{:?}", e.kind).to_lowercase();
         let mut line = format!(
             "\n[{} · {} · {} · session {} · mecha's own account of that session]\n{}\n",
             self.topic,
             kind,
-            e.created_at.date_naive(),
+            note_day(e, zone),
             e.session,
             e.text
         );
@@ -1489,6 +1510,8 @@ pub struct Spans {
     /// the one run a tool made with [`Spans::new`] serves.
     handed: Mutex<BTreeMap<String, BTreeSet<Key>>>,
     notes: Mutex<Option<NoteSource>>,
+    /// The owner's zone, for the day a note is given.
+    zone: Mutex<Option<chrono_tz::Tz>>,
 }
 
 impl Spans {
@@ -1501,6 +1524,7 @@ impl Spans {
             embedder,
             handed: Mutex::new(Default::default()),
             notes: Mutex::new(None),
+            zone: Mutex::new(None),
         }
     }
 
@@ -1518,6 +1542,14 @@ impl Spans {
             embedder,
             handed: Mutex::new(Default::default()),
             notes: Mutex::new(None),
+            zone: Mutex::new(None),
+        }
+    }
+
+    /// The owner's zone, by which notes are dated; UTC until it is set.
+    pub fn set_zone(&self, zone: Option<chrono_tz::Tz>) {
+        if let Ok(mut held) = self.zone.lock() {
+            *held = zone;
         }
     }
 
@@ -1895,9 +1927,10 @@ impl Tool for Spans {
                 hits.len()
             )
         };
+        let zone = self.zone.lock().ok().and_then(|z| *z);
         for c in &hits {
             if let Some(work) = &c.work {
-                out.push_str(&work.render());
+                out.push_str(&work.render(zone));
                 continue;
             }
             let span = &c.span;
@@ -3533,6 +3566,21 @@ mod tests {
         // After a call, and in a search the model made, nothing is loosened.
         assert!(!handed("when is the crane due", 0.76, None, true));
         assert!(!handed("when is the crane due", 0.73, low, false));
+    }
+
+    /// A September chat reread in December is dated September, by the
+    /// owner's calendar and not UTC's.
+    #[test]
+    fn a_note_is_dated_by_its_session_in_the_owners_zone() {
+        let day = |session: &str, zone| {
+            let pass = note_passage(session, false, "Fit the latch");
+            let kept = crate::work_notes::Kept { passes: vec![pass] };
+            note_day(&kept.current()[0].entries[0], zone)
+        };
+        let zone = Some(chrono_tz::America::New_York);
+        assert_eq!(day("20250904T013000-0a1b2c3d", zone), "2025-09-03");
+        assert_eq!(day("20250904T013000-0a1b2c3d", None), "2025-09-04");
+        assert_eq!(day("local", zone), "written 2026-02-03");
     }
 
     #[tokio::test]

@@ -15494,6 +15494,8 @@ for the whole door (`serve::chat::Recall`).
   matches found somewhat over half of use). The search after a call keeps
   the passages' rule (`after_call`): a long result shares a word with
   nearly any topic, and that case is not measured.
+- **A note is dated by its session, in the owner's zone** (`note_day`), not
+  by when it was written: a reread gave every September note December's date.
 - **The web chat is handed clean passages only.** The door asks with
   `clean: true`; what that leaves out is counted in the index itself and
   never said to the run. **The index's readout is its own file, not a
