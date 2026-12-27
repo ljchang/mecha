@@ -849,9 +849,6 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn launch_reports_bounded_startup_stderr_before_and_after_hello() {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-
         let dir = crate::testdir::TestDir::new("browser-startup");
         for (phase, handshake, expected) in [
             ("early", "", "HELLO failed"),
@@ -863,16 +860,9 @@ pub(crate) mod tests {
         ] {
             let mut launcher = launcher();
             launcher.bwrap = dir.join(phase);
-            let mut script = std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o700)
-                .open(&launcher.bwrap)
-                .unwrap();
             // Echo the outside's HELLO for the second case. Write more than
             // a pipe can hold before exiting, including terminal control bytes.
-            writeln!(script, "#!/bin/sh\n{handshake}\nprintf 'fixture refusal\\033[31m\\n%02097152dEND' 1 >&2\nexit 1").unwrap();
-            drop(script);
+            crate::flock::write_script(&launcher.bwrap, &format!("#!/bin/sh\n{handshake}\nprintf 'fixture refusal\\033[31m\\n%02097152dEND' 1 >&2\nexit 1\n")).unwrap();
             let err = tokio::time::timeout(
                 Duration::from_secs(5),
                 Chrome::launch(&launcher, Policy::new(&[], &[]), CancellationToken::new()),

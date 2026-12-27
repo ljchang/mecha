@@ -92,13 +92,11 @@ fn is_a_page(address: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     async fn saying(script: &str) -> Value {
         let dir = mecha_core::testdir::TestDir::new("vault-page");
         let at = dir.join("mecha-vault");
-        std::fs::write(&at, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+        mecha_core::flock::write_script(&at, &format!("#!/bin/sh\n{script}\n")).unwrap();
         asked(&at).await
     }
 

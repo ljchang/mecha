@@ -356,12 +356,9 @@ impl Launcher {
         body.push_str(" \"$@\" 2>>");
         body.push_str(&sh_quote(&log.display().to_string()));
         body.push('\n');
-        std::fs::write(&script, body)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;
-        }
+        // The pool starts it, where a "Text file busy" cannot be retried.
+        crate::flock::write_script(&script, &body)
+            .with_context(|| format!("writing {}", script.display()))?;
         Ok(Launcher { dir, script, log })
     }
 

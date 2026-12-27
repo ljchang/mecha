@@ -345,7 +345,7 @@ fn lock(dir: &Path) -> Result<crate::flock::Held> {
         .open(dir.join(".lock"))
         .with_context(|| format!("opening {}", dir.join(".lock").display()))?;
     for _ in 0..20 {
-        // SAFETY: flock on an fd we own, held open until `file` drops.
+        // SAFETY: flock on an fd we own; the guard unlocks it on drop.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
             return Ok(crate::flock::Held::new(file));
         }

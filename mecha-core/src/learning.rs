@@ -2186,7 +2186,7 @@ impl LearningStore {
             .write(true)
             .open(self.root.join(".lock"))?;
         let op = libc::LOCK_EX | if block { 0 } else { libc::LOCK_NB };
-        // SAFETY: flock on an fd we own, held open by the returned guard.
+        // SAFETY: flock on an fd we own; the returned guard unlocks it.
         if unsafe { libc::flock(file.as_raw_fd(), op) } == 0 {
             return Ok(Some(StoreLock {
                 _file: crate::flock::Held::new(file),

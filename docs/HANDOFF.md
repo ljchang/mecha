@@ -843,14 +843,10 @@ Open work:
   notice ignores `block_sends_after_private`, which refuses web search too;
   and an entry too long for `OWN_BYTES` hands over a count alone, which still
   makes the run private.
-- **Three locks are released only by closing the file**, so a program being
-  started at that moment can make them read as busy: `read_tasks`'s
-  `capture.lock` (which then skips the round and returns `Ok`),
-  `memory_session::chat`'s lease and `forecast::lock`. `WriterLock` (#1284)
-  has the fix's shape.
-- **Tests that write a script and run it at once can fail with "Text file
-  busy"** in a full parallel run: seen in `serve/vault.rs`, and the likely
-  cause of one failure in `mecha-cli/src/commands/hud.rs`. A rerun passes.
+- **Many tests still write a script by hand and run it at once**, which can
+  fail with "Text file busy" in a full parallel run; a rerun passes. The ones
+  seen failing, and code mode's launcher, use `flock::write_script`. Move
+  another when it fails.
 - **Whether a note beats a passage is unmeasured.** Notes rank first and
   there are two places, so in the replay notes took both in 15 of 32
   hand-overs. Compare passage recall with and without notes on the held-out

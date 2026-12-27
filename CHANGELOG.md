@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   watched checks, task reading and forgetting a chat could each look locked for a moment while
   mecha was starting another program. `mecha tasks read` now says when it
   skips a round.
+- **Code mode no longer fails to start with "Text file busy".** It could, for a
+  moment, if mecha was starting another program as it wrote its launcher.
 - **`mecha notes write` no longer says another writer is running when none is.**
   It could be refused for a moment if mecha was starting another program as
   the last writer finished.

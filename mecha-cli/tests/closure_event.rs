@@ -1165,7 +1165,13 @@ fn capture_skips_busy_readers_and_reports_the_unread_task_on_provider_failure() 
     };
     let lock = std::fs::File::create(f.root.join("home/capture.lock")).unwrap();
     lock.lock().unwrap();
-    ok(&read());
+    let skipped = |why: &str| {
+        let out = read();
+        ok(&out);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains(why), "{said}");
+    };
+    skipped("another reading is under way");
     drop(lock);
     let seats = mecha_core::permit::Permits::new(
         f.root.join("home/permits"),
@@ -1174,7 +1180,7 @@ fn capture_skips_busy_readers_and_reports_the_unread_task_on_provider_failure() 
     let held: Vec<_> = (0..seats.capacity())
         .map(|_| seats.take("lamp").unwrap().unwrap())
         .collect();
-    ok(&read());
+    skipped("other background work holds the model");
     drop(held);
     let out = read();
     refused(&out, "Could not read task-1");

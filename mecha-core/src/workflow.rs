@@ -970,7 +970,8 @@ impl WorkflowStore {
         Ok(self.root.join(format!("{id}.json")))
     }
     /// A task's interpreter child holds this across setup and execution.
-    /// Even a restarted serve cannot overlap a surviving child.
+    /// Even a restarted serve cannot overlap a surviving child. The child takes
+    /// it for itself: dropping it unlocks, whoever else has a copy.
     pub fn lock_check(&self, id: &str) -> Result<Option<crate::flock::Held>> {
         use std::os::unix::fs::OpenOptionsExt;
         let lock = OpenOptions::new()

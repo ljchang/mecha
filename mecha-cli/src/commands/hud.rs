@@ -793,8 +793,7 @@ mod tests {
     /// A stand-in for `factory-publish dataset push`: `script` is its body.
     fn stub(dir: &std::path::Path, script: &str) -> String {
         let path = dir.join("factory-publish-stub");
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        mecha_core::flock::write_script(&path, &format!("#!/bin/sh\n{script}\n")).unwrap();
         path.display().to_string()
     }
 

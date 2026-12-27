@@ -108,10 +108,8 @@ pub struct GraphBin;
 #[cfg(unix)]
 impl GraphBin {
     pub fn new(home: &HomeGuard, body: &str) -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let bin = home.dir.join("graph");
-        std::fs::write(&bin, format!("#!/bin/sh\n{body}")).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        mecha_core::flock::write_script(&bin, &format!("#!/bin/sh\n{body}")).unwrap();
         std::env::set_var("MECHA_GRAPH_BIN", &bin);
         Self
     }
