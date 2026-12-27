@@ -7622,8 +7622,10 @@ starts take this same path with the same approvals.
 cost a previously non-private task a page fetch. The interlock counts the
 outside read declared by `http_fetch` in the same turn as its chosen
 destination. Staging still requires the usual review. A run that starts with
-notes is told so in its seed (`recall::fetch_notice`), and one that got none
-is not: an unattended run otherwise plans around a fetch it finds refused.
+notes is told so in its seed, and one resumed by an answer in that message
+(`recall::fetch_notice`). One that got none is not. An unattended run
+otherwise plans around a fetch it finds refused. With
+`block_sends_after_private` on, the notice names web search too.
 
 **A delegated run's seed points at context; it never pastes it.** The prompt
 is built by code from the board record (D4) — name, project, context, dates,
@@ -15531,7 +15533,9 @@ search the current entries (§Recall).
   each group, with open items and decisions ahead of completed work and
   lessons. Keep at most six complete entries and 4,096 bytes per block,
   including the envelope and count left out. This leaves the two match
-  places free and bounds even a long-running task.
+  places free and bounds even a long-running task. Pass over an entry too
+  long for the block and count it. If none fits, hand over nothing: a count
+  alone would still make the run private.
 - **Check again at the first outside read.** Most task notes were made
   after reading outside content. A clean opening alone would miss them.
   The first untrusted result makes quarantined entries due once, even on

@@ -953,6 +953,10 @@ fn task_recall_resumes_pickups_and_answers_only_add_unseen_other_sessions() {
             .collect::<String>();
         assert_eq!(held.matches(next).count(), 1, "{held}");
         assert!(!held.contains("repeat this session"));
+        // Every door says what the notes cost, since the last ones came.
+        let since = held.split(next).next().unwrap();
+        let since = since.rsplit("may be finished now.").next().unwrap();
+        assert!(since.contains("cannot fetch a web page"), "{held}");
     };
     board.entry("second", "task-1", "Check the blue glass", false);
     check(

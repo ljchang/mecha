@@ -66,18 +66,18 @@ use mecha_core::{
 
 /// What a run is told when it starts with notes: they make it private, and a
 /// page fetch both reads outside content and sends an address the model
-/// chose, so the interlock refuses it. Said only when a block was handed over
+/// chose, so the interlock refuses it. `block_sends_after_private` refuses
+/// every send, web search included. Said only when a block was handed over
 /// and the policy refuses or asks. An unattended run otherwise plans around a
 /// tool it finds refused half way.
 #[cfg(feature = "memory-prototype")]
-pub(super) fn fetch_notice(
-    handed: bool,
-    policy: mecha_core::config::TrifectaPolicy,
-) -> &'static str {
-    if handed && policy != mecha_core::config::TrifectaPolicy::Allow {
-        "\nNotes from earlier sessions come with this task, so this run cannot fetch a web page by its address. Web search still works. Plan around that.\n"
-    } else {
+fn fetch_notice(handed: bool, security: &mecha_core::config::SecurityConfig) -> &'static str {
+    if !handed || security.trifecta == mecha_core::config::TrifectaPolicy::Allow {
         ""
+    } else if security.block_sends_after_private {
+        "\nNotes from earlier sessions come with this task, so this run cannot fetch a web page or search the web. Plan around that.\n"
+    } else {
+        "\nNotes from earlier sessions come with this task, so this run cannot fetch a web page by its address. Web search still works. Plan around that.\n"
     }
 }
 
@@ -133,6 +133,14 @@ impl BoardRecall {
         }
     }
 
+    /// For the message the blocks ride with, whichever door it comes through.
+    pub fn notice(&self, prepared: &crate::setup::Prepared) -> &'static str {
+        fetch_notice(
+            !self.blocks.is_empty(),
+            &prepared.agent.context().tools.security,
+        )
+    }
+
     pub fn attach(&self, cx: &mut RunContext, session: &Session) {
         if let Some(host) = &self.host {
             cx.recall_on_result = Some(spans::after_calls(session.meta.id.clone()));
@@ -151,14 +159,30 @@ impl BoardRecall {
 #[cfg(all(test, feature = "memory-prototype"))]
 mod tests {
     use super::fetch_notice;
-    use mecha_core::config::TrifectaPolicy;
+    use mecha_core::config::{SecurityConfig, TrifectaPolicy};
 
     #[test]
-    fn a_run_is_told_of_a_lost_fetch_only_when_it_lost_one() {
-        for policy in [TrifectaPolicy::Block, TrifectaPolicy::Ask] {
-            assert!(fetch_notice(true, policy).contains("cannot fetch a web page"));
-            assert_eq!(fetch_notice(false, policy), "");
+    fn a_run_is_told_what_its_notes_cost_it_and_nothing_more() {
+        for block_sends_after_private in [false, true] {
+            let with = |trifecta| SecurityConfig {
+                trifecta,
+                block_sends_after_private,
+                ..Default::default()
+            };
+            for policy in [TrifectaPolicy::Block, TrifectaPolicy::Ask] {
+                let said = fetch_notice(true, &with(policy));
+                assert!(said.contains("cannot fetch a web page"));
+                assert_eq!(
+                    said.contains("Web search still works"),
+                    !block_sends_after_private
+                );
+                assert_eq!(
+                    said.contains("or search the web"),
+                    block_sends_after_private
+                );
+                assert_eq!(fetch_notice(false, &with(policy)), "");
+            }
+            assert_eq!(fetch_notice(true, &with(TrifectaPolicy::Allow)), "");
         }
-        assert_eq!(fetch_notice(true, TrifectaPolicy::Allow), "");
     }
 }
