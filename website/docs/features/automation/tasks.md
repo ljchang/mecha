@@ -62,7 +62,9 @@ still wait in Drafts for review.
 **Mine** and **mecha’s** both include shared tasks.
 
 Tap a task to see its card, then **Edit** to change its details. Changing
-who does an existing task takes effect at the next sweep. Choose a project there, or
+who does an existing task starts no work by itself. If you have turned that
+kind on under **Starts on its own**, mecha may start it at the next check.
+Choose a project there, or
 drag the grip onto a project, even a folded one. Choose **No project** to
 remove the label. In **All**, reorder tasks within a section by dragging,
 using the card's move buttons or pressing **Alt+↑** or **Alt+↓**.
@@ -129,7 +131,7 @@ Every five minutes mecha can start one task, oldest first, including
 tasks already on your board. The card must have an offer, and you must
 have made the task yourself. A task mecha added in a chat, or whose notes
 mecha wrote, waits for you to choose **Start**, and so does one put off
-until a later day. Tasks with
+until a later day or waiting on somebody. Tasks with
 an open question, another decision waiting for you or a reply owed
 stay put. **Pause all** stops new automatic starts. You can still
 choose **Start** yourself.

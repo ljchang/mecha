@@ -21,11 +21,14 @@ pub(super) fn show(shape: Option<String>, state: Option<String>) -> Result<()> {
 }
 
 /// The card's ordinary offer. Reply owed has its own Start, always manual,
-/// and a task put off to a later day waits for that day.
+/// a task put off to a later day waits for that day, and one waiting on
+/// somebody waits for them. So a failed start has no name to put back.
 fn eligible(settings: &AutoStarts, board: &Value, row: &Value) -> bool {
     row["reply_owed"].is_null()
         && offer_for(row).is_some()
         && !put_off(board, row)
+        && row["status"] != "waiting"
+        && row["waiting_on"].as_str().is_none_or(str::is_empty)
         && row["shape"]
             .as_str()
             .and_then(|s| settings.since(s))
@@ -356,7 +359,17 @@ printf '[{{"task_id":"%s","kind":"created","actor":"owner"}}]' "$4"
         let reply = json!({"id":"task-owed","status":"next","shape":"look-up",
             "lane":"mecha","reply_owed":{"task":"task-owed"}});
         assert!(offer_for(&reply).is_some());
-        assert!(!eligible(&AutoStarts::read(&home.dir)?, &json!({}), &reply));
+        let settings = AutoStarts::read(&home.dir)?;
+        assert!(!eligible(&settings, &json!({}), &reply));
+        let mut plain = reply.clone();
+        plain["reply_owed"] = Value::Null;
+        assert!(eligible(&settings, &json!({}), &plain));
+        for (key, value) in [("status", "waiting"), ("waiting_on", "Mallory")] {
+            let mut row = plain.clone();
+            row[key] = json!(value);
+            assert!(offer_for(&row).is_some(), "the owner can still start it");
+            assert!(!eligible(&settings, &json!({}), &row), "{key}");
+        }
         let triggers = TriggerStore::open(TriggerStore::default_root()?)?;
         triggers.pause()?;
         start_one(&global, never).await?;

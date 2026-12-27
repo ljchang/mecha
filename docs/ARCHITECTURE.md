@@ -7355,7 +7355,7 @@ even when a stale lane says Shared.
 
 After the reader releases its seat and `capture.lock`, `auto::start_one`
 tries at most one open offer, oldest first, with nothing still being
-settled (`Holds::settling`) and no later day set. **The words the run opens
+settled (`Holds::settling`), nobody it waits on and no later day set. **The words the run opens
 with must be the owner's.** A model can create a task or write its notes
 after reading a stranger's text, and the owner's tap reviews that. With no
 tap, `words_are_the_owners` reads the graph's log: the owner made the task,
