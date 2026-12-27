@@ -712,7 +712,6 @@ fn push_one(
 mod tests {
     use super::*;
     use mecha_core::hud::publish;
-    use std::os::unix::fs::PermissionsExt;
 
     struct Scratch(std::path::PathBuf);
     impl Drop for Scratch {

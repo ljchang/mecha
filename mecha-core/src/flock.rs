@@ -64,10 +64,10 @@ fn write_script_with(path: &Path, body: &str, writing: impl FnOnce(&File)) -> st
     file.write_all(body.as_bytes())?;
     // A filesystem with no locks has nothing to wait on, and the script is
     // as good as a plain write.
-    let locked = file.try_lock().is_ok();
+    let locks = !matches!(file.try_lock(), Err(std::fs::TryLockError::Error(_)));
     writing(&file);
     drop(file);
-    if locked {
+    if locks {
         let file = File::open(path)?;
         let started = Instant::now();
         // A program being started runs, or fails to, in far less than this.
