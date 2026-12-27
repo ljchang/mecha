@@ -1,6 +1,6 @@
 //! The board belongs to the graph. The ask projection lives in core.
 use crate::GlobalOpts;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use mecha_core::{
     asks::{self, Board, Listing, Source},
@@ -49,12 +49,20 @@ async fn summary(board: Board<'_>, runs: &Runs, now: DateTime<Utc>) -> Option<Su
         // A stalled graph must not hold the briefing or the trigger lock.
         let mut cmd = tokio::process::Command::new(super::review::graph_bin());
         cmd.args(["task-log", "--json"]).kill_on_drop(true);
-        tokio::time::timeout(READ_LIMIT, cmd.output())
-            .await
+        let read = async {
+            let out = tokio::time::timeout(READ_LIMIT, cmd.output())
+                .await
+                .context("no answer in time")??;
+            anyhow::ensure!(out.status.success(), "exited with {}", out.status);
+            anyhow::Ok(serde_json::from_slice(&out.stdout)?)
+        };
+        // The summary says only that the log was not read.
+        read.await
+            .inspect_err(|e| {
+                let bin = super::review::graph_bin();
+                eprintln!("mecha: could not read the task log with `{bin}`: {e:#}. MECHA_GRAPH_BIN names another.");
+            })
             .ok()
-            .and_then(Result::ok)
-            .filter(|out| out.status.success())
-            .and_then(|out| serde_json::from_slice(&out.stdout).ok())
     };
     week::summary(board, log.as_ref(), runs, now - Duration::days(7), now)
 }

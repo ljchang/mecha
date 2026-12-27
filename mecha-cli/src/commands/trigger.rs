@@ -1573,7 +1573,9 @@ async fn delivery(
                         record.summary = "Weekly summary".into();
                     }
                 }
-                carried = week.as_ref().filter(|w| w.whole).map(|_| key);
+                carried = week
+                    .as_ref()
+                    .map(|w| mecha_core::week::receipt(&key, w.whole));
                 let footer = [asks, week.map(|w| w.text)]
                     .into_iter()
                     .flatten()
@@ -3228,7 +3230,20 @@ cat "$MECHA_HOME/events""#,
         let mut row = RunRecord::started("morning", Some(now), false);
         let text = delivery(&partial, &mut row, Some("Rain".into()), now).await;
         assert!(text.unwrap().contains("task log could not be read"));
-        assert!(row.week_of.is_none(), "still owed");
+        let key = now.format("%G-W%V").to_string();
+        assert_eq!(row.week_of, Some(format!("{key} partial")), "still owed");
+        // One more try, and then the week is spent. Another store, so the
+        // rest of this test starts with the week owed.
+        let ledger = home.dir.join("triggers");
+        open()?.append_run(&row)?;
+        for sent in [Some(key), None] {
+            let mut next = RunRecord::started("morning", Some(now), false);
+            let text = delivery(&partial, &mut next, Some("Rain".into()), now).await;
+            assert_eq!(text.unwrap() != "Rain", sent.is_some());
+            assert_eq!(next.week_of, sent);
+            open()?.append_run(&next)?;
+        }
+        fs::remove_dir_all(&ledger)?;
         fs::write(
             home.dir.join("events"),
             serde_json::json!([

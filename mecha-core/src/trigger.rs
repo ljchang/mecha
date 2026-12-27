@@ -884,7 +884,8 @@ pub struct RunRecord {
     /// records, answers or pointers. Never part of the transcript or carry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_briefing: Option<String>,
-    /// Local ISO week of a delivered weekly summary, under the run lock.
+    /// Local ISO week of a delivered weekly summary, under the run lock
+    /// (`week::receipt`).
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

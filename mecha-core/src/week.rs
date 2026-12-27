@@ -33,6 +33,9 @@ pub struct Runs {
     /// By task, the session and end of a finished run from before the
     /// window. Its transcript is opened only if the task is still open.
     old: HashMap<String, (String, Time)>,
+    /// This week's section already went out once without the board or its
+    /// log. The next one is the last, whatever it can read.
+    again: bool,
     gaps: BTreeSet<&'static str>,
 }
 
@@ -43,6 +46,17 @@ fn ended(id: &str, start: Time, end: Time) -> Option<Conclusion> {
     let turn = Turn::read(&dir.join(format!("{id}.jsonl")), Some((start, end))).ok()?;
     turn.stats.as_ref()?;
     Some(turn.ending(false, false).conclusion)
+}
+
+/// The mark a delivery leaves in `RunRecord::week_of`. One sent without the
+/// board or its log is tried once more, and only once: a graph that never
+/// answers would otherwise repeat the section in every briefing.
+pub fn receipt(week: &str, whole: bool) -> String {
+    if whole {
+        week.to_owned()
+    } else {
+        format!("{week} partial")
+    }
 }
 
 impl Runs {
@@ -59,13 +73,14 @@ impl Runs {
             let store = TriggerStore::existing_at(&root)
                 .ok_or_else(|| anyhow::anyhow!("missing schedule store"))?;
             store.scan_runs_rev(|r| {
-                if receipt.is_some_and(|(name, week)| {
-                    r.trigger == name
-                        && r.week_of.as_deref() == Some(week)
-                        && r.notify_error.is_none()
-                }) {
-                    sent = true;
-                    return false;
+                if let Some((name, week)) = receipt {
+                    if r.trigger == name && r.notify_error.is_none() {
+                        if r.week_of.as_deref() == Some(week) {
+                            sent = true;
+                            return false;
+                        }
+                        runs.again |= r.week_of == Some(self::receipt(week, false));
+                    }
                 }
                 if !r.manual && r.slot.is_some() && r.status.ran() && r.started_at >= since {
                     runs.rows.push(Run {
@@ -235,8 +250,8 @@ fn activity(log: &Value, since: Time, now: Time) -> Option<Activity<'_>> {
 
 pub struct Summary {
     pub text: String,
-    /// The board and its log both answered. Otherwise it is worth sending
-    /// and the week is still owed. An answer cut short or partly unreadable
+    /// The board and its log both answered, or this is the second try.
+    /// Otherwise it is worth sending and the week is still owed. An answer cut short or partly unreadable
     /// still spends the week: it would be the same tomorrow, every day.
     pub whole: bool,
 }
@@ -253,7 +268,7 @@ pub fn summary(
         Board::Off => true,
         Board::Unread => false,
         Board::Read(_) => log.is_some(),
-    };
+    } || runs.again;
     let mut gaps = runs.gaps.clone();
     let window = since..=now;
     let Activity {
@@ -460,7 +475,6 @@ mod tests {
     #[test]
     fn a_board_or_log_left_unread_leaves_the_week_owed() {
         let runs = || Runs {
-            old: HashMap::new(),
             rows: vec![Run {
                 task: None,
                 by: StartedBy::Schedule,
@@ -468,6 +482,7 @@ mod tests {
                 end: Conclusion::Done,
             }],
             gaps: BTreeSet::from(["run record"]),
+            ..Default::default()
         };
         let (board, log) = (json!({"items":[]}), json!([]));
         let cut = json!({"items":[{"id":"a"}],"truncated":true});
