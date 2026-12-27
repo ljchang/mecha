@@ -22,6 +22,8 @@
 //! yields `tomorrow`, and *"at 3"* stays in the name where the owner put it —
 //! the honest outcome, and the one consistent with keeping names literal.
 
+pub mod auto;
+
 use crate::mail_rules::engine::parsed_address;
 use crate::mail_triage::{Proposed, REQUEST_TYPES};
 use chrono::{Datelike, NaiveDate};

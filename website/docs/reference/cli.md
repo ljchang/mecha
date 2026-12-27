@@ -1215,7 +1215,7 @@ lapsed group approvals; proposal age currently uses file modification time.
 The GTD board in the knowledge graph. `list` is the default subcommand.
 
 ```
-mecha tasks [list|add|read|lane|shape|set|source|work|stop|steer] [ARGS]
+mecha tasks [list|add|read|sweep|auto|lane|shape|set|source|work|stop|steer] [ARGS]
 ```
 
 Reached through the MCP tool surface (`kg_task_list` / `kg_task_create` /
@@ -1231,7 +1231,9 @@ server says so instead of showing an empty board.
 | `add` | `--due <WHEN>` | `YYYY-MM-DD`, `today`, `tomorrow`, or `+Nd` |
 | `add` | `--project <NAME>` | parent project — **must already name a node on the graph**; an unknown name is an error, not an implicit node |
 | `add` | `--context <TAG>` | GTD context, e.g. `@email`, `@lab` |
-| `read` | `[ID] [--recent] [--limit N] [--json]` | Read the names of open tasks without a reading, oldest first. Skip generated mail names. The default limit is three. An ID selects one task. `--recent` restricts the selection to the last seven days. |
+| `read` | `[ID] [--recent] [--limit N] [--json]` | Read the names of open tasks without a reading, newest first. Skip generated mail names. The default limit is three. An ID selects one task. `--recent` restricts the selection to the last seven days. |
+| `sweep` | `[--dry-run]` | Move idle tasks to Someday, read names and start at most one task. |
+| `auto` | `[<KIND> on\|off]` | List automatic starts and when you enabled them, or change one kind. |
 | `lane` | `<ID> yours\|mecha\|shared` | Choose `yours` or the default for this task. |
 | `shape` | `<ID> <SHAPE>` | Correct the reading and reset who takes the task. |
 | `set` | `<ID>` | the task's node id, from `tasks list` |
@@ -1288,9 +1290,18 @@ Only you can correct a reading or change who takes the task. Neither
 command starts a run.
 
 `tasks sweep` moves idle tasks to Someday, then reads up to three unread
-names. The scheduler runs it every five minutes. `--dry-run` lists the
+names. It can then start one offered task, oldest first, if a background
+slot is free and schedules are running. The scheduler runs it every five minutes. `--dry-run` lists the
 tasks that would move and changes nothing. If anything that could hold a
 task cannot be read, no task moves.
+
+Use `mecha tasks auto` to list your choices. Only you can turn on
+`look-up`, `reach-someone` or `assemble-and-draft`. All are off by default.
+For example, `mecha tasks auto look-up on` includes existing offers.
+Use `mecha tasks auto look-up off` to stop new automatic look-ups.
+An open ask or a reply owed holds the task back. Each task gets one
+automatic attempt. If mecha cannot read `task-auto.json` in the mecha
+home, automatic starts stop and `mecha doctor` reports the problem.
 
 `tasks read` leaves tasks alone when another reader is active or all
 background slots are busy. If the model fails, the command stops and names

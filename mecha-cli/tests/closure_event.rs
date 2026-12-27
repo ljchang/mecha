@@ -1363,3 +1363,37 @@ MECHA_TEST_TASK_FIELDS_PEER = "1"
     assert!(ledger.contains("working"));
     assert!(!ledger.contains("private marker"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn only_the_owner_changes_automatic_starts_and_unknown_kinds_survive() {
+    let Some(f) = Fixture::new("") else { return };
+    let path = f.root.join("home/task-auto.json");
+    std::fs::write(&path, r#"{"future":"2026-01-01T00:00:00Z"}"#).unwrap();
+    let on = ["tasks", "auto", "look-up", "on"];
+    ok(&f.command(&on, None));
+    let saved = std::fs::read(&path).unwrap();
+    let choices: Value = serde_json::from_slice(&saved).unwrap();
+    assert!(choices["look-up"].is_string() && choices["future"].is_string());
+    ok(&f.command(&on, None));
+    assert_eq!(saved, std::fs::read(&path).unwrap());
+    refused(
+        &f.command(&["tasks", "auto", "decide", "on"], None),
+        "cannot start",
+    );
+    let off = ["tasks", "auto", "look-up", "off"];
+    for posture in [
+        RunPosture::Interactive,
+        RunPosture::Delegated,
+        RunPosture::Unattended,
+    ] {
+        let _shell = f.under_shell(Some(posture));
+        refused(&f.command(&off, None), "owner");
+    }
+    assert_eq!(saved, std::fs::read(&path).unwrap());
+    ok(&f.command(&off, None));
+    let listing = f.command(&["tasks", "auto"], None);
+    ok(&listing);
+    let text = String::from_utf8(listing.stdout).unwrap();
+    assert!(text.contains("look-up  off") && !text.contains("future"));
+}

@@ -13,6 +13,7 @@
   import Needs from './Needs.svelte';
   import Activity from './Activity.svelte';
   import Review from './Review.svelte';
+  import AutoStarts from './AutoStarts.svelte';
   import Jobs from './Jobs.svelte';
   import SystemTimers from './SystemTimers.svelte';
   import Workflows from './Workflows.svelte';
@@ -233,6 +234,7 @@
       </div>
       {#if runListUnread(body)}<p class="warn">The run list could not be read. Only ledger entries are available.</p>{/if}
       <Jobs bind:ready={jobsReady} active={schedules} sub={route.schedule} paused={!!pause} triggers={body?.triggers} {navigate} />
+      {#if schedules && boardOn}<AutoStarts />{/if}
       <SystemTimers jobs={body ? sectionOf(body, 'jobs') : null} {now} />
       <section bind:this={follow} class:targeted={followups}>
         <h2>Follow-ups</h2>

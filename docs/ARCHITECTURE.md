@@ -7343,6 +7343,26 @@ work that is unsettled or had an event in those sixty days
 (`held_by_work`). A store it cannot read moves nothing, and that sweep
 reads only the last week's captures. The log names the harness.
 
+**Only the owner can turn an offer into an automatic start** (W1).
+`capture::auto::AutoStarts` keeps the time each kind was turned on in
+`task-auto.json` under the mecha home. A project must never supply it.
+Unknown keys survive edits. An unreadable file stops starts and reaches
+doctor. The card and the sweep both use `tasks::offer_for`. A reply owed
+has its own manual Start. The ordinary offer checks the actual mail name
+even when a stale lane says Shared.
+
+After the reader releases its seat and `capture.lock`, `auto::start_one`
+tries at most one open offer, oldest first, without an ask or a reply owed.
+It creates a file exclusively under `task-attempts` before spawning.
+A refused spawn spends the attempt too. The child consumes the token,
+takes the usual background seat and rechecks the row, setting and pause.
+`StartedBy::Manager` changes no tool or approval rule. Only Done and
+NeedsYou keep the usual hand-back. Otherwise the harness cancels any
+new wait and restores the previous status with an empty `waiting_on`
+and lane Yours in one update. Compare the row with the start echo first
+so even an edit that left the status alone wins. Keep the session link
+for the card and Activity. Only NeedsYou rings.
+
 **Working is open, alongside next.** The graph orders it first.
 `closure::TASK_STATUSES` mirrors that order for the brief. Only `W`
 selects `working` in the TUI. Space cycles through `next`, `inbox`,

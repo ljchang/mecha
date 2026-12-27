@@ -1076,3 +1076,93 @@ async fn task_steps_are_picked_up_before_task_work_and_an_answer_without_losing_
     );
     Ok(())
 }
+
+#[test]
+fn a_manager_child_rechecks_the_offer_and_returns_failed_work_quietly() {
+    use mecha_core::{notification::NotificationStore, trigger::TriggerStore};
+    let b = Board::new(false, "fs_read");
+    let home = b.root.join(".mecha");
+    let path = b.root.join("board.json");
+    let seed = |lane: &str| {
+        let board = json!({"v":1,"next":2,"tasks":[
+            {"id":"task-1","name":"Find the lamp","status":"next","shape":"look-up","lane":lane}
+        ]});
+        fs::write(&path, board.to_string()).unwrap();
+    };
+    seed("mecha");
+    let attempts = home.join("task-attempts");
+    fs::create_dir(&attempts).unwrap();
+    let marker = attempts.join(mecha_core::document::sha256_hex(b"task-1"));
+    let run = || {
+        fs::write(&marker, "once").unwrap();
+        b.command()
+            .args([
+                "tasks",
+                "work",
+                "task-1",
+                "--unattended",
+                "--manager",
+                "once",
+            ])
+            .output()
+            .unwrap()
+    };
+    let workflow = home.join("workflows/task-1.json");
+    assert!(run().status.success());
+    assert!(!workflow.exists(), "off");
+    success(b.command().args(["tasks", "auto", "look-up", "on"]));
+    let triggers = TriggerStore::open(home.join("triggers")).unwrap();
+    triggers.pause().unwrap();
+    assert!(run().status.success());
+    assert!(!workflow.exists(), "paused");
+    triggers.resume().unwrap();
+    seed("yours");
+    assert!(run().status.success());
+    assert!(!workflow.exists(), "no offer");
+    seed("mecha");
+    let read = |path: &PathBuf| {
+        serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap()
+    };
+    let check = || {
+        let board = read(&path);
+        let row = &board["tasks"][0];
+        assert_eq!(row["status"], "next");
+        assert!(row["waiting_on"].is_null());
+        assert_eq!(row["lane"], "yours");
+        assert!(row["session"].is_string());
+        assert_eq!(read(&workflow)["started_by"], "manager");
+        assert!(board["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["actor"] == "harness"));
+        assert_eq!(
+            NotificationStore::at(NotificationStore::root_under(&home))
+                .list(10)
+                .unwrap()
+                .posted,
+            0
+        );
+    };
+    // A turn that returns Ok but runs out of budget is incomplete.
+    let result = run();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    check();
+    // A provider failure has no outcome row.
+    seed("mecha");
+    let config = home.join("config.toml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("max_output_tokens = 0", "max_output_tokens = 128"),
+    )
+    .unwrap();
+    assert!(!run().status.success());
+    check();
+    assert_eq!(read(&workflow)["state"], "failed");
+}

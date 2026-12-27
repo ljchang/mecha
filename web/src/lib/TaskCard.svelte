@@ -154,6 +154,9 @@
       {:else if t.reply_closed}
         <span class="evline">{t.reply_closed === 'sent' ? 'Closed by mecha · reply sent' : t.reply_closed === 'elsewhere' ? 'You replied elsewhere' : 'Dropped · back in Needs you'}</span>
       {/if}
+      {#if t.run?.started_by === 'manager'}
+        <span class="evline">started by mecha{#if !live && !['done', 'needs-you'].includes(t.run.conclusion)} · mecha tried · {conclusionOf(t.run.conclusion).replaceAll('-', ' ')}{/if}</span>
+      {/if}
       {#if heading.secondary}<span class="evline">{heading.secondary}</span>{/if}
       {#if grouped && !open}
         {#if !list || t.parked_at || state !== 'idle'}

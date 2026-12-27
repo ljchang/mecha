@@ -998,6 +998,13 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_outbox(&home.join("outbox"), now, charter));
     findings.extend(check_questions(&home.join("questions"), now, charter));
     findings.extend(check_notifications(home));
+    if let Err(e) = crate::capture::auto::AutoStarts::read(home) {
+        findings.push(Finding::unreadable(
+            "tasks",
+            "automatic task starts",
+            format!("{e:#}"),
+        ));
+    }
     findings.extend(check_followups(&home.join("followups"), now));
     findings.extend(check_job_proposals(&home.join("job-proposals")));
     findings.extend(check_browse_proposals(&home.join("browse-proposals")));
@@ -4053,6 +4060,15 @@ mod browser_image_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broken_automatic_task_choices_reach_doctor() {
+        let home = crate::testdir::TestDir::new("doctor-auto");
+        std::fs::write(home.join("task-auto.json"), "{").unwrap();
+        assert!(examine_with(&home, &MailStores::under(&home), Utc::now())
+            .iter()
+            .any(|f| f.detail.contains("task-auto.json")));
+    }
 
     #[test]
     fn notification_log_distress_reaches_doctor_without_creating_a_store() {

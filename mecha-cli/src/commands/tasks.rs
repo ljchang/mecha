@@ -17,6 +17,8 @@
 //! exists to consult, and the board reaches nobody — `kg_task_*` carries
 //! `openWorldHint: false`, so none of it is a send.
 
+mod auto;
+
 use anyhow::{bail, Context, Result};
 use mecha_core::capture::{self, Lane, Shape};
 use mecha_core::feature::Feature;
@@ -94,7 +96,14 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Move idle tasks to Someday, then read a few unread names.
+    /// List automatic starts or turn a kind on or off.
+    Auto {
+        #[arg(requires = "state")]
+        shape: Option<String>,
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+    },
+    /// Move idle tasks to Someday, read unread names and start at most one task.
     ///
     /// The scheduler does this every five minutes. A task is idle after 60
     /// days with no activity and no date ahead.
@@ -278,6 +287,9 @@ pub enum Cmd {
         /// Exact approved item version, supplied only by the owner's Start.
         #[arg(long, hide=true, requires="unattended", conflicts_with_all=["wake_wait","note","again"])]
         start_brief: Option<String>,
+        /// One attempt claimed by tasks sweep.
+        #[arg(long, hide = true, requires = "unattended", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["resume", "again", "note", "start_brief"])]
+        manager: Option<String>,
     },
 }
 
@@ -331,6 +343,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             limit,
             json,
         } => read(global, task.as_deref(), recent, limit, json).await,
+        Cmd::Auto { shape, state } => auto::show(shape, state),
         Cmd::Sweep { dry_run } => sweep(global, dry_run).await,
         Cmd::Lane {
             task,
@@ -435,6 +448,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             pick_up,
             wake_wait,
             start_brief,
+            manager,
         } => {
             let note = (!note.is_empty()).then(|| note.join(" "));
             let result = work(
@@ -447,6 +461,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
                 pick_up,
                 wake_wait.as_deref(),
                 start_brief.as_deref(),
+                manager.as_deref(),
             )
             .await;
             // Also covers a refusal after serve's start window closed.
@@ -1080,6 +1095,31 @@ pub(super) fn open_task(row: &Value) -> bool {
     })
 }
 
+/// A graph-supplied offer is never authority to start work.
+pub(super) fn offer_for(row: &Value) -> Option<&'static str> {
+    let lane = serde_json::from_value::<Lane>(row["lane"].clone()).ok();
+    let eligible = row["project_layout"] != "checklist"
+        && row["parked_at"].is_null()
+        && open_task(row)
+        && row["session"].is_null()
+        && row["run"].is_null()
+        && row["waiting_on"] != AGENT
+        && matches!(lane, Some(Lane::Mecha | Lane::Shared));
+    if row["reply_owed"]["task"].is_string() && row["reply_owed"]["task"] == row["id"] {
+        let reply = &row["reply_owed"];
+        let waiting =
+            reply["returned"].is_null() || (reply["returned"] == "late" && reply["ready"] != true);
+        return (eligible && waiting)
+            .then_some("mecha can do the work and stage a reply for you to review.");
+    }
+    let shape = serde_json::from_value(row["shape"].clone()).ok()?;
+    if eligible && lane == Some(capture::lane_of(shape, mail_name(row))) {
+        capture::offer(shape)
+    } else {
+        None
+    }
+}
+
 /// How many names one sweep reads.
 const SWEEP_READS: usize = 3;
 
@@ -1096,7 +1136,9 @@ async fn sweep(global: &GlobalOpts, dry_run: bool) -> Result<()> {
     }
     let read = read(global, None, parked.is_err(), SWEEP_READS, false).await;
     parked.context("Could not move idle tasks to Someday.")?;
-    read
+    read?;
+    // read_tasks has dropped both capture.lock and the reader's seat.
+    auto::start_one(global, super::serve::start_manager_task).await
 }
 
 async fn read(
@@ -3508,7 +3550,7 @@ pub(super) fn notify_task_run(
     convo: &mecha_core::agent::Conversation,
     outcome: &Result<mecha_core::agent::RunOutcome>,
     question: Option<String>,
-) {
+) -> mecha_core::conclusion::Conclusion {
     let stats = outcome
         .as_ref()
         .ok()
@@ -3531,6 +3573,7 @@ pub(super) fn notify_task_run(
     ) {
         note.post_best_effort();
     }
+    conclusion
 }
 
 pub(crate) const AGENT: &str = "mecha";
@@ -3582,26 +3625,34 @@ pub(crate) async fn move_task(
     if step == HarnessStep::KeepClosure {
         return Ok(step);
     }
-    let update = update
-        .unguarded()
-        .unwrap_or_else(|| std::sync::Arc::clone(update));
     let mut args = json!({ "task": task, "status": status, "waiting_on": waiting_on });
-    // The harness's own move around a task run, on the task's log as that.
-    stamp(
-        &mut args,
-        mecha_core::closure::LogWords::harness("task-run"),
-    );
     // Only the run that starts a conversation names one. A later move leaves
     // the field alone rather than re-asserting it, so a failed run keeps
     // pointing at the transcript of what it managed to do.
     if let Some(session) = session {
         args["session"] = json!(session);
     }
+    write_move(update, ctx, args).await?;
+    Ok(step)
+}
+
+async fn write_move(
+    update: &std::sync::Arc<dyn mecha_core::tool::Tool>,
+    ctx: &mecha_core::tool::ToolCtx,
+    mut args: Value,
+) -> Result<String> {
+    stamp(
+        &mut args,
+        mecha_core::closure::LogWords::harness("task-run"),
+    );
+    let update = update
+        .unguarded()
+        .unwrap_or_else(|| std::sync::Arc::clone(update));
     let out = update.call(args, ctx).await?;
     if out.is_error {
         bail!("kg_task_update: {}", out.content.trim());
     }
-    Ok(step)
+    Ok(out.content)
 }
 
 /// What the harness's own hand does to a row — [`move_task`]'s rule, pure so
@@ -4325,7 +4376,14 @@ async fn work(
     pick_up: bool,
     wake_wait: Option<&str>,
     start_brief: Option<&str>,
+    manager: Option<&str>,
 ) -> Result<()> {
+    if let Some(token) = manager {
+        if !auto::claim(task_id, token)? {
+            return Ok(());
+        }
+    }
+    let manager = manager.is_some();
     // Refuse unsupported history before a permit, workspace, or MCP setup.
     // Keep the later writer check and reread: this is only a preflight.
     //
@@ -4386,6 +4444,7 @@ async fn work(
     let _seat = if unattended {
         match permits()?.take(task_id)? {
             Ok(held) => Some(held),
+            Err(_) if manager => return Ok(()),
             Err(busy) => {
                 held_back()?;
                 let who: Vec<&str> = busy.iter().filter_map(|p| p.what.as_deref()).collect();
@@ -4513,12 +4572,19 @@ async fn work(
     let board: Value =
         serde_json::from_str(&out.content).context("kg_task_list did not answer with JSON")?;
 
-    let mut task = board["items"]
+    let found = board["items"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or(&[])
         .iter()
-        .find(|t| t["id"].as_str() == Some(task_id))
+        .find(|t| t["id"].as_str() == Some(task_id));
+    if manager {
+        let Some(row) = found else { return Ok(()) };
+        if !auto::allowed(&board, row, task_id)? {
+            return Ok(());
+        }
+    }
+    let mut task = found
         .cloned()
         .with_context(|| format!("no such task: {task_id} — `mecha tasks list` shows the board"))?;
 
@@ -4530,6 +4596,9 @@ async fn work(
     use mecha_core::work_brief::{execution::Recovery, Status as BriefStatus};
     let mail = task["captured_from"]["kind"] == "mail" || reply.is_some();
     let mut work_item = work_store.for_run(task_id, mail, resume)?;
+    if manager && (reply.is_some() || work_item.is_some()) {
+        return Ok(());
+    }
     // Picking up a dropped job must not put its opening back into an
     // ordinary conversation. A stale automatic wake cannot start either.
     let (resume, pick_up) = if work_item.as_ref().is_some_and(|i| i.ended()) {
@@ -4826,7 +4895,9 @@ async fn work(
         &name,
         &session.meta.id,
         &prepared.workspace,
-        if wake.is_some() {
+        if manager {
+            mecha_core::notification::StartedBy::Manager
+        } else if wake.is_some() {
             mecha_core::notification::StartedBy::FollowUp
         } else if super::actor::acting_actor() == mecha_core::closure::Actor::Owner {
             mecha_core::notification::StartedBy::Owner
@@ -5058,20 +5129,38 @@ async fn work(
     // the whole time the run is in flight rather than only after it lands —
     // and names the agent, so the Waiting view distinguishes a task the agent
     // is working from one a person owes you.
-    if move_task(
-        prepared.agent.registry(),
-        &update,
-        &tctx,
-        task_id,
-        "waiting",
-        AGENT,
-        Some(&session.meta.id),
-    )
-    .await?
-        == HarnessStep::KeepClosure
-    {
-        bail!("{task_id} was closed before its run started; nothing was worked");
-    }
+    let manager_row = if manager {
+        let Some(row) = auto::begin(
+            prepared.agent.registry(),
+            &update,
+            &tctx,
+            &task,
+            &session.meta.id,
+        )
+        .await?
+        else {
+            run_markers.clear(task_id);
+            return Ok(());
+        };
+        Some(row)
+    } else {
+        if move_task(
+            prepared.agent.registry(),
+            &update,
+            &tctx,
+            task_id,
+            "waiting",
+            AGENT,
+            Some(&session.meta.id),
+        )
+        .await?
+            == HarnessStep::KeepClosure
+        {
+            bail!("{task_id} was closed before its run started; nothing was worked");
+        }
+
+        None
+    };
 
     eprintln!(
         "working {task_id} with {} ({}) · session {}",
@@ -5267,7 +5356,7 @@ async fn work(
     // this *is* the question's taint — and where a question shared a turn
     // with something that armed it, over-tainting is the direction to err in.
     asker.stamp_taint(convo.taint);
-    notify_task_run(
+    let conclusion = notify_task_run(
         task_id,
         &_workflow_run,
         &session.meta.id,
@@ -5314,6 +5403,15 @@ async fn work(
         })?;
         still_waiting |= row.waiting();
     }
+    let put_back = manager_row
+        .as_ref()
+        .filter(|_| _workflow_run.started_by().puts_back(conclusion));
+    if put_back.is_some() && still_waiting {
+        workflows.update(task_id, |w| {
+            w.cancel_wait();
+            Ok(())
+        })?;
+    }
     let workflow_recording = workflows.finish_task(
         task_id,
         _workflow_run.run_id(),
@@ -5324,6 +5422,11 @@ async fn work(
     );
     if let Err(e) = workflow_recording {
         eprintln!("warning: workflow final state could not be saved: {e:#}");
+    }
+
+    if let Some(expected) = put_back {
+        auto::restore(prepared.agent.registry(), &update, &tctx, expected, &was).await?;
+        return outcome.map(|_| ());
     }
 
     // Only a failed *run* restores the status. A run that worked and then
@@ -6887,7 +6990,7 @@ mod tests {
             &failed,
             None,
         );
-        notify_task_run(
+        let failed_end = notify_task_run(
             "task-a",
             &start(StartedBy::Manager),
             "chat",
@@ -6896,13 +6999,14 @@ mod tests {
             &failed,
             None,
         );
+        assert!(StartedBy::Manager.puts_back(failed_end));
         assert_eq!(store.list(10).unwrap().posted, 0);
         let run = start(StartedBy::Owner);
         for _ in 0..2 {
             notify_task_run("task-a", &run, "chat", true, &convo, &failed, None);
         }
         drop(run);
-        notify_task_run(
+        let asked_end = notify_task_run(
             "task-a",
             &start(StartedBy::Manager),
             "chat",
@@ -6911,6 +7015,7 @@ mod tests {
             &failed,
             Some("q1".into()),
         );
+        assert!(!StartedBy::Manager.puts_back(asked_end));
         let listing = store.list(10).unwrap();
         assert_eq!(listing.unread, 2);
         assert!(!serde_json::to_string(&listing)
