@@ -146,6 +146,8 @@ mod imp {
     const ASKS: Duration = Duration::from_secs(1);
     /// How long a browser that was asked to close has.
     const CLOSES: Duration = Duration::from_secs(8);
+    /// And then what it leaves running.
+    const REST_CLOSES: Duration = Duration::from_secs(4);
     /// How far a page goes for one turn of a mouse's wheel, in its own pixels.
     const NOTCH: f64 = 53.0;
     const QUALITY: u8 = 70;
@@ -473,6 +475,8 @@ mod imp {
         // The one child that is not the browser's, so that none is left once
         // the browser's are gone.
         open.screen.kill().await?;
+        // Its own time, whatever the first took.
+        let until = Instant::now() + REST_CLOSES;
         while any_left()? {
             if Instant::now() > until {
                 bail!("the browser closed, and something of it did not end");

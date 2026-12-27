@@ -365,7 +365,7 @@ async function watchLive(mine) {
 
 // `mine` is a window the owner signs in to, where the vault does nothing.
 async function openLive(name, shown, mine) {
-  const size = { width: Math.min(innerWidth - 24, 9999), height: Math.min(innerHeight - 90, 9999) };
+  const size = { width: Math.max(0, Math.min(innerWidth - 24, 9999)), height: Math.max(0, Math.min(innerHeight - 90, 9999)) };
   const { view } = await sign(mine ? { act: "sign_in", name, shown, ...size } : { act: "view", name, shown });
   live = { token: view };
   waiting.length = 0;

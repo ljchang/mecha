@@ -61,6 +61,9 @@ pub fn policy() -> Value {
         "IncognitoModeAvailability": 1,
         "BrowserGuestModeEnabled": false,
         "BrowserAddPersonEnabled": false,
+        // Its dictionary is fetched from Google as each window starts, and
+        // `SpellcheckEnabled` stops the checking and not the fetch.
+        "SpellcheckLanguageBlocklist": ["en-US"],
         // Asks Google about each password that is typed.
         "PasswordLeakDetectionEnabled": false,
         "DeveloperToolsAvailability": 2,
@@ -129,11 +132,8 @@ const NOT_A_WINDOWS: &[&str] = &[
     "--disable-background-networking",
 ];
 
-/// Asked for as every window starts, by Chrome and not by a page, and refused.
-/// Shown to the owner, it would read as something the site is missing.
-const CHROMES_OWN: &str = "redirector.gvt1.com";
-
 /// The addresses a main page may have, as the extension is given them.
+/// None has a port, as no enrolled site's start has one.
 fn own(hosts: &[HostPattern]) -> Vec<String> {
     let name = |s: &str| s.replace('.', "\\.");
     let one = |host: &HostPattern| match host {
@@ -244,6 +244,10 @@ impl Window {
             Ok((said, picture))
         });
         let answered = answered.await.context("the sign-in window")?;
+        if answered.is_err() {
+            // What is left of an answer would be taken for the next one.
+            self.stop.cancel();
+        }
         answered.context("the sign-in window has closed")
     }
 
@@ -292,8 +296,7 @@ impl Window {
     pub fn unlisted(&self) -> Vec<String> {
         let refused = self.proxy.refusals().into_iter();
         let unlisted = refused.filter(|r| r.reason == super::proxy::Reason::NotAllowed);
-        let hosts = unlisted.map(|r| r.host);
-        hosts.filter(|host| host != CHROMES_OWN).collect()
+        unlisted.map(|r| r.host).collect()
     }
 
     /// Closes the browser and waits for its profile, which is where being
