@@ -75,8 +75,14 @@ impl Walls {
     }
 
     async fn at(&self, socket: &str, id: &str) -> anyhow::Result<super::Wall> {
-        // The service keeps its profiles, so each run brings its own names.
-        let id = SiteId::parse(&format!("test-{id}-{}", std::process::id())).unwrap();
+        // The service keeps its profiles, so each run brings its own names. A
+        // process's number comes round again when the machine restarts, and a
+        // new site was then found signed in.
+        static RUN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
+            format!("{}-{}", now.as_secs(), std::process::id())
+        });
+        let id = SiteId::parse(&format!("test-{id}-{}", *RUN)).unwrap();
         let stream = tokio::net::UnixStream::connect(socket).await?;
         Ok(super::linux::wall(stream, &id))
     }

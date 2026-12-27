@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 use super::inside::{Inside, PROFILE, RELAY_PORT};
 use super::proxy::{Policy, Proxy};
 use super::screen::{Ask, Said, Told, LIST_PORT, MOST_SAID, TOLD};
-use super::view::Hand;
+use super::view::{Hand, Unlisted};
 use super::{begin, flags, some_hosts, written_out, Wall};
 use crate::enrolled::Site;
 use crate::HostPattern;
@@ -163,6 +163,7 @@ pub struct Window {
     /// Whole questions only: one half read would leave its answer to the next.
     talk: Arc<tokio::sync::Mutex<Box<dyn Talk>>>,
     proxy: Arc<Proxy>,
+    unlisted: Unlisted,
     stop: CancellationToken,
     wall: std::sync::Mutex<Option<tokio::task::JoinHandle<bool>>>,
 }
@@ -190,12 +191,13 @@ impl Window {
         size: Size,
     ) -> Result<Window> {
         let size = fitted(size);
-        let tell = |browser, dictionaries, no_sandbox| {
+        let tell = |browser, _, no_sandbox| {
             let mut told = serde_json::to_value(Inside {
                 browser,
                 args: args(no_sandbox, size),
                 probe: !no_sandbox,
-                dictionaries,
+                // The policy stops the fetch of one here.
+                dictionaries: None,
             })?;
             told[TOLD] = serde_json::to_value(Told {
                 width: size.0,
@@ -217,6 +219,7 @@ impl Window {
         Ok(Window {
             talk: Arc::new(tokio::sync::Mutex::new(Box::new(begun.talk))),
             proxy: begun.proxy,
+            unlisted: Unlisted::default(),
             stop: begun.stop,
             wall: std::sync::Mutex::new(Some(begun.wall)),
         })
@@ -295,11 +298,11 @@ impl Window {
         self.done(Ask::Type { text }).await
     }
 
-    /// Hosts the site wanted that are not on its list, since the last call.
+    /// Hosts the site has wanted that are not on its list.
     pub fn unlisted(&self) -> Vec<String> {
         let refused = self.proxy.refusals().into_iter();
         let unlisted = refused.filter(|r| r.reason == super::proxy::Reason::NotAllowed);
-        unlisted.map(|r| r.host).collect()
+        self.unlisted.with(unlisted.map(|r| r.host))
     }
 
     /// Closes the browser and waits for its profile, which is where being
@@ -374,9 +377,27 @@ pub(crate) mod tests {
         Window {
             talk: Arc::new(tokio::sync::Mutex::new(Box::new(ours))),
             proxy: Arc::new(Proxy::new(Policy::only(|_| false), stop.clone())),
+            unlisted: Unlisted::default(),
             stop,
             wall: std::sync::Mutex::new(Some(wall)),
         }
+    }
+
+    /// A look whose answer never reached the page takes nothing from the next.
+    #[tokio::test]
+    async fn a_refused_host_is_told_for_as_long_as_the_window_is_open() {
+        let window = scripted(Default::default());
+        for host in ["cdn.example", "codes.example"] {
+            let (mut chrome, wall) = tokio::io::duplex(4096);
+            window.proxy.serve(wall);
+            let ask = format!("CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n");
+            chrome.write_all(ask.as_bytes()).await.unwrap();
+            let mut said = Vec::new();
+            chrome.read_to_end(&mut said).await.unwrap();
+            assert!(said.starts_with(b"HTTP/1.1 403"), "it was let through");
+            assert!(window.unlisted().contains(&host.to_string()));
+        }
+        assert_eq!(window.unlisted(), ["cdn.example", "codes.example"]);
     }
 
     /// Whoever asked for a picture may be gone before it is all there, and

@@ -319,9 +319,7 @@ function place(text) {
 }
 
 // Hosts the site wanted and did not get: a page may not work without them.
-let blocked = [];
 function showUnlisted(hosts) {
-  blocked = hosts;
   $("live-unlisted").hidden = !hosts.length;
   $("live-unlisted").querySelector("summary").textContent = `Blocked: ${hosts.length} ${hosts.length === 1 ? "address" : "addresses"} not on this site's list`;
   $("live-unlisted").querySelector("p").textContent = hosts.join(", ");
@@ -351,7 +349,7 @@ async function watchLive(mine) {
         liveSays(place(said.address));
         if (said.seen !== seen) await draw(said.picture, said.dots);
       } else liveSays(`Not shown: ${place(said.address)} is not one of the site's own pages.`);
-      if (said.unlisted) showUnlisted(said.window ? [...new Set([...blocked, ...said.unlisted])] : said.unlisted);
+      if (said.unlisted) showUnlisted(said.unlisted);
       seen = said.seen || null;
     } catch (error) {
       // A page between two addresses may miss a look. Many is a lost view.
