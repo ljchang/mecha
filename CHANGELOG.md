@@ -16,9 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **mecha no longer says something is busy when nothing is using it, in six
-  more places.** The outbox, learned rules, draft forecasts, a chat's memory,
-  watched checks and task reading could each look locked for a moment while
+- **mecha no longer says something is busy when nothing is using it, in more
+  places.** The outbox, learned rules, draft forecasts, a chat's memory,
+  watched checks, task reading and forgetting a chat could each look locked for a moment while
   mecha was starting another program. `mecha tasks read` now says when it
   skips a round.
 - **`mecha notes write` no longer says another writer is running when none is.**
