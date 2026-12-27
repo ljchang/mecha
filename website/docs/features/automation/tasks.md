@@ -47,7 +47,7 @@ it to recent activity order, change its layout or archive it. Archiving
 keeps its tasks. Open **Show archived projects** to restore it.
 
 When one active project clearly matches an open task's name, mecha
-files it there. Tap **mecha chose … · Change** on the card to pick
+files it there. It never files a task on a checklist by itself. Tap **mecha chose … · Change** on the card to pick
 another project or **No project**. Once you remove a label, mecha
 leaves the task unfiled. If the match is unclear, the task stays where
 it is. Adding a project gives mecha a reason to check again.

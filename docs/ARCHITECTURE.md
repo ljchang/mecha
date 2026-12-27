@@ -7347,9 +7347,9 @@ The log names the harness.
 
 **A project reading cannot authorize work** (W24). Under the same
 `capture.lock` and seat, `capture::read_project` sees only the quoted task
-name and numbered names of active projects. A single in-range number
-selects an existing id. A list item sees only checklists and gets an
-offer. The owner's tap uses the usual filing route. Skip generated mail
+name and numbered names of active projects that are not checklists. A
+single in-range number selects an existing id. A list item sees only
+checklists and gets an offer, since a task filed on one loses its Start. The owner's tap uses the usual filing route. Skip generated mail
 names and any task with a parent or **any** project event, including a
 clear. Before saving a match, compare the choices, the owner's log count,
 the absence of project events and the whole row. The activity stamp

@@ -57,10 +57,11 @@ pub(super) fn report() -> Result<String> {
     ))
 }
 
-fn projects(lists_only: bool) -> Result<Vec<Project>> {
+/// Checklists are only ever offered: filed on one, a task loses its Start.
+fn projects(lists: bool) -> Result<Vec<Project>> {
     let mut projects: Vec<Project> =
         serde_json::from_value(graph_json(&["--json", "projects", "list"])?)?;
-    projects.retain(|p| p.status == "active" && (!lists_only || p.layout == "checklist"));
+    projects.retain(|p| p.status == "active" && (p.layout == "checklist") == lists);
     // Activity and pins reorder the listing without changing the question.
     projects.sort_by(|a, b| a.node_id.cmp(&b.node_id));
     anyhow::ensure!(
@@ -85,7 +86,8 @@ fn receipt(home: &Path, id: &str) -> std::path::PathBuf {
 
 fn saved(path: &Path) -> Result<Option<Receipt>> {
     match fs::read(path) {
-        Ok(data) => Ok(Some(serde_json::from_slice(&data)?)),
+        // A damaged receipt only costs one more reading.
+        Ok(data) => Ok(serde_json::from_slice(&data).ok()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
@@ -111,16 +113,12 @@ pub(super) async fn read<'a>(
     if !rows.iter().any(eligible) {
         return Ok(());
     }
-    let all = projects(false)?;
-    if all.is_empty() {
+    let plain = projects(false)?;
+    let lists = projects(true)?;
+    if plain.is_empty() && lists.is_empty() {
         return Ok(());
     }
-    let lists: Vec<_> = all
-        .iter()
-        .filter(|p| p.layout == "checklist")
-        .cloned()
-        .collect();
-    let all_key = sha256_hex(&serde_json::to_vec(&(false, &all))?);
+    let plain_key = sha256_hex(&serde_json::to_vec(&(false, &plain))?);
     let lists_key = sha256_hex(&serde_json::to_vec(&(true, &lists))?);
     let h = history()?;
     for row in rows.iter().filter(|r| eligible(r)) {
@@ -132,7 +130,7 @@ pub(super) async fn read<'a>(
         let (choices, key) = if list {
             (&lists, &lists_key)
         } else {
-            (&all, &all_key)
+            (&plain, &plain_key)
         };
         if choices.is_empty() || h.last.contains_key(id) {
             continue;
@@ -291,6 +289,7 @@ esac"#,
                 assert!(!text.contains("Lamp") && text.contains("1. \"Groceries\""));
                 "1"
             } else {
+                assert!(!text.contains("Groceries"), "a checklist is only offered");
                 if text.contains("Edit me") {
                     let home = mecha_core::work::mecha_home()?;
                     let mut data = board(&home);
@@ -375,7 +374,11 @@ esac"#,
             sweep(Some(reply), 3).await?;
             let data = board(&home.dir);
             assert!(data["tasks"][0]["project_id"].is_null() && data["events"].is_null());
-            assert!(receipt(&home.dir, "t").exists());
+            let path = receipt(&home.dir, "t");
+            assert!(path.exists());
+            fs::write(path, "")?;
+            sweep(Some("1"), 3).await?;
+            assert_eq!(board(&home.dir)["tasks"][0]["project_id"], "a");
         }
         Ok(())
     }

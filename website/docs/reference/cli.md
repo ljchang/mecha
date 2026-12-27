@@ -1292,7 +1292,7 @@ command starts a run.
 
 `tasks sweep` moves idle tasks to Someday, then makes up to three
 readings. Shapes come first. For an open task with no project history,
-one clear match among your active projects applies the label. A
+one clear match among your active projects, checklists aside, applies the label. A
 `list-item` gets a checklist offer on its card instead. Generated mail
 names are skipped. An unclear match waits for a change to the name or
 eligible projects. Filing a task counts as activity.
