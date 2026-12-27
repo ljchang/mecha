@@ -7351,20 +7351,21 @@ name and numbered names of active projects that are not checklists. A single
 in-range number selects an existing id, and it must be the same project when
 the list is asked again in reverse. The reply is held to a schema: left
 free, the model explains itself first, and with one project on offer 15 of
-24 clear names were read as no match. Of names made up for five projects, 29
-of 30 clear ones are filed and 4 of 30 vague ones like "Buy paint"; asked
-once and freely in looser words it filed 42 of 90 vague ones (qwen4-35b,
-2026-12-27). A reading is two calls, or four for a list item that fits no
-checklist. Those stricter words also turned milk away from Groceries, so a
-list item is asked in looser ones. A list item sees the checklists first and
-gets an offer, since a task filed on one loses its Start. One that fits no
-checklist is then read like any other name: planks for a shed are bought for
-the shed. The owner's tap uses the usual filing route. Skip generated mail
-names and any task with a parent or **any** project event, including a
-clear. Before saving a match, compare the choices, the owner's log count,
-the absence of project events and the row. The activity stamp covers
-edits the log omits. The graph has no conditional project write, so a change
-after this check can still race the update.
+24 clear names were read as no match. A local reader answers at temperature
+zero (`tasks::steady`), since a kept answer must not be a draw. Of made-up
+names, 42 of 42 clear ones were then filed and 7 of 90 vague ones, against
+42 of 90 asked once and freely in looser words (qwen4-35b, 2026-12-27). A
+reading is two calls, or four for a list item that fits no checklist. Those
+stricter words also turned milk away from Groceries, so a list item is asked
+in looser ones. A list item sees the checklists first and gets an offer,
+since a task filed on one loses its Start. One that fits no checklist is
+then read like any other name: planks for a shed are bought for the shed.
+The owner's tap uses the usual filing route. Skip generated mail names and
+any task with a parent or **any** project event, including a clear. Before
+saving a match, compare the choices, the owner's log count, the absence of
+project events and the row. The activity stamp covers edits the log omits.
+The graph has no conditional project write, so a change after this check can
+still race the update.
 
 A changed parent and its event both count as activity in the graph.
 Parking first keeps an idle task from getting another sixty days.
