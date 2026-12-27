@@ -403,9 +403,10 @@ nobody comes back to in 30 minutes ends the browse and does not resume it.
 What the owner types is not in the step record, but the model reads the
 page they hand back, so the view says not to sign in there. A model
 that has finished does not end a browse the owner holds: the browse waits
-for the hand-back, and if the owner used the page the driver starts again
-from it, at most three times and for at most an hour (2026-12-27). The controls are offered once a
-page is open. A run that
+for the hand-back, and if the owner used the page the driver is asked again
+with its last answer, told not to do the task's acts twice, at most three
+times and for at most an hour (2026-12-27). Scrolling is looking and asks
+nothing again. The controls are offered once a page is open. A run that
 keeps no transcript (incognito, an eval case) has no record, and so no
 view.
 

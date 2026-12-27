@@ -523,7 +523,22 @@ pub const AFTER_ANSWER: std::time::Duration = std::time::Duration::from_secs(60 
 /// the harness's words and the task's, never the answer it had.
 const HANDED_BACK: &str = "The owner has used this browser themselves and handed it back to you, \
      with a page open. Read that page before anything else, and do not open another address \
-     unless the task still needs one. The task:\n\n";
+     unless the task still needs one.";
+
+/// The most of an earlier answer the driver is given back.
+const EARLIER: usize = 8000;
+
+/// What the driver is asked after the owner used the page. It starts afresh,
+/// so it is told its own last answer: without it, what was already sent or
+/// pressed for the task would be done twice.
+fn after_the_owner(task: &str, answer: &str) -> String {
+    let answer: String = answer.chars().take(EARLIER).collect();
+    format!(
+        "{HANDED_BACK} You had already done this task and answered it, and what you did stands: \
+         do not send, submit or press anything for it again. Give your answer again, changed only \
+         where the page now says otherwise.\n\nThe task:\n\n{task}\n\nYour answer was:\n\n{answer}"
+    )
+}
 
 /// The driver's answer, once the owner is done with the page. **A model that
 /// has finished does not close a browser in the owner's hand**: the hold is
@@ -563,8 +578,9 @@ async fn look_again(
         }
         let mut again = input.clone();
         let task = arg(input, "task").unwrap_or_default();
-        again["task"] = Value::String(format!("{HANDED_BACK}{task}"));
-        let next = driver.call(again, ctx).await?;
+        again["task"] = Value::String(after_the_owner(task, &out.content));
+        let next = driver.call(again, ctx).await;
+        let next = next.unwrap_or_else(|e| ToolOutput::err(format!("{e:#}")));
         // A second look that failed does not take the first one's answer.
         if next.is_error && !out.is_error {
             out.content.push_str(
@@ -932,13 +948,13 @@ mod tests {
         assert!(refused(&[]).is_empty());
     }
 
-    /// With a real browser: the tool opens a page, acts on it, and every
-    /// result is marked as from outside; a refused host is named in it.
     /// A driver that answers at once, and says what it was asked.
     struct Answers {
         asked: std::sync::Mutex<Vec<String>>,
         /// The second look does not work.
         fails: bool,
+        /// The owner uses the page again before each answer.
+        used_again: bool,
     }
 
     #[async_trait]
@@ -966,6 +982,9 @@ mod tests {
                     return Ok(ToolOutput::err("the model is gone"));
                 }
             }
+            if self.used_again {
+                ctx.browse_control.as_deref().unwrap().used_by_the_owner();
+            }
             Ok(ToolOutput::ok(format!("answer {n}")))
         }
     }
@@ -987,6 +1006,7 @@ mod tests {
             let driver = Answers {
                 asked: Default::default(),
                 fails,
+                used_again: false,
             };
             let taken = ask(&dir, &Request::Take).await.unwrap().unwrap();
             assert_eq!(taken.mode, Mode::Yours);
@@ -1007,11 +1027,34 @@ mod tests {
                 assert!(!out.is_error && out.content.starts_with("answer 1\n\n[note"));
             } else if used {
                 assert_eq!(out.content, "answer 2");
-                assert_eq!(asked[1], format!("{HANDED_BACK}the task"));
+                assert_eq!(asked[1], after_the_owner("the task", "answer 1"));
+                assert!(asked[1].ends_with("answer 1"));
             } else {
                 assert_eq!((out.content.as_str(), asked.len()), ("answer 1", 1));
             }
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// However often the page is used, the driver is asked again only so often.
+    #[tokio::test]
+    async fn a_page_used_without_end_is_looked_at_again_three_times() {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let dir = std::path::PathBuf::from(format!("/tmp/mecha-cap-{}", &id[..8]));
+        std::fs::create_dir(&dir).unwrap();
+        let ctx = ToolCtx {
+            browse_control: Some(Arc::new(Control::serve(&dir).unwrap())),
+            ..ToolCtx::default()
+        };
+        let driver = Answers {
+            asked: Default::default(),
+            fails: false,
+            used_again: true,
+        };
+        let task = json!({"task": "the task"});
+        let out = answer(&driver, task, &ctx).await.unwrap();
+        assert_eq!(out.content, "answer 4");
+        assert_eq!(driver.asked.lock().unwrap().len(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1031,6 +1074,7 @@ mod tests {
         let driver = Answers {
             asked: Default::default(),
             fails: false,
+            used_again: false,
         };
         let began = tokio::time::Instant::now();
         let acting = tokio::spawn(async move {
@@ -1048,6 +1092,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// With a real browser: the tool opens a page, acts on it, and every
+    /// result is marked as from outside; a refused host is named in it.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn the_owner_takes_over_a_browse_and_hands_it_back() {
