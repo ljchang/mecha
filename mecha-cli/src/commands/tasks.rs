@@ -330,7 +330,7 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             recent,
             limit,
             json,
-        } => read(global, task.as_deref(), recent, limit, json).await,
+        } => read(global, None, task.as_deref(), recent, limit, json).await,
         Cmd::Sweep { dry_run } => sweep(global, dry_run).await,
         Cmd::Lane {
             task,
@@ -1084,8 +1084,12 @@ pub(super) fn open_task(row: &Value) -> bool {
 const SWEEP_READS: usize = 3;
 
 async fn sweep(global: &GlobalOpts, dry_run: bool) -> Result<()> {
+    // One startup of the graph's server for both halves. The board itself is
+    // read again after parking, which changes it.
+    let mut prepared = None;
     let parked = super::someday::sweep(dry_run, async || {
-        call(global, "kg_task_list", json!({"include_closed": false})).await
+        let tools = prepared.insert(setup::prepare_tools(global, false).await?);
+        call_with(tools, "kg_task_list", json!({"include_closed": false})).await
     })
     .await;
     if dry_run {
@@ -1094,9 +1098,11 @@ async fn sweep(global: &GlobalOpts, dry_run: bool) -> Result<()> {
         }
         return Ok(());
     }
-    super::someday::note(&parked)?;
+    if let Err(e) = super::someday::note(&parked) {
+        eprintln!("mecha: could not note how the move to Someday went: {e:#}");
+    }
     then_read(parked, async |recent| {
-        read(global, None, recent, SWEEP_READS, false).await
+        read(global, prepared, None, recent, SWEEP_READS, false).await
     })
     .await
 }
@@ -1115,6 +1121,7 @@ async fn then_read(
 
 async fn read(
     global: &GlobalOpts,
+    prepared: Option<setup::PreparedTools>,
     task: Option<&str>,
     recent: bool,
     limit: usize,
@@ -1133,6 +1140,7 @@ async fn read(
     };
     let result = read_tasks(
         global,
+        prepared,
         task,
         recent,
         limit,
@@ -1169,6 +1177,7 @@ async fn read(
 
 async fn read_tasks(
     global: &GlobalOpts,
+    prepared: Option<setup::PreparedTools>,
     task: Option<&str>,
     recent: bool,
     limit: usize,
@@ -1194,7 +1203,10 @@ async fn read_tasks(
     let Ok(_seat) = permits()?.take("tasks read")? else {
         return Ok(());
     };
-    let prepared = setup::prepare_tools(global, false).await?;
+    let prepared = match prepared {
+        Some(prepared) => prepared,
+        None => setup::prepare_tools(global, false).await?,
+    };
     let board = call_with(&prepared, "kg_task_list", json!({"include_closed": false})).await?;
     let now = chrono::Utc::now();
     let week = (now - chrono::Duration::days(7))..=now;
@@ -7127,6 +7139,7 @@ mod tests {
             let result = read_tasks(
                 &global,
                 None,
+                None,
                 true,
                 3,
                 |_| {
@@ -7154,6 +7167,7 @@ mod tests {
             );
             read_tasks(
                 &global,
+                None,
                 Some("task-2"),
                 false,
                 1,
@@ -7164,6 +7178,7 @@ mod tests {
             .unwrap();
             let err = read_tasks(
                 &global,
+                None,
                 None,
                 true,
                 3,
@@ -7192,6 +7207,7 @@ mod tests {
                 let mut saved = vec![];
                 read_tasks(
                     &global,
+                    None,
                     None,
                     recent,
                     3,
