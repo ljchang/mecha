@@ -48,7 +48,11 @@ pub enum Cmd {
     },
     /// One proposed browse whole: every word that would leave this machine,
     /// and its answer once it has run.
-    Show { id: String },
+    Show {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Release it: run exactly that task in a fresh browser, and print the
     /// answer. The conversation that asked gets it too.
     Accept {
@@ -143,6 +147,11 @@ fn show(p: &BrowseProposal) -> String {
         out.push('\n');
     }
     out
+}
+
+/// [`show`] as the web app takes it.
+fn card(p: &BrowseProposal) -> serde_json::Value {
+    serde_json::json!({ "text": show(p), "site": p.site })
 }
 
 /// Outside text as a terminal may show it: control and formatting characters
@@ -302,7 +311,6 @@ pub async fn run(opts: &GlobalOpts, args: Args) -> Result<()> {
                             "kind": "browse",
                             "title": title(p),
                             "detail": detail(p),
-                            "site": p.site,
                             "status": p.status,
                             "session_id": p.session_id,
                             "call_id": p.call_id,
@@ -328,11 +336,15 @@ pub async fn run(opts: &GlobalOpts, args: Args) -> Result<()> {
                 println!("No proposed browses are waiting on you.");
             }
         }
-        Cmd::Show { id } => {
+        Cmd::Show { id, json } => {
             let store = BrowseProposalStore::open_existing_default()
                 .with_context(|| format!("no such proposed browse: {id}"))?;
             store.settle_interrupted(Utc::now())?;
-            print!("{}", show(&store.find(&id)?));
+            let p = store.find(&id)?;
+            match json {
+                true => println!("{}", card(&p)),
+                false => print!("{}", show(&p)),
+            }
         }
         Cmd::Accept {
             id,
@@ -408,6 +420,9 @@ mod tests {
         assert!(said.contains("acme is opened, signed in as you"), "{said}");
         assert!(!said.contains("signed in nowhere") && said.contains("⚠"));
         assert_eq!(title(&p), "acme: Read the orders");
+        // And beside the buttons, which the text alone does not reach.
+        assert_eq!(card(&p)["site"], "acme");
+        assert_eq!(card(&p)["text"], said);
     }
 
     /// A second click is told so, and starts no process.

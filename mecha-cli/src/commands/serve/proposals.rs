@@ -329,12 +329,18 @@ pub async fn detail(
     State(_state): St,
     UrlPath((store, id)): UrlPath<(String, String)>,
 ) -> Response {
-    let (_, src) = match source_of(&store) {
+    card(&store, id).await
+}
+
+async fn card(store: &str, id: String) -> Response {
+    let (_, src) = match source_of(store) {
         Ok(v) => v,
         Err(r) => return *r,
     };
     let mut argv = src.show.clone();
-    if store == "proposedjobs" {
+    // A card that says more than the text does asks for it as fields.
+    let fields = matches!(store, "proposedjobs" | "browses");
+    if fields {
         argv.push("--json".into());
     }
     // The id is a URL path segment, so it is caller-controlled text, and
@@ -346,14 +352,10 @@ pub async fn detail(
     argv.push("--".into());
     argv.push(id);
     match run(&src, &argv).await {
-        Ok(text) if store == "proposedjobs" => {
-            match serde_json::from_str::<serde_json::Value>(&text) {
-                Ok(card) => Json(card).into_response(),
-                Err(_) => {
-                    (StatusCode::BAD_GATEWAY, "Could not read the proposed job.").into_response()
-                }
-            }
-        }
+        Ok(text) if fields => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(card) => Json(card).into_response(),
+            Err(_) => (StatusCode::BAD_GATEWAY, "Could not read the proposal.").into_response(),
+        },
         Ok(text) => Json(Detail { text }).into_response(),
         Err(r) => *r,
     }
@@ -535,6 +537,26 @@ echo 'Accepted.'
             std::fs::read_to_string(child.with_extension("body")).unwrap(),
             r#"{"program":"private"}"#
         );
+    }
+
+    /// Which site a browse would open is said beside its buttons, so the card
+    /// brings it: only some of the callers that open one have the list's row.
+    #[tokio::test]
+    async fn a_browses_card_brings_its_site() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::testenv::HomeGuard::new("browse-card");
+        let child = home.dir.join("verb");
+        let script = "#!/bin/sh\ntest \"$*\" = 'browses show --json -- --id' && \
+                      echo '{\"text\":\"words\",\"site\":\"acme\"}'\n";
+        std::fs::write(&child, script).unwrap();
+        std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let shown = super::super::review::JSON_CHILD_EXE
+            .scope(child, card("browses", "--id".into()))
+            .await;
+        let body = axum::body::to_bytes(shown.into_body(), 1 << 16).await;
+        let shown: serde_json::Value = serde_json::from_slice(&body.unwrap()).unwrap();
+        assert_eq!(shown["site"], "acme", "{shown}");
+        assert_eq!(shown["text"], "words");
     }
 
     /// Every store this pane offers must still be a queue the backlog reports

@@ -92,7 +92,7 @@
       if (reading !== opened) return;
       if (typeof card?.text !== 'string' || !card.text.trim()) throw new Error('Could not read this proposal.');
       if (store === 'proposedjobs' && card.id !== row.id) throw new Error('Proposal id changed.');
-      reading = { row, store, pending: card.pending !== false, text: card.text, card: store === 'proposedjobs' && card.edit ? card : null };
+      reading = { row, store, site: card.site, pending: card.pending !== false, text: card.text, card: store === 'proposedjobs' && card.edit ? card : null };
       error = null;
     } catch (e) {
       if (reading !== opened) return;
@@ -260,8 +260,8 @@
         {:else if store === 'proposedjobs'}
           Accepting makes it a job, switched on: it runs on its schedule, reads only, and holds
           anything it would send in Drafts. Edit, pause or delete it in Tasks → Schedules.
-        {:else if store === 'browses' && reading.row.site}
-          Accepting opens {reading.row.site}, signed in as you, for exactly this task. It can read
+        {:else if store === 'browses' && reading.site}
+          Accepting opens {reading.site}, signed in as you, for exactly this task. It can read
           your account and not change anything. The answer goes back to the chat that asked.
         {:else if store === 'browses'}
           Accepting sends exactly this task to a new browser, signed in nowhere. The websites it

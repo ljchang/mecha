@@ -882,46 +882,62 @@ fn read_capped(path: &Path) -> io::Result<String> {
 fn written_as(value: &str) -> Vec<zeroize::Zeroizing<String>> {
     use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
     use base64::Engine;
-    let hex = |upper: bool| -> String {
-        let of = |b: &u8| match upper {
-            true => format!("{b:02X}"),
-            false => format!("{b:02x}"),
-        };
-        value.as_bytes().iter().map(of).collect()
+    use std::fmt::Write;
+    use zeroize::Zeroizing;
+    // With room for the longest there is, six for one: a string that grows
+    // leaves what it held behind.
+    let each = |write: &dyn Fn(&mut String, u8)| {
+        let mut out = Zeroizing::new(String::with_capacity(value.len() * 6));
+        value.bytes().for_each(|b| write(&mut out, b));
+        out
     };
-    let in_an_address = |upper: bool| -> String {
-        let of = |b: &u8| match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                char::from(*b).to_string()
-            }
-            b if upper => format!("%{b:02X}"),
-            b => format!("%{b:02x}"),
-        };
-        value.as_bytes().iter().map(of).collect()
+    let hex = |upper: bool| {
+        each(&|out, b| {
+            let _ = match upper {
+                true => write!(out, "{b:02X}"),
+                false => write!(out, "{b:02x}"),
+            };
+        })
     };
-    let json = serde_json::to_string(value).unwrap_or_default();
-    let json = json.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
-    let json = json.unwrap_or(value).to_string();
-    let html = value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;");
-    let backwards = value.chars().rev().collect();
-    [
-        value.to_string(),
-        json,
+    let in_an_address = |upper: bool| {
+        each(&|out, b| {
+            let _ = match b {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    out.write_char(char::from(b))
+                }
+                b if upper => write!(out, "%{b:02X}"),
+                b => write!(out, "%{b:02x}"),
+            };
+        })
+    };
+    let mut html = Zeroizing::new(String::with_capacity(value.len() * 6));
+    for c in value.chars() {
+        match c {
+            '&' => html.push_str("&amp;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '"' => html.push_str("&quot;"),
+            c => html.push(c),
+        }
+    }
+    let mut backwards = Zeroizing::new(String::with_capacity(value.len()));
+    backwards.extend(value.chars().rev());
+    let mut json = Zeroizing::new(Vec::with_capacity(value.len() * 6 + 2));
+    let _ = serde_json::to_writer(&mut *json, value);
+    let json = std::str::from_utf8(&json).ok();
+    let json = json.and_then(|s| s.strip_prefix('"')?.strip_suffix('"'));
+    vec![
+        Zeroizing::new(value.to_string()),
+        Zeroizing::new(json.unwrap_or(value).to_string()),
         html,
         in_an_address(true),
         in_an_address(false),
         hex(true),
         hex(false),
-        STANDARD_NO_PAD.encode(value),
-        URL_SAFE_NO_PAD.encode(value),
+        Zeroizing::new(STANDARD_NO_PAD.encode(value)),
+        Zeroizing::new(URL_SAFE_NO_PAD.encode(value)),
         backwards,
     ]
-    .map(zeroize::Zeroizing::new)
-    .into()
 }
 
 #[cfg(test)]
