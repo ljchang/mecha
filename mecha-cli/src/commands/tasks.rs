@@ -1196,11 +1196,16 @@ enum ReadFor<'a> {
 /// A name is read once and the answer kept, so take the likeliest answer and
 /// not a draw. Drawn, a clear match came back "none" one time in five. A
 /// hosted model may refuse the setting, so only a local one is given it.
-/// The repetition `ProviderConfig::temperature` warns of needs more than the
-/// one word these answers are.
+/// Only where the reply is held to a schema, too: left free at zero, a model
+/// can fall into the repetition `ProviderConfig::temperature` warns of. This
+/// departs from the preset's sampling on purpose, for these answers alone.
 fn steady(cfg: &mecha_core::config::ProviderConfig) -> mecha_core::config::ProviderConfig {
     let mut cfg = cfg.clone();
-    if cfg.kind == "local" {
+    let held = !matches!(
+        cfg.structured_output,
+        mecha_core::config::StructuredOutput::Disabled
+    );
+    if cfg.kind == "local" && held {
         cfg.temperature = Some(0.0);
     }
     cfg
@@ -6490,15 +6495,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_local_reader_is_held_steady() {
-        let of = |kind: &str| mecha_core::config::ProviderConfig {
-            kind: kind.into(),
-            temperature: Some(0.7),
-            ..Default::default()
-        };
-        assert_eq!(steady(&of("local")).temperature, Some(0.0));
-        for kind in ["openai", "anthropic"] {
-            assert_eq!(steady(&of(kind)).temperature, Some(0.7));
+    fn only_a_local_reader_held_to_a_schema_is_steady() {
+        use mecha_core::config::StructuredOutput::{Disabled, JsonSchema, LlamaJson};
+        for (kind, structured_output, want) in [
+            ("local", LlamaJson, 0.0),
+            ("local", JsonSchema, 0.0),
+            ("local", Disabled, 0.7),
+            ("openai", JsonSchema, 0.7),
+            ("anthropic", JsonSchema, 0.7),
+        ] {
+            let cfg = mecha_core::config::ProviderConfig {
+                kind: kind.into(),
+                temperature: Some(0.7),
+                structured_output,
+                ..Default::default()
+            };
+            assert_eq!(steady(&cfg).temperature, Some(want), "{kind}");
         }
     }
 

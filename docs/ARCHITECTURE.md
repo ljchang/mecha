@@ -7352,7 +7352,7 @@ in-range number selects an existing id, and it must be the same project when
 a list of two or more is asked again in reverse. Where the provider sends
 schemas (`structured_output`) the reply is held to one: left free, the model
 explains itself first, and with one project on offer 15 of 24 clear names
-were read as no match. A local reader answers at temperature zero
+were read as no match. A local reader held to a schema answers at temperature zero
 (`tasks::steady`), since a kept answer must not be a draw. Of made-up names,
 42 of 42 clear ones were then filed and 7 of 90 vague ones, against 42 of 90
 asked once and freely in looser words (qwen4-35b, 2026-12-27). A reading is
