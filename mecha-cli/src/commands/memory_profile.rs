@@ -117,8 +117,7 @@ impl RunMemory {
         Ok(self)
     }
 
-    /// The same query builder and delivery stem on both surfaces. Explicit
-    /// --memory-deliver also shows the model empty packets and refusals.
+    /// Explicit --memory-deliver also shows empty packets and refusals.
     pub(super) async fn deliver(
         &self,
         agent: &mecha_core::agent::Agent,
@@ -127,19 +126,7 @@ impl RunMemory {
     ) -> Option<String> {
         use mecha_core::memory_session::{delivery_input, delivery_text};
         let input = delivery_input(prompt)?;
-        let content = if self.task {
-            match self
-                .memory
-                .task_delivery(&self.run, agent, convo, input)
-                .await
-            {
-                Ok(content) => content?,
-                Err(error) => {
-                    tracing::debug!(%error, "task memory delivery unavailable");
-                    return None;
-                }
-            }
-        } else {
+        let content = {
             let dispatched = agent
                 .dispatch_one(agent.context(), convo, "goal_context", input, &None)
                 .await;

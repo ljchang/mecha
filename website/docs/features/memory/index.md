@@ -64,17 +64,25 @@ The opening instruction counts as outside content, including your `--note`,
 because a mail rule or a model can also write the board fields it contains.
 `mecha run` and CLI chat still select a store with `--episodic-memory FILE`.
 
-When recording starts for a new **Contact someone** or **Gather material
-and draft** task, mecha searches earlier work using the task's name and
-kind. The run starts with what earlier runs found. If that includes
-outside information, mecha cannot fetch web pages during that run.
-It can still search the web with restrictions. If nothing matches, the
-run starts as usual.
+With `memory`, `recall` and `work_notes` on and a complete store, every
+new board task searches notes and passages by name. This includes
+automatic starts. Tasks also search by what a tool returned. The two
+best matches have their own space.
 
-Look-ups and other kinds of tasks only search memory on demand.
-Continuing a task or answering a question does not trigger another search.
-A task cannot recall its own session. It keeps its usual goal tool and
-examples. It can ask for memory through `goal_context` when both that
+A task also gets up to six earlier notes about that task from other
+sessions, within 4,096 bytes. Decisions and open items come first, newest
+first in each group. The block says how many were left out. These
+notes still arrive when the embeddings server is down because the board
+already knows which task they belong to. Picking up a task, waking it or
+answering its question brings in only new entries.
+
+A clean task gets only clean notes. Once it reads outside content, it
+can receive quarantined notes marked as outside content. All notes count
+as private. This can block a page fetch even on a clean task because
+the fetch both reads outside content and sends a URL chosen by the model.
+A task that starts with notes is told this, so it can plan around it.
+
+A task keeps its usual goal tool and examples. It can ask for memory through `goal_context` when both that
 name and `memory_search` are free and there are no existing goal examples.
 
 A run that parks a question is saved. Answering, using `--resume` or
@@ -592,8 +600,9 @@ It is off until you turn it on.
   it can also receive quarantined entries, marked as outside content.
   A direct `span_recall` search by the model can return outside passages
   and quarantined entries even in a clean chat, which then becomes untrusted.
-- `mecha features` reports how many entries were handed over and how many
-  quarantined entries were held back from clean chats. If notes cannot be
+- `mecha features` reports how many matches were handed over and how many
+  quarantined entries were held back from clean runs. The separate notes
+  selected by task id are outside these counts. If notes cannot be
   read, the `work_notes` row says so and passage search still works.
 - Only clean passages are handed over automatically: your own words, and what was said or
   read in a session that nothing from outside (a web page, mail, an external

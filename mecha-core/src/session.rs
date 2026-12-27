@@ -399,6 +399,14 @@ impl ChatMemoryMarker {
     }
 }
 
+/// One complete block of recalled context, kept out of observations.
+#[cfg(feature = "memory-prototype")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Recalled {
+    pub text: String,
+    pub external: bool,
+}
+
 // The two run-describing rows, `Outcome(RunStats)` and `Config(RunConfig)`,
 // are each a few hundred bytes larger than a message, and they trade places
 // as the largest whenever either grows a field: boxing one makes the other
@@ -546,6 +554,13 @@ pub enum Record {
     Extend {
         index: usize,
         blocks: Vec<crate::message::Block>,
+    },
+    /// A task reader's receipt before the next request. The message
+    /// itself is replayed only from the normal message stream.
+    #[cfg(feature = "memory-prototype")]
+    TaskRecall {
+        keys: Vec<String>,
+        blocks: Vec<Recalled>,
     },
     /// The exact owner block for a plan approval. Its model-facing rendering
     /// is a fixed sentence which does not contain the word "Approve".
@@ -3176,7 +3191,7 @@ impl Session {
                 // this rebuilds, so never in a model's context. Its reader is
                 // `Session::programs_ever`.
                 #[cfg(feature = "memory-prototype")]
-                Ok(Record::TaskApproval { .. }) => {}
+                Ok(Record::TaskApproval { .. } | Record::TaskRecall { .. }) => {}
                 Ok(Record::Program { .. }) => {}
                 // Diagnostic: the errored run's messages, if the host kept
                 // them, are already above as messages.

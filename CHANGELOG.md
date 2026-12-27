@@ -103,6 +103,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Board tasks with recall and work notes enabled receive earlier notes
+  for the task even when embeddings are down. Fresh tasks of every shape
+  search by name. The first outside read can bring in quarantined notes.
+  Resuming skips entries already handed over. Receiving private notes can
+  block page fetches.
+
 - **Sign in to a site yourself, in a window of your own.** For a site that
   checks you are a person or sends you a code, press "Sign in myself" on
   the vault's page. You get an ordinary Chrome window for that site. Press

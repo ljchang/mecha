@@ -499,71 +499,14 @@ pub(super) struct Recall {
 /// `RECALL_DEADLINE` is long enough to let through.
 const WARM_FOR: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
-/// The most searches the harness makes after calls in one turn of a chat.
-const RECALLS_A_TURN: u32 = 4;
-
-/// The longest a turn waits on one search of the index: a backstop for an
-/// embeddings server that is not answering, whose own client would wait two
-/// minutes. Not what makes a search quick: that is the server being up,
-/// which a chat's page asks for when it opens (`Recall::warm`). Not the
-/// brief's two seconds either, which were set against a local board read
-/// and are under the server's start on demand (three to four seconds, by
-/// `docs/LLAMA-SERVER.md`; not measured again here): a page left open past
-/// the server's idle stop still meets a cold one, and six seconds lets that
-/// first search through.
-const RECALL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(6);
-
+use crate::commands::recall;
 #[cfg(feature = "memory-prototype")]
-pub(super) fn configure_notes(
-    index: &mecha_core::tool::spans::Spans,
-    config: &mecha_core::config::Config,
-) {
-    use mecha_core::{
-        feature::{switched_on, Feature},
-        memory_home,
-        tool::spans::NoteSource,
-    };
-    let source = || -> Option<NoteSource> {
-        if !switched_on(config, Feature::Recall) || !switched_on(config, Feature::WorkNotes) {
-            return None;
-        }
-        let home = mecha_core::work::mecha_home().ok()?;
-        if !memory_home::initialized(&home) {
-            return None;
-        }
-        Some(Arc::new(mecha_core::memory_session::current_notes(home)))
-    };
-    index.set_zone(config.agent.timezone());
-    index.set_notes(source());
-}
+pub(super) use crate::commands::recall::configure_notes;
 
 impl Recall {
     fn open(sessions: &std::path::Path) -> Option<Self> {
-        use mecha_core::tool::spans;
-        let home = mecha_core::work::mecha_home().ok()?;
-        // The one embeddings server, at the address the owner's config gives
-        // every client in this process (`[documents] embed_url`, as
-        // `setup::file_embedder` reads it), and its default where there is
-        // no such table. Not the graph server's environment variable, which
-        // mecha writes for that server and never has itself (review of
-        // #890).
-        let url = mecha_core::config::Config::load_global()
-            .ok()
-            .and_then(|cfg| cfg.documents.map(|d| d.embed_url))
-            .unwrap_or_else(|| "http://127.0.0.1:8081".to_string());
-        let embedder = match mecha_core::embed::Embedder::new(&url) {
-            Ok(embedder) => embedder,
-            Err(e) => {
-                tracing::warn!("recall has no embeddings server to ask ({url}): {e:#}");
-                return None;
-            }
-        };
         Some(Recall {
-            index: Arc::new(spans::Spans::shared(
-                spans::dir_in(&home),
-                sessions.to_path_buf(),
-                embedder,
-            )),
+            index: Arc::new(recall::open(sessions)?),
             refreshed: Arc::default(),
             refreshing: Arc::default(),
             warmed: Arc::default(),
@@ -2962,11 +2905,12 @@ pub(super) async fn open_task_conversation(
             .as_ref()
             .is_some_and(|c| c.messages.is_empty());
         if let Some(convo) = ws.conversation.as_mut().filter(|_| fresh) {
-            seed.push_str(&crate::commands::tasks::task_notes(
-                &task,
-                convo,
-                ws.session.kept().context("Task conversation missing.")?,
-            )?);
+            let session = ws.session.kept().context("Task conversation missing.")?;
+            let notes = crate::commands::tasks::task_notes(&task, convo)?;
+            if !notes.is_empty() {
+                session.append(&mecha_core::session::Record::Taint(convo.taint))?;
+                seed.push_str(&notes);
+            }
         }
         (ws.session.id().to_string(), fresh)
     };
@@ -5942,77 +5886,23 @@ fn begin_turn(
                         .is_some()
             }));
         if let Some((recall, kept)) = &recall {
-            use mecha_core::tool::spans;
             let chat = kept.meta.id.clone();
             recall.refresh_once_for(&chat);
-            if !asked.trim().is_empty() {
-                let input = spans::from_the_door(spans::delivery_input(&asked), &chat, conversation.taint);
-                // Under a deadline: the turn does not wait on a slow
-                // embeddings server. Late or failed, nothing is handed
-                // over before this turn, and the log says which.
-                //
-                // The conversation holds the owner's earlier words once
-                // they are handed over, and not because the index was
-                // asked: a chat that was told nothing is left as it was,
-                // as corrections leaves it. The tool declares private data
-                // for what it may return, and the dispatch arms on that.
-                let taint_before = conversation.taint;
-                let found = tokio::time::timeout(
-                    RECALL_DEADLINE,
-                    agent.dispatch_one(&cx, &mut conversation, spans::NAME, input, &None),
-                )
-                .await;
-                match found {
-                    Ok(d) if d.is_error => {
-                        conversation.taint = taint_before;
-                        tracing::warn!("recall could not search for this turn: {}", d.content)
-                    }
-                    Ok(d) if d.content.trim() != spans::NOTHING => {
-                        let text = if d.external {
-                            mecha_core::agent::outside_recall(spans::DELIVERY_STEM, spans::NAME, &d.content, cx.tools.security.mark_untrusted_output)
-                        } else {
-                            format!("{}{}", spans::OWN_DELIVERY_STEM, spans::in_own_voice(&d.content))
-                        };
-                        mecha_core::agent::append_user_text(
-                            &mut conversation.messages,
-                            text.clone(),
-                        );
-                        let index = conversation.messages.len() - 1;
-                        if let Err(e) = kept.append(&Record::Extend {
-                            index,
-                            blocks: vec![Block::text(text)],
-                        }) {
-                            tracing::warn!("a recall hand-over was not recorded: {e:#}");
-                        }
-                        if let Err(e) = kept.append(&Record::Taint(conversation.taint)) {
-                            tracing::warn!("a recall hand-over's taint was not recorded: {e:#}");
-                        }
-                        before = conversation.messages.clone().into();
-                    }
-                    Ok(_) => conversation.taint = taint_before,
-                    Err(_) => {
-                        conversation.taint = taint_before;
-                        tracing::warn!("recall did not answer in time; nothing handed over")
-                    }
+            if let Some(text) = mecha_core::tool::spans::opening_search(
+                &agent, &cx, &mut conversation, &chat, &asked,
+                tokio::time::Instant::now() + mecha_core::tool::spans::RECALL_DEADLINE,
+            ).await {
+                mecha_core::agent::append_user_text(&mut conversation.messages, text.clone());
+                let index = conversation.messages.len() - 1;
+                if let Err(e) = kept.append(&Record::Extend { index, blocks: vec![Block::text(text)] }) {
+                    tracing::warn!("a recall hand-over was not recorded: {e:#}");
                 }
+                if let Err(e) = kept.append(&Record::Taint(conversation.taint)) {
+                    tracing::warn!("a recall hand-over's taint was not recorded: {e:#}");
+                }
+                before = conversation.messages.clone().into();
             }
-            let asking = chat.clone();
-            cx.recall_on_result = Some(mecha_core::agent::ResultRecall {
-                tool: spans::NAME.into(),
-                input: Arc::new(move |tool, input, result, taint| {
-                    let asked = spans::result_input(tool, input, result)?;
-                    Some(spans::from_the_door(asked, &asking, taint))
-                }),
-                stem: spans::OWN_CUE_STEM.into(),
-                outside_stem: Some(spans::CUE_STEM.into()),
-                nothing: spans::NOTHING.into(),
-                failed_stem: spans::FAILED_STEM.into(),
-                limit: RECALLS_A_TURN,
-                // A person is waiting on the turn: the same bound as the
-                // search before it.
-                deadline: Some(RECALL_DEADLINE),
-                own_voice: true,
-            });
+            cx.recall_on_result = Some(mecha_core::tool::spans::after_calls(chat));
         }
         let outcome = agent.run_in(&cx, &mut conversation, Some(tx)).await;
         let _ = forwarder.await;

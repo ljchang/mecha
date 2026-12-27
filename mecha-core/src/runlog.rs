@@ -907,7 +907,7 @@ fn exhaustive(record: &Record) {
         // no rate here. Its reader is the call report.
         Record::RunError { .. } => {}
         #[cfg(feature = "memory-prototype")]
-        Record::TaskApproval { .. } => {}
+        Record::TaskApproval { .. } | Record::TaskRecall { .. } => {}
     }
 }
 

@@ -304,7 +304,7 @@ pub(super) struct Walk<'a> {
     session_id: &'a str,
     owner_text: &'a str,
     opening: Option<&'a TaskOpening>,
-    task_delivery: Option<&'a str>,
+    recalled: BTreeMap<String, bool>,
     // Where append_user_text would fold an answer into the previous tail.
     parked_tail: Option<usize>,
     tracked_recall: bool,
@@ -362,7 +362,7 @@ impl<'a> Walk<'a> {
             session_id,
             owner_text,
             opening: None,
-            task_delivery: None,
+            recalled: BTreeMap::new(),
             parked_tail: None,
             tracked_recall: true,
             attempts,
@@ -448,6 +448,10 @@ impl<'a> Walk<'a> {
                 self.intake.unplaced();
                 continue;
             };
+            if let Some(&outside) = self.recalled.get(&text) {
+                self.intake.result(Some(outside));
+                continue;
+            }
             let Some(at) = self.steers.iter().position(|steer| *steer == text) else {
                 if !supported_note(&text, &self.configured, &self.calls) {
                     self.intake.unplaced();
@@ -534,18 +538,17 @@ impl<'a> Walk<'a> {
                 answer,
             );
         }
-        let mut next = start + opening.blocks.len();
-        if let Some(text) = self.task_delivery {
-            // Only this exact block in the opening can spend attempt zero.
-            // A board goal_context later in the transcript is still the board's.
+        ensure!(
+            self.recalled.len() == opening.recalled.len(),
+            "unexpected task opening receipt"
+        );
+        for text in &opening.recalled {
             ensure!(
-                blocks.next() == Some(Block::text(text))
-                    && self.delivery(text)?
-                    && self.delivered.contains(&0),
-                "task delivery changed"
+                blocks.next() == Some(Block::text(text)) && self.recalled.contains_key(text),
+                "task recall changed"
             );
-            next += 1;
         }
+        let next = start + opening.blocks.len() + opening.recalled.len();
         self.folded(line, base, next, blocks.collect());
         self.messages += 1;
         Ok(())
@@ -591,7 +594,12 @@ impl<'a> Walk<'a> {
             .collect::<Result<Vec<_>>>()?;
         let owner_text = self.owner_text;
         let anchor = if let Some(opening) = self.opening {
-            let expected: Vec<_> = opening.blocks.iter().map(Block::text).collect();
+            let expected: Vec<_> = opening
+                .blocks
+                .iter()
+                .chain(&opening.recalled)
+                .map(Block::text)
+                .collect();
             let index = self.earlier.len() - usize::from(self.parked_tail.is_some());
             let found = messages
                 .get(index)
@@ -703,6 +711,9 @@ impl<'a> Walk<'a> {
                         external = self.intake.owner();
                         call = None;
                         (PassageKind::UserRequest, "text", text)
+                    } else if let Some(&outside) = self.recalled.get(&text) {
+                        self.intake.result(Some(outside));
+                        continue;
                     } else if let Some(at) = self
                         .steers
                         .iter()
@@ -999,6 +1010,7 @@ pub(super) fn capture(
     let mut anchors = 0;
     let mut taint = false;
     let mut pickup = None;
+    let mut recall_taint = crate::agent::Taint::default();
     let mut recorded_untrusted = None;
     let mut ended = false;
     let span = records(bytes)?;
@@ -1048,23 +1060,7 @@ pub(super) fn capture(
             .collect(),
     );
     let tool_created = state.tool_created;
-    let mut opening = f.range.as_ref().map(|r| r.opening.clone());
-    if let Some(delivery) = &state.delivery {
-        let seed = opening
-            .as_mut()
-            .filter(|o| o.blocks.len() == 1 && o.answer.is_none())
-            .ok_or_else(|| anyhow::anyhow!("unexpected task delivery"))?;
-        ensure!(
-            start == 0 && attempts.first() == Some(&delivery.attempt),
-            "task delivery attempt changed"
-        );
-        seed.blocks[0] = seed
-            .delivery_seed
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("missing delivery seed"))?;
-        walk.task_delivery = Some(&delivery.block);
-    }
-    walk.opening = opening.as_ref();
+    walk.opening = f.range.as_ref().map(|r| &r.opening);
     if let Some(prior) = &prior {
         walk.hold(&prior.messages)?;
         walk.parked_tail = prior
@@ -1075,7 +1071,8 @@ pub(super) fn capture(
         walk.tracked_recall = tool_created;
     }
     walk.expect_steers(steers);
-    for (line, r) in span.into_iter().enumerate().skip(start) {
+    let mut rows = span.into_iter().enumerate().skip(start).peekable();
+    while let Some((line, r)) = rows.next() {
         ensure!(!ended, "ordinary transcript appended after outcome");
         match r {
             Record::Meta(m) => {
@@ -1152,6 +1149,47 @@ pub(super) fn capture(
                 );
                 walk.rewrite(line, messages)?;
             }
+            // A receipt and its preceding checkpoint are one hand-over.
+            // Neither can replace the final taint after the native messages.
+            Record::Taint(t)
+                if f.range.is_some()
+                    && config == 1
+                    && matches!(rows.peek(), Some((_, Record::TaskRecall { .. }))) =>
+            {
+                let Some((_, Record::TaskRecall { blocks, .. })) = rows.next() else {
+                    unreachable!()
+                };
+                ensure!(
+                    !taint && t.private && !blocks.is_empty(),
+                    "invalid task recall checkpoint"
+                );
+                recall_taint.merge(t);
+                for block in blocks {
+                    use crate::tool::spans;
+                    let marked = spans::outside_block(&block.text);
+                    ensure!(
+                        if block.external {
+                            marked && t.untrusted
+                        } else {
+                            !marked
+                                && (block.text.starts_with(spans::TASK_STEM)
+                                    || block.text.starts_with(spans::OWN_DELIVERY_STEM)
+                                    || block.text.starts_with(spans::OWN_CUE_STEM))
+                        },
+                        "invalid task recall origin"
+                    );
+                    walk.recalled.insert(block.text, block.external);
+                }
+            }
+            // Verified board notes or a reply wake, before any seed.
+            Record::Taint(t)
+                if f.range.is_some() && config == 0 && t.private && !recall_taint.private =>
+            {
+                recall_taint.merge(t);
+                if t.untrusted {
+                    walk.intake.ambient();
+                }
+            }
             // A board pickup adds one private checkpoint before the first
             // message in this range. It can only raise provenance, and
             // cannot stand in for the final checkpoint after the run.
@@ -1166,6 +1204,11 @@ pub(super) fn capture(
                 }
             }
             Record::Taint(recorded) => {
+                ensure!(
+                    (!recall_taint.private || recorded.private)
+                        && (!recall_taint.untrusted || recorded.untrusted),
+                    "task recall taint lost"
+                );
                 ensure!(
                     pickup
                         .is_none_or(|outside| recorded.private && (!outside || recorded.untrusted)),

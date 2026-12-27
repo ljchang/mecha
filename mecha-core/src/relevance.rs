@@ -1,9 +1,8 @@
 //! Whether an earlier record bears on what is asked, for a hand-over nobody
 //! asked for.
 //!
-//! The harness searches earlier work by itself in two places: before a web
-//! chat's turn and after its calls (`tool::spans`), and before a fresh board
-//! task (`memory_session`). A model that searches picks its words and can
+//! Web chats and board runs search earlier work through `tool::spans`.
+//! A model that searches picks its words and can
 //! set a poor result aside. A hand-over it did not ask for is read as bearing
 //! on the work, and marks the conversation private, so a poor one costs more
 //! than none.
@@ -18,16 +17,9 @@
 //! the record they read as common, and the one earlier conversation about the
 //! subject was the one that could not be found (2026-12-24).
 //!
-//! Each store compares words as it holds them: the task store by their stems,
-//! the chat index by the forms written. A store with a handful of
-//! conversations has no common words (`FEW`), and next to nothing to hand
-//! over.
-//!
-//! **In the task store a record that holds every word asked bears on it too**,
-//! however common the words. A task done again names itself in each earlier
-//! run, so by the fifth its own words were common and its own history was
-//! what it was refused (2026-12-25). Chat has no such rule: a greeting holds
-//! every word of a greeting.
+//! The index compares words as written. A store with a handful of
+//! conversations has no common words (`FEW`). Work notes also have a
+//! topic and board identity, whose rules live in `tool::spans`.
 //!
 //! The cost is a question with one telling word in it, which is handed
 //! nothing.

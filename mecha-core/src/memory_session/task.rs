@@ -18,15 +18,11 @@ pub struct TaskOpening {
     pub(super) blocks: Vec<String>,
     pub(super) answer: Option<String>,
     pub(super) plan: bool,
-    // Both possible seeds are fixed before reading the store. Only the
-    // matching attempt and complete second block authorize the second.
+    // Older frozen ranges include this field. Their original bytes remain sealed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) delivery_seed: Option<String>,
-}
-
-pub(super) struct Delivery {
-    pub attempt: authority::Attempt,
-    pub block: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) recalled: Vec<String>,
 }
 
 impl TaskOpening {
@@ -39,14 +35,14 @@ impl TaskOpening {
             answer: None,
             plan: false,
             delivery_seed: None,
+            recalled: Vec::new(),
         }
     }
 
-    pub fn fresh(seed: &str, delivery_seed: String) -> Self {
-        Self {
-            delivery_seed: Some(delivery_seed),
-            ..Self::seed(seed, None)
-        }
+    /// Kept separate from the seed and from every owner answer position.
+    pub fn with_recall(mut self, recalled: &[String]) -> Self {
+        self.recalled = recalled.to_vec();
+        self
     }
 
     /// Only for the host's owner-authenticated answer path.
@@ -60,6 +56,7 @@ impl TaskOpening {
             answer: Some(answer.into()),
             plan: question.kind == QuestionKind::Plan,
             delivery_seed: None,
+            recalled: Vec::new(),
         }
     }
 
@@ -163,61 +160,6 @@ impl SessionMemory {
             "the answer exceeds the memory passage limit"
         );
         self.begin_recording(session, &prompt, goal, Some(opening))
-    }
-
-    /// A single host lookup. The model never gets this reader. Dispatch
-    /// against a copy so an empty result cannot arm the live conversation.
-    pub async fn task_delivery(
-        &self,
-        run: &SessionMemoryRun,
-        agent: &crate::agent::Agent,
-        convo: &mut crate::agent::Conversation,
-        input: serde_json::Value,
-    ) -> Result<Option<String>> {
-        ensure!(recall::delivery_shaped(&input), "invalid task delivery");
-        let query = input["memory"]["query"].as_str().unwrap();
-        let cx = agent.context();
-        if cx
-            .outbox
-            .as_ref()
-            .is_some_and(|route| route.routes("goal_context"))
-        {
-            return Ok(None);
-        }
-        let mut registry = crate::tool::Registry::new();
-        registry.insert(self.reader(run, Some(query))?);
-        let host = crate::memory_runtime::host_reader(registry, cx)?;
-        let mut pending = convo.clone();
-        let result = host
-            .dispatch_one(cx, &mut pending, "goal_context", input.clone(), &None)
-            .await;
-        if result.is_error || result.denied || result.staged || result.content.is_empty() {
-            return Ok(None);
-        }
-        let mut state = run
-            .state
-            .lock()
-            .map_err(|_| anyhow::anyhow!("ordinary run unavailable"))?;
-        let attempts = self.authority.attempts(&run.id)?;
-        let [attempt] = attempts.as_slice() else {
-            anyhow::bail!("task delivery ambiguous");
-        };
-        ensure!(
-            !state.sealed
-                && state.delivery.is_none()
-                && attempt.input == input
-                && !attempt.is_error
-                && !attempt.references.is_empty()
-                && attempt.external == result.external
-                && recall::exact_output(&attempt.output, &result.content, attempt.external),
-            "task delivery unavailable"
-        );
-        state.delivery = Some(Delivery {
-            attempt: attempt.clone(),
-            block: delivery_text(&result.content),
-        });
-        convo.taint = pending.taint;
-        Ok(Some(result.content))
     }
 
     pub(super) fn task_range(
@@ -477,20 +419,6 @@ mod tests {
             for (session, visible) in [(&other, true), (s, false)] {
                 let recall = m.begin(session, "Check the crates", &b.goal)?;
                 let tool = m.goal_memory(&recall)?;
-                // Exercise the host's reader below the fresh-only gate so
-                // there really are retained ranges of this session to exclude.
-                let opening =
-                    m.goal_reader(m.authority.frozen(&recall.id)?, Some("count gaskets"))?;
-                let out = opening
-                    .opening(delivery_input("count gaskets").unwrap(), &ctx)
-                    .await?;
-                assert!(!out.is_error, "{}", out.content);
-                assert_eq!(
-                    out.content.contains("Count gaskets"),
-                    visible,
-                    "{}",
-                    out.content
-                );
                 for (query, expected) in
                     [("gaskets", "Count gaskets"), ("lamps", "Counted the lamps")]
                 {
@@ -509,174 +437,18 @@ mod tests {
         Ok(())
     }
 
-    /// The opening is a hand-over nobody asked for, so one word in common is
-    /// not enough and the run is left as it was.
-    #[tokio::test]
-    async fn an_opening_that_shares_one_word_hands_over_nothing() -> Result<()> {
-        use crate::{
-            agent::Conversation,
-            config::PermissionMode,
-            tool::{ModeApprover, Registry},
-        };
+    #[test]
+    fn a_legacy_delivery_seed_still_verifies() -> Result<()> {
         let b = Board::new()?;
-        b.park()?;
-        let cx = crate::agent::RunContext::new(
-            ToolCtx::default().with_workspace(b.session.meta.workspace.clone()),
-            Arc::new(ModeApprover {
-                mode: PermissionMode::ReadOnly,
-            }),
-        );
-        let agent = crate::memory_runtime::host_reader(Registry::new(), &cx)?;
-        for (query, handed) in [("gaskets reach someone", false), ("count gaskets", true)] {
-            let session = Session::create(
-                &b.dir.join("sessions"),
-                SessionMeta {
-                    id: Session::new_id(),
-                    ..b.session.meta.clone()
-                },
-            )?;
-            session.append(&Record::GoalAnchor {
-                goal: Some(b.goal.clone()),
-            })?;
-            let opening = TaskOpening::fresh("Check gaskets", "Check gaskets, warned".into());
-            let run = b.memory.begin_task(&session, opening, &b.goal)?;
-            let mut convo = Conversation::new();
-            let input = delivery_input(query).unwrap();
-            let found = b
-                .memory
-                .task_delivery(&run, &agent, &mut convo, input)
-                .await;
-            let text = found.unwrap_or_default().unwrap_or_default();
-            assert_eq!(text.contains("Count gaskets"), handed, "{query}: {text}");
-            assert_eq!(convo.taint.trifecta_armed(), handed, "{query}");
-            b.memory.abandon_unsealed(&run)?;
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn opening_receipt_is_separate_from_the_boards_goal_tool() -> Result<()> {
-        use crate::{
-            agent::{Conversation, RunContext},
-            config::PermissionMode,
-            memory_runtime::host_reader,
-            tool::{goal_context::GoalContext, ModeApprover, Registry},
-        };
-        let b = Board::new()?;
-        b.park()?;
-        let mut tools = ToolCtx::default().with_workspace(b.session.meta.workspace.clone());
-        tools.goal_examples.push(crate::planning::Example {
-            goal: b.goal.clone(),
-            step: "Pack the lamp crates".into(),
-            expected: None,
-            source: "crates".into(),
-            owner_act: None,
+        let old = serde_json::json!({
+            "blocks": ["Pack gaskets"], "answer": null, "plan": false,
+            "delivery_seed": "Pack gaskets with the old warning"
         });
-        let cx = RunContext::new(
-            tools,
-            Arc::new(ModeApprover {
-                mode: PermissionMode::ReadOnly,
-            }),
-        );
-        let board: Arc<dyn Tool> = Arc::new(GoalContext);
-        let mut registry = Registry::new();
-        registry.insert(board.clone());
-        let agent = host_reader(registry, &cx)?;
-        let examples = agent.ctx().goal_examples.as_ptr();
-        let m = &b.memory;
-        for case in [
-            "changed block",
-            "missing receipt",
-            "missing taint",
-            "missing model receipt",
-            "board",
-        ] {
-            let session = Session::create(
-                &b.dir.join("sessions"),
-                SessionMeta {
-                    id: Session::new_id(),
-                    ..b.session.meta.clone()
-                },
-            )?;
-            session.append(&Record::GoalAnchor {
-                goal: Some(b.goal.clone()),
-            })?;
-            let seed = "Check gaskets";
-            let warned = "Check gaskets with earlier evidence";
-            let run = m.begin_task(&session, TaskOpening::fresh(seed, warned.into()), &b.goal)?;
-            if case == "missing model receipt" {
-                // When the model does hold a tracked reader the harness
-                // receipt cannot also pay for a model call.
-                let _reader = m.goal_memory(&run)?;
-            }
-            let mut convo = Conversation::new();
-            let input = delivery_input("count gaskets").unwrap();
-            let content = m
-                .task_delivery(&run, &agent, &mut convo, input.clone())
-                .await?
-                .unwrap();
-            assert!(convo.taint.trifecta_armed());
-            assert!(content.contains("Count gaskets"));
-            assert!(!content.contains("Pack the lamp crates"));
-            let held = agent.registry().get("goal_context").unwrap();
-            assert!(Arc::ptr_eq(held, &board));
-            assert_eq!(held.description(), GoalContext.description());
-            assert_eq!(agent.ctx().goal_examples.as_ptr(), examples);
-            let board_input = json!({"serves":b.goal.to_string()});
-            let answer = held.call(board_input.clone(), agent.ctx()).await?;
-            assert!(answer.content.contains("Pack the lamp crates"));
-            session.append(&Record::Config(RunConfig {
-                tools: vec!["goal_context".into()],
-                workspace: session.meta.workspace.clone(),
-                ..Default::default()
-            }))?;
-            let mut message = Message::user(warned);
-            let mut block = delivery_text(&content);
-            if case == "changed block" {
-                block.pop();
-            }
-            message.content.push(Block::text(block));
-            assert_eq!(crate::agent::owner_text(&message), warned);
-            session.append(&Record::Message(message))?;
-            let missing = case == "missing model receipt";
-            session.append(&Record::Message(Message::assistant(vec![Block::ToolUse {
-                id: "check".into(),
-                name: "goal_context".into(),
-                input: if missing { input } else { board_input },
-            }])))?;
-            let mut reply = Message::user("");
-            reply.content = vec![Block::ToolResult {
-                tool_use_id: "check".into(),
-                content: if missing { content } else { answer.content },
-                is_error: false,
-            }];
-            reply.tool_provenance.insert("check".into(), missing);
-            session.append(&Record::Message(reply))?;
-            if case == "missing receipt" {
-                fs::remove_file(m.authority.file(&run.id, "result-0")?)?;
-            }
-            if case == "missing taint" {
-                convo.taint.untrusted = false;
-            }
-            session.append(&Record::Taint(convo.taint))?;
-            session.append(&Record::Outcome(Default::default()))?;
-            let status = m.finish(&run).status;
-            if case == "board" {
-                assert_eq!(status, SessionMemoryStatus::Retained);
-                let (seal, _) = m.authority.seal(&run.id)?;
-                assert_eq!(seal.attempts.len(), 1);
-                assert_eq!(seal.payload.consulted, seal.attempts[0].references);
-                assert_eq!(seal.payload.originals.len(), 3);
-                assert_eq!(seal.payload.originals[0].text, warned);
-                assert_eq!(seal.payload.originals[2].kind, PassageKind::ToolResult);
-                assert!(seal.payload.originals[2]
-                    .text
-                    .contains("Pack the lamp crates"));
-            } else {
-                assert_eq!(status, SessionMemoryStatus::Unavailable, "{case}");
-                m.abandon_unsealed(&run)?;
-            }
-        }
+        let opening: TaskOpening = serde_json::from_value(old.clone())?;
+        let run = b.memory.begin_task(&b.session, opening, &b.goal)?;
+        let frozen = b.memory.authority.frozen(&run.id)?;
+        b.memory.authority.check_prefix(&frozen)?;
+        assert_eq!(serde_json::to_value(frozen.range.unwrap().opening)?, old);
         Ok(())
     }
 

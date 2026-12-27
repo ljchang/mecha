@@ -82,7 +82,7 @@ pub enum Feature {
     /// in every build, and available only in one built with the cargo
     /// feature `memory-prototype` ([`crate::memory_home::BUILT`]).
     Memory,
-    /// Local notes from idle sessions, searchable in web chats with recall.
+    /// Local notes from idle sessions, searchable in web chats and board tasks with recall.
     WorkNotes,
     /// What the owner made of the assistant's attempts, kept and named when
     /// a later run retraces one ([`crate::attempts`]): a draft edited or
@@ -231,7 +231,7 @@ impl Feature {
                  corrections, recalled on a like ask)"
             }
             Feature::Recall => {
-                "Recall (what your earlier chats and runs said, found when it bears on a chat)"
+                "Recall (what your earlier chats and runs said, found when it bears on a chat or task)"
             }
             Feature::Followups => {
                 "Follow-ups (a conversation proposes checking back later; you accept each one)"
@@ -2070,7 +2070,10 @@ fn browser_state(_facts: &Facts) -> State {
 
 fn note_delivery(facts: &Facts) -> String {
     if !switched_on(&facts.config, Feature::Recall) {
-        return "Web chats receive no notes while recall is off.".into();
+        return "Chats and tasks receive no notes while recall is off.".into();
+    }
+    if facts.memory_store != crate::memory_home::Store::Whole {
+        return "Chats and tasks receive no notes without a complete memory store.".into();
     }
     let counts = match &facts.recall_index {
         RecallIndex::Unreadable(_) => {
@@ -2085,7 +2088,7 @@ fn note_delivery(facts: &Facts) -> String {
     };
     let tally = counts.map_or_else(|| "No counts kept yet.".to_string(), |(handed, held)|
         format!("At least {handed} entries handed over and {held} quarantined entries held back from clean chats."));
-    format!("Web chats receive matching notes. {tally}")
+    format!("Web chats and board tasks receive matching notes. Tasks also receive their own earlier notes. {tally}")
 }
 
 fn own_state(facts: &Facts, f: Feature) -> State {
@@ -3186,6 +3189,15 @@ mod tests {
         let mut facts = empty_machine();
         assert!(note_delivery(&facts).contains("no notes"));
         set_switch(&mut facts.config, Feature::Recall, true);
+        for state in [
+            crate::memory_home::Store::Absent,
+            crate::memory_home::Store::Partial,
+            crate::memory_home::Store::Unreadable,
+        ] {
+            facts.memory_store = state;
+            assert!(note_delivery(&facts).contains("no notes"));
+        }
+        facts.memory_store = crate::memory_home::Store::Whole;
         assert!(note_delivery(&facts).contains("No counts"));
         let mut counts = crate::tool::spans::Standing {
             notes_readable: Some(true),
