@@ -116,9 +116,17 @@ Older tasks named from the subject or summary stay yours, as do mail
 look-ups. If you supply `--name`, the card shows your words instead.
 
 For other captures, including tasks you name yourself, the scheduler
-checks every five minutes for unread tasks from the last seven days while
-schedules are running. For older tasks, use `mecha tasks read`.
-If readings will not save, update mecha-graph.
+reads up to three unread tasks every five minutes, newest first, while
+schedules are running. If readings will not save, update mecha-graph.
+
+### Idle tasks move to Someday
+
+A task with no activity for 60 days and no date ahead moves to
+**Someday**, out of the main view. It stays open, and **Bring back**
+returns it. A task stays on the board while it waits on someone, is marked
+now, has a place you dragged it to, or has unfinished work or a question
+for you. The scheduler checks every five minutes. Pausing schedules pauses
+this too. To see what would move, run `mecha tasks sweep --dry-run`.
 
 ### Only you close a task
 

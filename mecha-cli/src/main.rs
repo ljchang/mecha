@@ -680,7 +680,7 @@ impl Command {
             // for that same `tasks work`, and serve's board and mail pages
             // (`tasks list --json`, `mail recent --json`) timed out for as
             // long as a switch was pending.
-            Command::Tasks(a) => matches!(a.cmd, Some(tasks::Cmd::Work { .. } | tasks::Cmd::Read { .. })),
+            Command::Tasks(a) => matches!(a.cmd, Some(tasks::Cmd::Work { .. } | tasks::Cmd::Read { .. } | tasks::Cmd::Sweep { .. })),
             Command::Mail(a) => matches!(
                 a.cmd,
                 Some(

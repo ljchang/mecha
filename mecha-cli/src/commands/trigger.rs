@@ -295,7 +295,8 @@ fn config_tz() -> Option<Tz> {
         .and_then(|c| c.agent.timezone())
 }
 
-/// How often the scheduler's tick starts the capture reader.
+/// How often the scheduler's tick starts the task sweep: idle tasks to
+/// Someday, then the capture reader.
 const CAPTURE_SWEEP_MINUTES: u32 = 5;
 
 /// The pause, as a terminal says it: on the owner's clock.
@@ -929,13 +930,13 @@ async fn tick(
         return Ok(0);
     }
     // The catch-up for captures the web did not make (Slack, the TUI, a
-    // terminal, mail) and for a reading that failed. Every fifth minute,
-    // not every tick: the reader starts the graph's server to look.
+    // terminal, mail), for a reading that failed and for older tasks. Every
+    // fifth minute, not every tick: the reader starts the graph's server.
     if !dry_run
         && chrono::Timelike::minute(&Utc::now()).is_multiple_of(CAPTURE_SWEEP_MINUTES)
         && super::features::require(mecha_core::feature::Feature::Tasks).is_ok()
     {
-        super::serve::read_capture("--recent");
+        super::serve::sweep_tasks();
     }
     let (triggers, problems) = store.list()?;
     for p in &problems {

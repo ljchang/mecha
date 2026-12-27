@@ -1287,6 +1287,11 @@ Only `mecha serve` starts a pending wake.
 Only you can correct a reading or change who takes the task. Neither
 command starts a run.
 
+`tasks sweep` moves idle tasks to Someday, then reads up to three unread
+names. The scheduler runs it every five minutes. `--dry-run` lists the
+tasks that would move and changes nothing. If anything that could hold a
+task cannot be read, no task moves.
+
 `tasks read` leaves tasks alone when another reader is active or all
 background slots are busy. If the model fails, the command stops and names
 the task left unread. With `--json`, `items` holds the id, shape and lane

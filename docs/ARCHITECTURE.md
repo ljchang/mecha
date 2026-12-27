@@ -7321,17 +7321,27 @@ offers to gather material and write a draft after the owner approves
 the plan. Only a run with `propose_plan` in its registry gets the
 instruction to call it first. The draft still goes through the outbox.
 A refused or cut-off reply is read as `unknown`, not retried: asking
-the same name again gets the same answer, and oldest-first would hold
-every later task behind it. A provider error, or a graph read or write
+the same name again gets the same answer, and it would hold every
+later task behind it. A provider error, or a graph read or write
 that fails, stops the batch and leaves the rest unread for the next one.
 The web’s add starts the reader at once for an ordinary task.
 For an explicit background start it awaits that best-effort reading so the
 run can see the shape. A saved lane survives the reading. Checklist items
 skip both this pass and the sweep, including the recheck before saving.
-For other captures, the scheduler's tick starts it
+For other captures, the scheduler's tick starts `tasks sweep`
 every fifth minute (`CAPTURE_SWEEP_MINUTES`)
-and never while schedules are paused. The reader asks nothing of a model
+and never while schedules are paused. It reads three names, newest first,
+whatever their age. The reader asks nothing of a model
 when the graph's rows carry no `shape` field at all.
+
+**The sweep parks before it reads** (`someday::sweep`, W25). Saving a
+reading is activity to the graph, so an idle task read first would start
+its sixty days again. The graph picks the idle tasks and compares the
+activity stamp as it parks (`task-park`), so an edit during the sweep
+wins. mecha holds back a task with an ask, a reply owed, a live brief, or
+work that is unsettled or had an event in those sixty days
+(`held_by_work`). A store it cannot read moves nothing, and that sweep
+reads only the last week's captures. The log names the harness.
 
 **Working is open, alongside next.** The graph orders it first.
 `closure::TASK_STATUSES` mirrors that order for the brief. Only `W`
