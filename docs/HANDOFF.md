@@ -47,7 +47,8 @@ start after 03:15 UTC; not checked since). Open work:
 `AUTOPILOT-DESIGN.md`, are merged and installed, the last of them (#1275,
 #1277) in `9278ca410` on 2026-12-27, built with `memory-prototype`, with
 mecha-graph at schema 37. One part of step 9 is missing: a schedule
-cannot belong to a project. HISTORY has the entry. Since #1267 the
+cannot belong to a project. HISTORY has the entry. Everything below is in
+that build unless it says otherwise. Since #1267 the
 Autopilot and Review pages are views of one Tasks page (List, Activity,
 Schedules); where this file says Autopilot or the Jobs tab, read Tasks.
 Open work:
@@ -56,6 +57,9 @@ Open work:
   07:00 New York time on 2026-12-28), a label on a real task (the board has
   no active project), and a start mecha made by itself (all three kinds are
   off in `tasks auto`). The Someday move did run, on six real tasks.
+- **The "now" mark and the working status set from the web have not been
+  read back on a real task.** They were tried on a scratch graph. Notes have
+  been: #1266 came from a real task whose notes did not reach its run.
 - **Smaller gaps, to be ordered by what real use shows:** offers for the
   shapes that have none; a mail job that ends in a report or a decision has
   no completion record; a run card does not show the live turn and tool; a

@@ -48,6 +48,8 @@ mecha-graph going from schema 34 to 37. `WORK-MANAGER-DESIGN.md` §8, §9 and
 
 **One list of what waits on the owner** (#1246, #1247; `mecha_core::asks`).
 It is read from the stores that can settle each thing and keeps no ledger.
+A quiet answer from a schedule does not hide it, and two pages polling at
+once share one board read.
 A schedule with `list_asks` ends its delivery with it.
 
 **A reply that waits on work** (#1245, #1251). A thread moves to
@@ -66,7 +68,8 @@ question was cut mid-word by a length limit in the tool's schema, which
 llama.cpp compiles into its grammar; the call parsed, so nothing knew. No
 tool schema has `maxLength` now. A task's notes never reached its run. A
 wait was set five hours late from a clock with no zone. A 15-second refresh
-threw away a reason being typed. A reject no longer needs a reason.
+threw away a reason being typed. A reject no longer needs a reason. mecha can now
+fix a document it made itself and has not shared (`docs_revise`, #1265).
 
 **What mecha now does without being asked** (`tasks sweep`, every fifth
 minute). Tasks idle for sixty days go to Someday, before any name is read,
