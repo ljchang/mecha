@@ -1581,12 +1581,14 @@ mod tests {
                 kind: "behavior".into(),
                 title: "one".into(),
                 detail: "pending".into(),
+                call_id: None,
             },
             ReviewRow {
                 id: "p2".into(),
                 kind: "behavior".into(),
                 title: "two".into(),
                 detail: "pending".into(),
+                call_id: None,
             },
         ];
         m.review_detail = Some("the whole proposal".into());

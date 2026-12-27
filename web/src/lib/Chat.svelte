@@ -28,7 +28,8 @@
   import { attachmentOf, attachmentName } from './attachment.js';
   import FileViewer from './FileViewer.svelte';
   import BrowserView from './BrowserView.svelte';
-  import { browseOfCall, browsesWithoutRow, isBrowse } from './browser-view.js';
+  import Proposals from './Proposals.svelte';
+  import { browseOfCall, browsesWithoutRow, isBrowse, proposingCalls } from './browser-view.js';
   import { viewKind } from './file-view.js';
   import { pictureOf, redrawable, clipOf, stillOut, waitingPictures, repeatedPictures, downloadPicture, pictureVersions, shownVersion, makingText, repeatedClips, jobStarts } from './picture.js';
   import { clockOf } from './persona.js';
@@ -149,6 +150,32 @@
     }, browsePending ? 2000 : 20_000);
     return () => clearInterval(timer);
   });
+  // A browse this chat proposed is decided on its own row, on the card the
+  // Proposals pane shows. Asked for when a proposal appears or is decided, and
+  // again only while one waits: each read starts a process.
+  let proposed = $state([]);
+  const proposing = $derived(incognito ? '' : proposingCalls(entries, browses).join(' '));
+  const waitingBrowse = $derived(proposed.some((p) => proposing.split(' ').includes(p.call_id)));
+  async function readProposed() {
+    try {
+      const res = await fetch('/api/proposals/browses');
+      if (res.ok) proposed = (await res.json()).rows ?? [];
+    } catch { /* the row keeps its words; the next read asks again */ }
+  }
+  $effect(() => {
+    if (!proposing) return;
+    untrack(readProposed);
+    if (!waitingBrowse) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') readProposed();
+    }, 20_000);
+    return () => clearInterval(timer);
+  });
+  function browseDecided(line) {
+    pushEntry({ kind: 'notice', text: line });
+    readProposed();
+    readBrowses();
+  }
   let gone = $state(null);
   // The server's prefix (`incognito::KEY_PREFIX`), which its ordinary door
   // refuses: a key carrying it is an incognito chat before any read says so.
@@ -2713,7 +2740,11 @@
              after. An incognito chat's browse is not recorded, so has none. -->
         {#if isBrowse(entry)}
           {@const browse = browseOfCall(browses, entry.id)}
-          {#if browse}<div class="browserrow"><BrowserView run={browse} ended={readBrowses} /></div>{/if}
+          {#if browse}<div class="browserrow"><BrowserView run={browse} ended={readBrowses} /></div>
+          {:else}
+            {@const ask = browseOfCall(proposed, entry.id)}
+            {#if ask}<div class="browserrow"><Proposals store="browses" single={ask.id} inline ondecide={browseDecided} onclose={readProposed} /></div>{/if}
+          {/if}
         {/if}
         <!-- A clip a deferring tool made (§8), played where its call is. -->
         {#if clip && !clipRepeats.has(i)}<ClipPlayer src={workspaceFile(clip)} />{:else if clip}<span class="tool-state">the same clip as above</span>{/if}

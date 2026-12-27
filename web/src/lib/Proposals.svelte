@@ -15,7 +15,7 @@
   // Accepting a proposal off a
   // one-line title is the failure this queue exists to prevent. The server
   // refuses an unread decision too — a greyed button is only a suggestion.
-  let { store = 'rules', onstore = () => {}, single = null, onclose, ondecide, active = true, pending } = $props();
+  let { store = 'rules', onstore = () => {}, single = null, inline = false, onclose, ondecide, active = true, pending } = $props();
 
   // Short enough to sit three-across on a phone. The store's own word for
   // itself ("rule proposals") comes from the API and heads the list.
@@ -217,12 +217,16 @@
     </div>
   {:else}
     <div class="scroll">
+      <!-- Inline in a chat there is nowhere to go back to, and the button would
+           take the cursor from a message being typed. -->
+      {#if !inline}
       <div class="deckhead">
         <button class="backbtn" use:focusSingle onclick={back} aria-label="back">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
         <span class="dtitle">{reading.row.id}</span>
       </div>
+      {/if}
       {#if error}<div class="warnline">{@render hazardGlyph()}<span>{error}</span></div>{/if}
       {#if reading.text === null}
         <div class="empty">reading the candidate…</div>

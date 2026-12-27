@@ -354,7 +354,11 @@ the page in turn. After the owner has acted, a step the model chose from
 the page before is not done: it is given the page as it now is. A pause
 nobody comes back to in 30 minutes ends the browse and does not resume it.
 What the owner types is not in the step record, but the model reads the
-page they hand back, so the view says not to sign in there. A run that
+page they hand back, so the view says not to sign in there. A model
+that has finished does not end a browse the owner holds: the browse waits
+for the hand-back, and if the owner used the page the driver starts again
+from it, at most three times (2026-12-27). The controls are offered once a
+page is open. A run that
 keeps no transcript (incognito, an eval case) has no record, and so no
 view.
 
@@ -416,8 +420,9 @@ weaken the interlock:
 
    **Built 2026-12-21.** `browse` is still refused there; a second tool,
    `propose_browse`, only writes the task to a store of its own
-   (`browse_proposal`), beside `browse` in the web chat. `mecha browses
-   accept`, which the Proposals pane drives, runs the stored text itself:
+   (`browse_proposal`), beside `browse` in the web chat. The
+   card is on the call's own row there (BR7), and in the Proposals pane.
+   `mecha browses accept`, which both drive, runs the stored text itself:
    it calls the driver directly, with no model between, so what the owner
    read is what the driver is given, and the build folds in no memory,
    charter, brief, skill or server. The answer returns to the proposing

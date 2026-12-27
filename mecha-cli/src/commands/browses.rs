@@ -283,6 +283,7 @@ pub async fn run(opts: &GlobalOpts, args: Args) -> Result<()> {
                             "detail": detail(p),
                             "status": p.status,
                             "session_id": p.session_id,
+                            "call_id": p.call_id,
                             "taint": p.taint,
                             "proposed_at": p.proposed_at,
                         })

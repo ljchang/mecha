@@ -436,6 +436,10 @@ pub(crate) struct ReviewRow {
     pub kind: String,
     pub title: String,
     pub detail: String,
+    /// The conversation's call that proposed it, so a chat can hold the card
+    /// on its own row. A proposed browse has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
 }
 
 /// Where a review surface gets its rows and how it decides them. Held as argv
@@ -577,6 +581,7 @@ pub(crate) fn review_from_json(raw: &str) -> anyhow::Result<Vec<ReviewRow>> {
                 kind,
                 title,
                 detail,
+                call_id: r["call_id"].as_str().map(str::to_string),
             }
         })
         .collect())

@@ -131,7 +131,9 @@
         {:else}
           <button onclick={() => ask({ op: 'pause' })}>Pause</button>
         {/if}
-        <button onclick={() => { hidden = false; ask({ op: 'take' }); }}>Take the controls</button>
+        <!-- Not before a page is open: there is nothing to use, and the
+             assistant would wait to open one until it was handed back. -->
+        {#if view.address}<button onclick={() => { hidden = false; ask({ op: 'take' }); }}>Take the controls</button>{/if}
       {/if}
       {#if !yours}<button onclick={() => (hidden = !hidden)}>{hidden ? 'Show the browser' : 'Hide the browser'}</button>{/if}
     </div>

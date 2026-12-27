@@ -148,8 +148,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A web chat that has read your private data can now ask to browse.**
   `browse` is still refused there. The chat proposes the task instead, and
-  you read all of it in Review → Proposals → Browses (or `mecha browses`)
-  before you release or decline it. Exactly that text runs, in a new
+  you read all of it on a card in the chat (or in Review → Proposals →
+  Browses, or `mecha browses`) before you release or decline it. Exactly that text runs, in a new
   browser signed in nowhere, and the answer goes back to the chat marked
   as outside content. Nothing releases one automatically. It needs
   `[features] browser`, on Linux or a Mac.

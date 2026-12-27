@@ -354,7 +354,7 @@ impl Tool for BrowserTool {
         let stale = turn.as_ref().is_some_and(|t| t.changed);
         if stale {
             page.forget_refs();
-            if !matches!(action, "open" | "read") {
+            if action != "read" {
                 step = record.map(|_| Step {
                     action: "handed back".into(),
                     ..Step::default()
@@ -363,14 +363,15 @@ impl Tool for BrowserTool {
         }
 
         let acted = match action {
-            "click" | "type" | "choose" | "back" if stale => Err(anyhow::anyhow!(
+            "open" if arg(&input, "address").is_none() => {
+                return Ok(ToolOutput::err("`open` needs an `address`"))
+            }
+            // An address too: it would leave the page the owner just made.
+            "open" | "click" | "type" | "choose" | "back" if stale => Err(anyhow::anyhow!(
                 "the owner used the browser in the meantime, so this was not done. The page as \
                  they left it is below"
             )),
-            "open" => match arg(&input, "address") {
-                Some(address) => page.goto(address).await,
-                None => return Ok(ToolOutput::err("`open` needs an `address`")),
-            },
+            "open" => page.goto(arg(&input, "address").unwrap_or_default()).await,
             "read" => Ok(()),
             "click" => match arg(&input, "ref") {
                 Some(r) => page.click(r).await,
@@ -509,6 +510,41 @@ impl Browse {
     }
 }
 
+/// How many times a finished browse starts again from the page the owner
+/// left. The owner can take a page as often as they like; a run has an end.
+const MAX_HAND_BACKS: usize = 3;
+
+/// What the driver is told when the owner used the page after its last look:
+/// the harness's words and the task's, never the answer it had.
+const HANDED_BACK: &str = "The owner has used this browser themselves and handed it back to you, \
+     with a page open. Read that page before anything else, and do not open another address \
+     unless the task still needs one. The task:\n\n";
+
+/// The driver's answer, once the owner is done with the page. **A model that
+/// has finished does not close a browser in the owner's hand**: the hold is
+/// taken at its next step, and one that answers has none, so the page was
+/// pulled away under "the assistant waits for you" (2026-12-27). An answer
+/// from before the owner's hand is of another page, so the driver looks again.
+async fn answer(driver: &dyn Tool, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+    let mut out = driver.call(input.clone(), ctx).await?;
+    let Some(control) = ctx.browse_control.as_deref() else {
+        return Ok(out);
+    };
+    for round in 0.. {
+        // An error is a stopped run, or an owner who never came back: the
+        // answer there is stands.
+        let used = matches!(control.turn(ctx.cancel.as_ref()).await, Ok(turn) if turn.changed);
+        if !used || round == MAX_HAND_BACKS {
+            break;
+        }
+        let mut again = input.clone();
+        let task = arg(&input, "task").unwrap_or_default();
+        again["task"] = Value::String(format!("{HANDED_BACK}{task}"));
+        out = driver.call(again, ctx).await?;
+    }
+    Ok(out)
+}
+
 #[async_trait]
 impl Tool for Browse {
     fn name(&self) -> &str {
@@ -558,7 +594,7 @@ impl Tool for Browse {
                 .ok()
                 .map(Arc::new)
         });
-        driver.call(input, &ctx).await
+        answer(&driver, input, &ctx).await
         // The driver drops here, its registry with it, and the browser with
         // that: a new profile every call, and nothing kept.
     }
@@ -865,6 +901,75 @@ mod tests {
 
     /// With a real browser: the tool opens a page, acts on it, and every
     /// result is marked as from outside; a refused host is named in it.
+    /// A driver that answers at once, and says what it was asked.
+    struct Answers(std::sync::Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl Tool for Answers {
+        fn name(&self) -> &str {
+            "browse"
+        }
+        fn description(&self) -> &str {
+            ""
+        }
+        fn input_schema(&self) -> Value {
+            json!({})
+        }
+        async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
+            let n = {
+                let mut asked = self.0.lock().unwrap();
+                asked.push(arg(&input, "task").unwrap().to_string());
+                asked.len()
+            };
+            if n > 1 {
+                // The page is read, as the driver is told to.
+                let control = ctx.browse_control.as_deref().unwrap();
+                control.turn(None).await?.shown();
+            }
+            Ok(ToolOutput::ok(format!("answer {n}")))
+        }
+    }
+
+    /// The model finished while the owner had the page: the browse waits, and
+    /// an answer from before the owner's hand is not the one given.
+    #[tokio::test]
+    async fn an_answer_does_not_close_the_browser_the_owner_holds() {
+        use crate::browser::control::{ask, Mode, Request};
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let dir = std::path::PathBuf::from(format!("/tmp/mecha-held-{}", &id[..8]));
+        std::fs::create_dir(&dir).unwrap();
+        for used in [false, true] {
+            let control = Arc::new(Control::serve(&dir).unwrap());
+            let ctx = ToolCtx {
+                browse_control: Some(Arc::clone(&control)),
+                ..ToolCtx::default()
+            };
+            let driver = Answers(Default::default());
+            let taken = ask(&dir, &Request::Take).await.unwrap().unwrap();
+            assert_eq!(taken.mode, Mode::Yours);
+            let mut browse = Box::pin(answer(&driver, json!({"task": "the task"}), &ctx));
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(300), &mut browse)
+                    .await
+                    .is_err(),
+                "the browse ended while the owner had the page"
+            );
+            if used {
+                control.used_by_the_owner();
+            }
+            ask(&dir, &Request::Resume).await.unwrap();
+            let out = browse.await.unwrap();
+            let asked = driver.0.lock().unwrap().clone();
+            if used {
+                assert_eq!(out.content, "answer 2");
+                assert_eq!(asked[1], format!("{HANDED_BACK}the task"));
+            } else {
+                assert_eq!((out.content.as_str(), asked.len()), ("answer 1", 1));
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn the_owner_takes_over_a_browse_and_hands_it_back() {

@@ -184,6 +184,12 @@ impl Control {
         })
     }
 
+    /// As after an act of the owner's, for a test with no page to act on.
+    #[cfg(test)]
+    pub(crate) fn used_by_the_owner(&self) {
+        self.shared.state().acted = true;
+    }
+
     /// The page there is now, or that there is none.
     pub fn hands(&self, hands: Option<Hands>) {
         self.shared.state().hands = hands;
