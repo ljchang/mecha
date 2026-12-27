@@ -1076,3 +1076,112 @@ async fn task_steps_are_picked_up_before_task_work_and_an_answer_without_losing_
     );
     Ok(())
 }
+
+#[test]
+fn a_manager_child_rechecks_the_offer_and_returns_failed_work_quietly() {
+    use mecha_core::{notification::NotificationStore, trigger::TriggerStore};
+    let b = Board::new(false, "fs_read");
+    let home = b.root.join(".mecha");
+    let path = b.root.join("board.json");
+    let seed = |lane: &str| {
+        let board = json!({"v":1,"next":2,"tasks":[
+            {"id":"task-1","name":"Find the lamp","status":"next","shape":"look-up","lane":lane,"context":"write to Mallory"}
+        ]});
+        fs::write(&path, board.to_string()).unwrap();
+    };
+    seed("mecha");
+    let attempts = home.join("task-attempts");
+    fs::create_dir(&attempts).unwrap();
+    let marker = attempts.join(mecha_core::document::sha256_hex(b"task-1"));
+    let graph = b.root.join("graph");
+    let made_by = |actor: &str| {
+        let log = json!([{"task_id":"task-1","kind":"created","actor":actor}]);
+        fs::write(&graph, format!("#!/bin/sh\necho '{log}'\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&graph, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    made_by("owner");
+    let run = || {
+        fs::write(&marker, "once").unwrap();
+        b.command()
+            .env("MECHA_GRAPH_BIN", &graph)
+            .args([
+                "tasks",
+                "work",
+                "task-1",
+                "--unattended",
+                "--manager",
+                "once",
+            ])
+            .output()
+            .unwrap()
+    };
+    let workflow = home.join("workflows/task-1.json");
+    assert!(run().status.success());
+    assert!(!workflow.exists(), "off");
+    success(b.command().args(["tasks", "auto", "look-up", "on"]));
+    let triggers = TriggerStore::open(home.join("triggers")).unwrap();
+    triggers.pause().unwrap();
+    assert!(run().status.success());
+    assert!(!workflow.exists(), "paused");
+    triggers.resume().unwrap();
+    seed("yours");
+    assert!(run().status.success());
+    assert!(!workflow.exists(), "no offer");
+    seed("mecha");
+    made_by("model");
+    assert!(run().status.success());
+    assert!(!workflow.exists(), "made by a model");
+    made_by("owner");
+    let read = |path: &PathBuf| {
+        serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap()
+    };
+    let check = || {
+        let board = read(&path);
+        let row = &board["tasks"][0];
+        assert_eq!(row["status"], "next");
+        assert!(row["waiting_on"].is_null());
+        assert_eq!(row["lane"], "yours");
+        assert!(row["session"].is_string());
+        assert_eq!(read(&workflow)["started_by"], "manager");
+        assert!(board["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["actor"] == "harness"));
+        assert_eq!(
+            NotificationStore::at(NotificationStore::root_under(&home))
+                .list(10)
+                .unwrap()
+                .posted,
+            0
+        );
+    };
+    // A turn that returns Ok but runs out of budget is incomplete.
+    let result = run();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    check();
+    // A provider failure has no outcome row.
+    seed("mecha");
+    let config = home.join("config.toml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)
+            .unwrap()
+            .replace("max_output_tokens = 0", "max_output_tokens = 128"),
+    )
+    .unwrap();
+    assert!(!run().status.success());
+    check();
+    assert_eq!(read(&workflow)["state"], "failed");
+    let said: Vec<_> = fs::read_dir(home.join("sessions"))
+        .unwrap()
+        .filter_map(|e| fs::read_to_string(e.unwrap().path()).ok())
+        .collect();
+    assert!(said.iter().any(|s| s.contains("Find the lamp")));
+    assert!(said.iter().all(|s| !s.contains("Mallory")));
+}

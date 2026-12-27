@@ -81,6 +81,7 @@ function replay(userText, request_id) {
 }
 
 const bell = fx.notifications();
+const auto = { 'look-up': null, 'reach-someone': null, 'assemble-and-draft': null };
 
 // Like the bell, demo read marks last until reload.
 const runResults = new Map();
@@ -332,6 +333,12 @@ export const ROUTES = [
     if (verb === 'rename') t.name = name;
     if (verb === 'bring-back') t.parked_at = null;
     return { ok: true };
+  }],
+  ['GET', /^\/api\/tasks\/auto$/, () => auto],
+  ['POST', /^\/api\/tasks\/auto$/, (_, __, init) => {
+    const { shape, on } = JSON.parse(init.body);
+    if (Object.hasOwn(auto, shape)) auto[shape] = on ? new Date().toISOString() : null;
+    return auto;
   }],
   // Like the bell, edits last until reload. Runs still stop at the demo boundary.
   ['POST', /^\/api\/tasks\/(set|shape|lane)$/, (_url, _, init) => {

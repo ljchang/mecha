@@ -642,7 +642,7 @@ pub(crate) fn graph_cli(args: &[&str]) -> Result<String> {
     bail!("{bin} {}: {}", args.first().unwrap_or(&""), reason)
 }
 
-fn graph_json(args: &[&str]) -> Result<Value> {
+pub(super) fn graph_json(args: &[&str]) -> Result<Value> {
     let raw = graph_cli(args)?;
     serde_json::from_str(&raw).with_context(|| {
         format!(

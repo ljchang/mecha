@@ -550,6 +550,31 @@ test('the card shows a mail label above the muted generated name only', () => {
 });
 
 const { default: RunCard } = await import('../src/lib/RunCard.svelte');
+const { default: AutoStarts } = await import('../src/lib/AutoStarts.svelte');
+test('Schedules shows only the three offered kinds and waits for saved choices', () => {
+  const html = render(AutoStarts).body;
+  assert.match(html, /Starts on its own/);
+  const switches = html.match(/<button[^>]*role="switch"[^>]*>/g);
+  assert.equal(switches.length, 3);
+  for (const [i, label] of ['Look something up', 'Contact someone', 'Gather and draft'].entries()) {
+    assert.ok(switches[i].includes('aria-label="' + label + '"') && switches[i].includes('disabled'));
+  }
+  assert.match(html, /for you to send/);
+  assert.match(html, /approve a plan/);
+  const work = readFileSync(new URL('../src/lib/Work.svelte', import.meta.url), 'utf8');
+  assert.match(work, /#if schedules && boardOn}.*<AutoStarts/);
+});
+
+test('the run row and card name a manager start and use closed words for an attempt', () => {
+  const row = { kind: 'task', task: 'lamp', state: 'failed', questions: [], started_by: 'manager', conclusion: 'failed' };
+  assert.match(render(RunCard, { props: { row, now: 0 } }).body, /started by mecha/);
+  const card = change => draw({ ...old, session: 'chat', run: { ...row, ...change } });
+  assert.match(card({}), /started by mecha.*mecha tried.*failed/);
+  assert.doesNotMatch(card({ conclusion: 'send the inventory' }), /send the inventory/);
+  for (const conclusion of ['done', 'needs-you']) assert.doesNotMatch(card({ conclusion }), /mecha tried/);
+  assert.doesNotMatch(card({ started_by: 'owner' }), /started by mecha|mecha tried/);
+});
+
 test('Activity shows a mail title in the open detail and links the task by id', () => {
   const row = { kind: 'task', task: 'crates', state: 'done', questions: [],
     name: 'Mail on 2026-12-18', mail_title: 'Check the lamps' };

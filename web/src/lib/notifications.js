@@ -29,7 +29,7 @@ export const kindOf = (source) => (Object.hasOwn(KIND, source) ? KIND[source] : 
 
 const STARTER = {
   owner: 'started by you',
-  manager: 'started by the manager',
+  manager: 'started by mecha',
   schedule: 'started by a schedule',
   'follow-up': 'started by a follow-up',
   unknown: 'starter unknown',

@@ -14,6 +14,13 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Automatic task starts (2026-12-27)
+
+The owner's per-kind choices in Schedules and `tasks auto` now feed
+`auto::start_one` at the end of the sweep. The task card and Activity name
+the starter. `StartedBy::puts_back` returns an unsuccessful manager attempt
+to Yours unless the owner edited the task. Only NeedsYou rings.
+
 ### Waits: a task that stops until something happens, and a schedule that runs only on a change (2026-12-22 to 12-23)
 
 Twelve changes: nine installed by 10:48 UTC on 2026-12-23

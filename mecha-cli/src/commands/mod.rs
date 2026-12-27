@@ -60,6 +60,7 @@ pub mod setup_guided;
 pub mod sites;
 pub mod skills;
 pub mod slack;
+mod someday;
 pub mod system;
 pub mod tasks;
 pub mod tools;

@@ -27,6 +27,13 @@ export function writeTask(task, fields, keepalive) {
 export const markResultRead = (id) => post('/api/results/read', { id });
 export const stopTask = (task) => post('/api/tasks/stop', { task });
 export const pauseSchedules = (paused) => post('/api/autopilot/pause', { paused });
+export async function taskAuto(change) {
+  const path = '/api/tasks/auto';
+  if (change) return post(path, change);
+  const res = await fetch(path);
+  if (!res.ok) throw new Error('Could not read your choices.');
+  return res.json();
+}
 export const scheduleAction = (job, action, extra = {}) =>
   post(`/api/jobs/${action}`, { name: job.name, version: job.version, ...extra });
 

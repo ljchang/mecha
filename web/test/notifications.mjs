@@ -33,7 +33,7 @@ for (const word of labels) {
   if (word !== 'unknown') assert.match(startedBy(word), /^started by /, word);
 }
 assert.equal(startedBy('owner'), 'started by you');
-assert.equal(startedBy('manager'), 'started by the manager');
+assert.equal(startedBy('manager'), 'started by mecha');
 assert.equal(startedBy('toString'), 'starter unknown');
 assert.equal(startedBy('other'), 'starter unknown');
 

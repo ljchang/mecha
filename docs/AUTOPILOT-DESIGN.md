@@ -1,5 +1,8 @@
 # Autopilot: one page for unattended work
 
+**Addendum 2026-12-27.** The sweep now starts manager runs under the
+owner's switches. Only NeedsYou rings (§6 and [HISTORY](HISTORY.md)).
+
 **Addendum 2026-12-20.** Pause all is built (§5, step 5). The owner's
 switch stops the clock and retries. Manual runs still work.
 
