@@ -544,6 +544,10 @@ fn relay_entry(config: &crate::config::Config) -> Option<&crate::config::McpServ
         .find(|m| !m.disabled && m.from_operator && FirstParty::of(m) == Some(FirstParty::Vault))
 }
 
+pub(crate) fn has_relay(config: &crate::config::Config) -> bool {
+    relay_entry(config).is_some()
+}
+
 /// The vault's relay, started for one errand and closed after it. What a
 /// relay answers to a failure is the vault's closed words (`mecha-vault`'s
 /// `failed`), which are kept; anything else is said as not reaching it.

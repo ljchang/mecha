@@ -470,7 +470,8 @@ pub async fn prepare_with_approver(
     }
     preflight_provider(&tools.config, opts).await;
     let code = code_interpreter(&tools, opts).await?;
-    build(tools, code, opts)
+    let sites = sites_to_read(&tools.config, opts).await;
+    build(tools, code, sites, opts)
 }
 
 /// The clock every agent this process builds runs against.
@@ -521,6 +522,8 @@ fn routed_server_is_down(
 fn build(
     tools: PreparedTools,
     code: Option<Arc<dyn mecha_core::interpreter::Interpreter>>,
+    // The owner's sites this run may read, from `sites_to_read`.
+    sites: Option<Vec<String>>,
     opts: &GlobalOpts,
 ) -> Result<Prepared> {
     let denials = tools.denials.clone();
@@ -822,7 +825,23 @@ fn build(
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(launcher) = browse_launcher(&cfg, opts)? {
         let browse = browse_tool(&cfg, provider_cfg, launcher, &ctx, &hooks, &policy, &outbox)?;
-        register_browse(&mut registry, browse, &cfg, opts);
+        register_driver(&mut registry, Arc::new(browse), &cfg, opts);
+    }
+    // `browse_site`: the vault's browser and not this machine's, so it asks
+    // for no launcher. Under the same switch, and thrown by the same flag.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Some(sites) = sites {
+        let browse_site = browse_site_tool(
+            &cfg,
+            provider_cfg,
+            opts.model.clone(),
+            sites,
+            &ctx,
+            &hooks,
+            &policy,
+            &outbox,
+        )?;
+        register_driver(&mut registry, Arc::new(browse_site), &cfg, opts);
     }
 
     // The guard's presence is a startup invariant, not a hope about line
@@ -1828,7 +1847,8 @@ pub async fn prepare_tools_for_memory_graph(
 pub async fn finish_prepared_tools(tools: PreparedTools, opts: &GlobalOpts) -> Result<Prepared> {
     preflight_provider(&tools.config, opts).await;
     let code = code_interpreter(&tools, opts).await?;
-    build(tools, code, opts)
+    let sites = sites_to_read(&tools.config, opts).await;
+    build(tools, code, sites, opts)
 }
 
 enum CheckSetup<'a> {
@@ -1877,7 +1897,8 @@ async fn prepare_program(opts: &GlobalOpts, check: CheckSetup<'_>) -> Result<Pre
     let code = code_interpreter(&tools, opts)
         .await?
         .context(mecha_core::wait::Failure::CodeOff)?;
-    build(tools, Some(code), opts)
+    // A check only reads what it can read twice the same.
+    build(tools, Some(code), None, opts)
 }
 
 /// [`prepare_tools`], with what a rebuild carries ([`prepare_carrying`]).
@@ -3135,20 +3156,96 @@ fn browse_skipped(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn register_browse(
+fn register_driver(
     registry: &mut Registry,
-    browse: mecha_core::tool::browse::Browse,
+    driver: Arc<dyn mecha_core::tool::Tool>,
     cfg: &Config,
     opts: &GlobalOpts,
 ) {
     let kept = opts
         .tool_profile
-        .is_none_or(|p| p.keeps(&browse, &cfg.outbox.tools));
+        .is_none_or(|p| p.keeps(driver.as_ref(), &cfg.outbox.tools));
     if kept {
-        registry.insert(Arc::new(browse));
+        registry.insert(driver);
     } else if !opts.tools_from_trigger {
-        eprintln!("mecha: browse not registered — `--tool-profile` excludes it");
+        eprintln!(
+            "mecha: {} not registered — `--tool-profile` excludes it",
+            driver.name()
+        );
     }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+async fn sites_to_read(_: &Config, _: &GlobalOpts) -> Option<Vec<String>> {
+    None
+}
+
+/// The owner's sites, where this run gets `browse_site`: the browser is
+/// switched on and the vault has a site set up. **A vault that does not
+/// answer costs the run the tool and says so**, where a browser that cannot
+/// start refuses the start: nothing here is a wall, and the vault stops for
+/// its own updates.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn sites_to_read(cfg: &Config, opts: &GlobalOpts) -> Option<Vec<String>> {
+    use mecha_core::feature::{switched_on, Feature};
+    use mecha_core::tool::browse_site::{Opener, BROWSE_SITE};
+    let named = opts.tools.iter().any(|t| t == BROWSE_SITE);
+    if !switched_on(cfg, Feature::Browser)
+        || opts.no_browse
+        || !(opts.tools.is_empty() || named)
+        || !cfg.tools.registers(BROWSE_SITE)
+    {
+        return None;
+    }
+    match Opener::sites(cfg).await {
+        Ok(sites) if !sites.is_empty() => return Some(sites),
+        Ok(_) if named => {
+            eprintln!("mecha: {BROWSE_SITE} not registered — no site is set up in the vault")
+        }
+        Ok(_) => {}
+        Err(why) => eprintln!("mecha: warning: {BROWSE_SITE} is off for this start: {why}"),
+    }
+    None
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[allow(clippy::too_many_arguments)]
+fn browse_site_tool(
+    cfg: &Config,
+    provider_cfg: &mecha_core::config::ProviderConfig,
+    model: Option<String>,
+    sites: Vec<String>,
+    ctx: &ToolCtx,
+    hooks: &Option<Arc<mecha_core::hooks::HookSet>>,
+    policy: &Arc<mecha_core::policy::ExecPolicy>,
+    outbox: &Option<Arc<mecha_core::outbox::OutboxRoute>>,
+) -> Result<mecha_core::tool::browse_site::BrowseSite> {
+    use mecha_core::tool::browse_site::{driver_profile, BrowseSite, BuildDriver, Opener};
+    let opener = Opener {
+        config: Arc::new(cfg.clone()),
+        provider: provider_cfg.clone(),
+        model,
+    };
+    let (cfg, provider_cfg, ctx) = (cfg.clone(), provider_cfg.clone(), ctx.clone());
+    let (hooks, policy, outbox) = (hooks.clone(), Arc::clone(policy), outbox.clone());
+    let build: BuildDriver = Arc::new(move |browser| {
+        // The driver's whole registry, and the interlock's exemption holds
+        // only while it is.
+        let mut pool = Registry::new();
+        pool.insert(browser);
+        build_subagent(
+            &driver_profile(),
+            &pool,
+            &cfg,
+            &provider_cfg,
+            &ctx,
+            hooks.as_ref(),
+            &policy,
+            outbox.as_ref(),
+            None,
+        )
+    });
+    BrowseSite::new(build, opener, sites)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -4939,7 +5036,7 @@ docs_read = "read"
                     name: name.into(),
                     ..Default::default()
                 });
-            let err = super::build(tools, None, &opts)
+            let err = super::build(tools, None, None, &opts)
                 .err()
                 .expect("reserved name");
             let why = format!("{err:#}");
@@ -5695,6 +5792,39 @@ docs_read = "read"
     /// and a chosen destination and never private data, so a conversation
     /// holding nothing may call it. A tool added to the driver fails here.
     #[cfg(target_os = "linux")]
+    /// The interlock passes this driver because it holds one tool, which
+    /// reaches one site and cannot write. Its whole registry, as a run has it.
+    #[test]
+    fn the_site_driver_holds_its_browser_and_nothing_else() {
+        use mecha_core::tool::Tool;
+        let cfg = mecha_core::config::Config::default();
+        let provider_cfg = mecha_core::config::ProviderConfig {
+            kind: "local".into(),
+            base_url: Some("http://127.0.0.1:1".into()),
+            ..Default::default()
+        };
+        let tool = super::browse_site_tool(
+            &cfg,
+            &provider_cfg,
+            None,
+            vec!["acme".into()],
+            &mecha_core::tool::ToolCtx::default(),
+            &None,
+            &std::sync::Arc::new(mecha_core::policy::ExecPolicy::empty()),
+            &None,
+        )
+        .unwrap();
+        assert_eq!(tool.name(), "browse_site");
+        assert_eq!(tool.driver_tools(), ["site_browser"]);
+        let caps = tool.capabilities();
+        assert!(caps.untrusted_input && caps.private_data);
+        assert_eq!(caps.egress, mecha_core::tool::Egress::Chosen);
+        assert_eq!(
+            tool.input_schema()["properties"]["site"]["enum"],
+            serde_json::json!(["acme"])
+        );
+    }
+
     #[test]
     fn the_browse_driver_holds_the_browser_and_nothing_else() {
         use mecha_core::tool::Tool;
@@ -5738,7 +5868,12 @@ docs_read = "read"
             mecha_core::tool::inert_rules(&denials, &registry).count(),
             1
         );
-        super::register_browse(&mut registry, browse, &cfg, &GlobalOpts::default());
+        super::register_driver(
+            &mut registry,
+            std::sync::Arc::new(browse),
+            &cfg,
+            &GlobalOpts::default(),
+        );
         assert!(registry.get("browse").is_some());
         assert!(registry.get("browser").is_none());
         assert_eq!(

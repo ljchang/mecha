@@ -6,6 +6,7 @@
 
 pub mod ask;
 pub mod browse;
+pub mod browse_site;
 pub mod builtin;
 pub mod code;
 pub mod concepts;
@@ -28,6 +29,7 @@ pub mod propose_browse;
 pub mod propose_job;
 pub mod recall;
 pub mod request_access;
+pub mod site_bound;
 pub mod skill;
 pub mod spans;
 pub mod system_read;
@@ -405,6 +407,12 @@ pub trait Tool: Send + Sync {
     /// today: nothing reads it to loosen the interlock, the jail, approval or
     /// taint. A wrapper must forward it, as it forwards `capabilities`.
     fn effect(&self) -> Option<effect::Effect> {
+        None
+    }
+
+    /// Whether this is one of a site session's two tools, which the interlock
+    /// judges by [`site_bound`]'s rule. Only code in this module can say so.
+    fn site_bound(&self) -> Option<site_bound::SiteBound> {
         None
     }
 
