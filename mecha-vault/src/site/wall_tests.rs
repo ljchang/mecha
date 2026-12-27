@@ -1012,3 +1012,25 @@ addEventListener('mousedown', (e) => fetch('/down-' + e.clientX + ',' + e.client
         assert!(asked.iter().any(|a| a == said), "{said}: {asked:?}");
     }
 }
+
+/// `reads_tests`, in the wall: nothing but a read leaves a site opened to be
+/// read, and nothing is left from the owner's own look at it that could.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reading_sends_only_reads() {
+    use super::view::{Place, View};
+    let site = super::reads_tests::Writer::start().await;
+    let at = site.at;
+    let walls = Walls::new();
+    let open = |reads: bool| {
+        let (walls, home) = (&walls, site.home());
+        async move {
+            let policy = Policy::only(|h| ["bank.localhost", "other.localhost"].contains(&h))
+                .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+            let wall = walls.wall("reads").await.unwrap();
+            let browser = Browser::start_with(wall, policy).await.unwrap();
+            let place = Place::served(&home, "me@example.org").to_read(reads);
+            View::of(browser, place).await.unwrap()
+        }
+    };
+    super::reads_tests::a_reading_sends_only_reads(&site, open).await;
+}

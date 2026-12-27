@@ -160,13 +160,8 @@ impl Place {
     }
 
     /// A site a test serves on this machine, where there is no https.
-    #[cfg(all(
-        test,
-        any(
-            all(target_os = "macos", feature = "macos-vm-tests"),
-            all(target_os = "linux", feature = "linux-site-tests")
-        )
-    ))]
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn served(start: &str, account: &str) -> Place {
         let own = reqwest::Url::parse(start).unwrap();
         Place {
@@ -187,6 +182,14 @@ impl Place {
     ))]
     pub(crate) fn in_private(mut self) -> Place {
         self.private = true;
+        self
+    }
+
+    /// The same, opened to be read.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn to_read(mut self, reads: bool) -> Place {
+        self.reads = reads;
         self
     }
 

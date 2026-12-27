@@ -31,6 +31,8 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod mac;
 pub mod reads;
+#[cfg(test)]
+mod reads_tests;
 pub mod signin;
 #[cfg(target_os = "macos")]
 pub mod updates;
