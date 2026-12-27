@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod execution;
 pub mod planning;
 mod store;
-pub use store::{Act, Store};
+pub use store::{Act, Store, Ticket};
 #[cfg(test)]
 mod tests;
 

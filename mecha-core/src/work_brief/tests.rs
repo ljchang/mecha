@@ -964,6 +964,21 @@ fn the_deliverable_decides_what_can_be_addressed() {
     }
 }
 
+/// A program being started holds a copy of every open descriptor until it
+/// runs. The copy here is made without starting one, which would lend every
+/// other test's locks out too.
+#[test]
+fn a_released_ticket_is_free_while_a_copy_of_its_descriptor_lives() -> Result<()> {
+    let dir = TestDir::new("work-ticket-copy");
+    let (store, k) = (Store::in_home(&dir), key("blue"));
+    let turn = store.planning_turn(&k)?;
+    let _copy = turn.0.try_clone()?;
+    assert!(store.planning_turn(&k).is_err());
+    drop(turn);
+    let _again = store.planning_turn(&k)?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn planning_without_an_offer_binds_early_and_never_invents_an_impression() -> Result<()> {
     let dir = TestDir::new("manual-brief");
@@ -1005,7 +1020,7 @@ async fn planning_without_an_offer_binds_early_and_never_invents_an_impression()
     let _capture = store.capture_ticket(&k)?;
     assert!(Store::in_home(&dir).capture_ticket(&k).is_err());
     drop(turn);
-    store.planning_turn(&k)?;
+    let _again = store.planning_turn(&k)?;
     Ok(())
 }
 
