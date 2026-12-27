@@ -15486,7 +15486,8 @@ for the whole door (`serve::chat::Recall`).
   repeats. The `work_notes` row counts entries handed over and the
   quarantined entries that would have taken a place in a clean chat.
 - **A note has its own rule for the owner's message.** It is handed over at
-  `handover_floor` by likeness alone, or from `recall_floor` when it shares
+  `handover_floor` by likeness alone (only for an embedder whose two floors
+  differ; the count below is the default embedder's), or from `recall_floor` when it shares
   one uncommon word of its topic's name or two of its own, uncommon among
   notes. Held to the passages' rule, 1 of 197 of the owner's past messages
   was handed a note; with this, 34 were, and 15 when only clean notes are

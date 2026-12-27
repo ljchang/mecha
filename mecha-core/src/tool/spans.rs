@@ -1354,7 +1354,10 @@ fn choose_for(
             return likeness >= floor;
         }
         if let (Some(work), Some(least)) = (&spans[at].work, note_floor) {
-            return likeness >= floor
+            // Likeness alone, only where a stricter floor was measured for
+            // it. A model whose two floors are one has none, and there a
+            // note must share words (review of #1272).
+            return (floor > least && likeness >= floor)
                 || (likeness >= least
                     && (words(&work.topic).iter().any(|w| telling_notes.contains(w))
                         || telling_notes.intersection(&held[at]).count()
@@ -3563,6 +3566,10 @@ mod tests {
         assert!(!handed("when is the crane due", 0.71, low, true));
         assert!(!handed("which permit was it", 0.73, low, true));
         assert!(handed("which permit renewal was it", 0.73, low, true));
+        // A model with one floor for both has none for likeness alone.
+        let one = Some(0.75);
+        assert!(!handed("where do things stand", 0.9, one, true));
+        assert!(handed("when is the crane due", 0.76, one, true));
         // After a call, and in a search the model made, nothing is loosened.
         assert!(!handed("when is the crane due", 0.76, None, true));
         assert!(!handed("when is the crane due", 0.73, low, false));
