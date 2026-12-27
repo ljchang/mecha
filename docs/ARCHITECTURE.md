@@ -7359,7 +7359,8 @@ settled (`Holds::settling`) and no later day set. **The words the run opens
 with must be the owner's.** A model can create a task or write its notes
 after reading a stranger's text, and the owner's tap reviews that. With no
 tap, `words_are_the_owners` reads the graph's log: the owner made the task,
-or the harness named it from typed fields, and nobody else wrote its notes.
+or the harness made it and named it from typed mail fields, and nobody else
+wrote its notes. The name alone proves nothing, since a model can copy it.
 A task from before the log is offered only. The log does not say who set the
 context tag, the project, who a task waits on or where it came from, so
 `auto::opening` leaves them out of what the run is told.

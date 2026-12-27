@@ -68,10 +68,14 @@ fn by_owner(line: &Value) -> bool {
 /// What the log does not cover is left out by [`opening`].
 fn words_are_the_owners(row: &Value) -> Result<bool> {
     let log = log_of(row["id"].as_str().context("Missing task id")?)?;
-    let all_mine = |kind: &str| log.iter().filter(|e| e["kind"] == kind).all(by_owner);
-    let named = mail_name(row).is_some_and(capture::is_harness_mail_name)
-        || (log.iter().any(|e| e["kind"] == "created") && all_mine("created"));
-    Ok(named && all_mine("notes"))
+    // A model can copy the look of a harness name, so the harness must also
+    // be who made the task.
+    let harness_named = mail_name(row).is_some_and(capture::is_harness_mail_name);
+    let made = |e: &&Value| e["kind"] == "created";
+    let made_safely = |e: &Value| by_owner(e) || (harness_named && e["actor"] == "harness");
+    Ok(log.iter().any(|e| made(&e))
+        && log.iter().filter(made).all(made_safely)
+        && log.iter().filter(|e| e["kind"] == "notes").all(by_owner))
 }
 
 /// The row as an automatic run is told of it. A model may set the context
@@ -498,12 +502,21 @@ printf '[{{"task_id":"%s","kind":"created","actor":"owner"}}]' "$4"
         ] {
             assert!(!with(&row, lines.clone())?, "{lines:?}");
         }
-        // The harness named this one from typed fields, whoever made it.
+        // The harness made and named this one from typed fields.
         let mail =
             json!({"id":"task-lamp","name":"Mail on 2026-12-18","captured_from":{"kind":"mail"}});
         assert!(capture::is_harness_mail_name("Mail on 2026-12-18"));
         assert!(with(&mail, vec![line("created", "harness")])?);
-        assert!(!with(&mail, vec![line("notes", "model")])?);
+        // Looking like one is not enough: a model can write that name too.
+        for lines in [
+            vec![],
+            vec![line("created", "model")],
+            vec![line("created", "run")],
+            vec![line("created", "harness"), line("notes", "model")],
+        ] {
+            assert!(!with(&mail, lines.clone())?, "{lines:?}");
+        }
+        assert!(!with(&row, vec![line("created", "harness")])?);
         // A line spelled some other way could be anyone's.
         for line in [
             json!({"task":"task-lamp","kind":"notes","actor":"model"}),

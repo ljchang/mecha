@@ -1139,14 +1139,22 @@ async fn sweep(global: &GlobalOpts, dry_run: bool) -> Result<()> {
         return Ok(());
     }
     super::someday::note("someday", parked.as_ref().err());
-    then_read(parked, async |recent| {
+    let read = then_read(parked, async |recent| {
         read(global, prepared, None, recent, SWEEP_READS, false).await
     })
-    .await?;
-    // read_tasks has dropped both capture.lock and the reader's seat.
-    let started = auto::start_one(global, super::serve::start_manager_task).await;
+    .await;
+    // read_tasks has dropped both capture.lock and the reader's seat. A
+    // failure above must not stop the starts, or hide how they went.
+    then_start(read, async || {
+        auto::start_one(global, super::serve::start_manager_task).await
+    })
+    .await
+}
+
+async fn then_start(read: Result<()>, start: impl AsyncFnOnce() -> Result<()>) -> Result<()> {
+    let started = start().await;
     super::someday::note("starts", started.as_ref().err());
-    started
+    read.and(started)
 }
 
 /// Parking comes first: saving a reading is activity to the graph, so an
@@ -7153,6 +7161,18 @@ mod tests {
         let w = store.get("task-box").unwrap();
         assert!(!w.waiting() && w.state == "awaiting_owner");
         assert!(!stop_waiting("task-box").unwrap(), "nothing left to stop");
+    }
+
+    #[tokio::test]
+    async fn a_failed_reading_still_starts_and_the_doctor_hears_how_that_went() {
+        let home = crate::testenv::HomeGuard::new("sweep-halves");
+        let failed = || Err(anyhow::anyhow!("offline"));
+        assert!(then_start(failed(), async || failed()).await.is_err());
+        assert_eq!(mecha_core::doctor::check_sweep(&home.dir).len(), 1);
+        // The starts work again while the reading still does not.
+        assert!(then_start(failed(), async || Ok(())).await.is_err());
+        assert!(mecha_core::doctor::check_sweep(&home.dir).is_empty());
+        assert!(then_start(Ok(()), async || Ok(())).await.is_ok());
     }
 
     #[tokio::test]
