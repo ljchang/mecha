@@ -7,6 +7,7 @@ use crate::passkey::tests::Device;
 use crate::proto;
 use crate::seal::{Key, Secret};
 use crate::store::Standing;
+use base64::engine::general_purpose::STANDARD;
 use std::path::Path;
 
 const CANARY: &str = "canary-7d21c0de55aa";
@@ -1041,6 +1042,100 @@ async fn a_live_view_takes_a_passkey_and_a_token_of_its_own() {
     );
     assert_eq!(site.typed(&second, CANARY).await.0, 409);
     assert_eq!(script.was_asked("Input.insertText").len(), 1);
+}
+
+/// The vault does nothing in a window but pass on what the owner does, and
+/// that the owner says they are signed in is not taken for it: the vault's own
+/// browser is asked, once the window has closed.
+#[tokio::test]
+async fn a_window_is_the_owners_and_what_came_of_it_is_the_vaults_to_see() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let windows: live::Windows = {
+        let asked = asked.clone();
+        Arc::new(move |site, size| {
+            asked
+                .lock()
+                .unwrap()
+                .push(format!("{} {size:?}", site.name));
+            let window = crate::site::window::tests::scripted(asked.clone());
+            Box::pin(async move { Ok(window) })
+        })
+    };
+    // The site is free for the vault's browser only once the window has ended.
+    let opener: live::Opener = {
+        let (asked, script) = (asked.clone(), script.clone());
+        Arc::new(move |visit| {
+            let ended = asked.lock().unwrap().last().is_some_and(|a| a == "end");
+            assert!(ended, "the vault opened the site beside the window");
+            scripted(&script)(visit)
+        })
+    };
+    let site = site_with(tmp.path(), |d| {
+        d.opener = Some(opener);
+        d.windows = Some(windows);
+    })
+    .await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let acme = crate::enrolled::tests::acme();
+    site.service
+        .with_store(|s, _, _| s.enrol_site(acme.clone(), None))
+        .unwrap();
+    let open = |shown: Digest| json!({ "act": "sign_in", "name": "acme", "shown": shown, "width": 900, "height": 700 });
+    let other = site.act(&phone, &token, open(Digest::of(b"other"))).await;
+    assert_eq!(other.0, 409);
+    assert!(asked.lock().unwrap().is_empty(), "a window was opened");
+
+    for signed_in in [false, true] {
+        asked.lock().unwrap().clear();
+        let (status, said) = site.act(&phone, &token, open(acme.digest())).await;
+        assert_eq!(status, 200, "{said}");
+        let view = said["view"].as_str().unwrap().to_string();
+        let (_, said) = looked(&site, &view).await;
+        assert_eq!(
+            (&said["state"], &said["window"]),
+            (&json!("open"), &json!(true))
+        );
+        assert_eq!(said["picture"], STANDARD.encode("picture 1"));
+        let hand = json!({ "do": "click", "x": 0.5, "y": 0.5 });
+        assert_eq!(site.ask("/api/view/act", &token, &hand).await.0, 401);
+        assert_eq!(site.ask("/api/view/act", &view, &hand).await.0, 200);
+        assert_eq!(site.typed(&view, "abc").await.0, 200);
+        // What it has seen is named in words, and it is sent the next.
+        let seen = json!({ "width": 390, "height": 640, "seen": said["seen"] });
+        let (_, said) = site.ask("/api/view/look", &view, &seen).await;
+        assert_eq!(said["picture"], STANDARD.encode("picture 3"));
+        // The stored login does not go into a page nothing vouches for.
+        assert_eq!(site.ask("/api/view/fill", &view, &json!({})).await.0, 409);
+
+        let signed = &script.signed;
+        signed.store(signed_in, std::sync::atomic::Ordering::SeqCst);
+        let (status, said) = site.ask("/api/view/check", &view, &json!({})).await;
+        assert_eq!((status, &said["state"]), (200, &json!("checking")));
+        assert_eq!(site.typed(&view, "late").await.0, 409);
+        let mut said = Value::Null;
+        for _ in 0..600 {
+            said = site.ask("/api/view/look", &view, &seen).await.1;
+            if said["state"] != "checking" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let why = said["why"].as_str().unwrap_or_default();
+        assert_eq!(
+            why.starts_with("The vault is signed in"),
+            signed_in,
+            "{said}"
+        );
+        assert_eq!(why.contains("not signed in"), !signed_in, "{said}");
+        let click = "Click { x: 0.5, y: 0.5 }";
+        let typed = "Type { text: \"abc\" }";
+        let all = asked.lock().unwrap().clone();
+        assert_eq!(all, ["acme (900, 700)", click, typed, "end"]);
+    }
 }
 
 #[tokio::test]

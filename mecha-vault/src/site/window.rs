@@ -10,21 +10,27 @@ use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use super::inside::{Inside, PROFILE, RELAY_PORT};
 use super::proxy::{Policy, Proxy};
-use super::relay::Stream;
 use super::screen::{Ask, Said, Told, LIST_PORT, MOST_SAID, TOLD};
 use super::view::Hand;
 use super::{begin, flags, some_hosts, written_out, Wall};
 use crate::enrolled::Site;
 use crate::HostPattern;
 
-/// The window, in the page's pixels. [`super::DOTS`] of the screen's to each.
-pub const SIZE: (u16, u16) = (1100, 760);
+/// A window's width and height, in the page's pixels. [`super::DOTS`] of the
+/// screen's to each.
+pub type Size = (u16, u16);
+
+/// The nearest to `size` that a window can have. Chrome makes none narrower.
+fn fitted((width, height): Size) -> Size {
+    (width.clamp(500, 1440), height.clamp(500, 1000))
+}
+
 /// Where the wall has the extension, the same on every system.
 pub const FILES: &str = "/usr/local/lib/mecha-vault-window";
 const EXTENSION: &str = "own-pages.crx";
@@ -89,7 +95,7 @@ pub fn files() -> [(&'static str, Vec<u8>); 3] {
 }
 
 /// The usual browser's flags, less those a window cannot have.
-fn args(no_sandbox: bool) -> Vec<String> {
+fn args(no_sandbox: bool, size: Size) -> Vec<String> {
     flags::browser_args(RELAY_PORT, PROFILE, no_sandbox)
         .into_iter()
         .filter(|arg| !NOT_A_WINDOWS.contains(&arg.as_str()))
@@ -103,7 +109,7 @@ fn args(no_sandbox: bool) -> Vec<String> {
             // kind of session. The tabs are not (`screen.rs`).
             "--restore-last-session".into(),
             "--window-position=0,0".into(),
-            format!("--window-size={},{}", SIZE.0, SIZE.1),
+            format!("--window-size={},{}", size.0, size.1),
             format!("--force-device-scale-factor={}", super::DOTS),
         ])
         .collect()
@@ -136,10 +142,14 @@ pub struct Picture {
     pub jpeg: Option<Vec<u8>>,
 }
 
+/// Both ways to the wall's half.
+trait Talk: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Talk for T {}
+
 /// A site's sign-in window. Dropping it kills the wall.
 pub struct Window {
     /// Whole questions only: one half read would leave its answer to the next.
-    talk: Arc<tokio::sync::Mutex<Stream>>,
+    talk: Arc<tokio::sync::Mutex<Box<dyn Talk>>>,
     proxy: Arc<Proxy>,
     stop: CancellationToken,
     wall: std::sync::Mutex<Option<tokio::task::JoinHandle<bool>>>,
@@ -153,11 +163,11 @@ impl Drop for Window {
 
 impl Window {
     /// Opens `site` behind `wall`.
-    pub async fn open(wall: Wall, site: &Site) -> Result<Window> {
+    pub async fn open(wall: Wall, site: &Site, size: Size) -> Result<Window> {
         let reach = super::view::Visit::of(site).reach;
         some_hosts(&reach)?;
         let start = format!("{}{}", site.start, site.path);
-        Self::start_with(wall, reach.policy(), own(&site.hosts), start).await
+        Self::start_with(wall, reach.policy(), own(&site.hosts), start, size).await
     }
 
     pub(super) async fn start_with(
@@ -165,17 +175,19 @@ impl Window {
         policy: Policy,
         own: Vec<String>,
         start: String,
+        size: Size,
     ) -> Result<Window> {
+        let size = fitted(size);
         let tell = |browser, dictionaries, no_sandbox| {
             let mut told = serde_json::to_value(Inside {
                 browser,
-                args: args(no_sandbox),
+                args: args(no_sandbox, size),
                 probe: !no_sandbox,
                 dictionaries,
             })?;
             told[TOLD] = serde_json::to_value(Told {
-                width: SIZE.0,
-                height: SIZE.1,
+                width: size.0,
+                height: size.1,
                 dots: super::DOTS as u16,
                 own,
                 start,
@@ -191,7 +203,7 @@ impl Window {
         })
         .await?;
         Ok(Window {
-            talk: Arc::new(tokio::sync::Mutex::new(begun.talk)),
+            talk: Arc::new(tokio::sync::Mutex::new(Box::new(begun.talk))),
             proxy: begun.proxy,
             stop: begun.stop,
             wall: std::sync::Mutex::new(Some(begun.wall)),
@@ -210,7 +222,7 @@ impl Window {
             talk.write_u32(asked.len() as u32).await?;
             talk.write_all(&asked).await?;
             talk.flush().await?;
-            let said = hear(&mut talk).await?;
+            let said = hear(&mut *talk).await?;
             let mut picture = Vec::new();
             if let Said::Picture { bytes, .. } = said {
                 let bytes = bytes as usize;
@@ -292,7 +304,7 @@ impl Window {
     }
 }
 
-async fn hear(talk: &mut Stream) -> Result<Said> {
+async fn hear(talk: &mut (impl AsyncRead + Unpin + ?Sized)) -> Result<Said> {
     let len = talk.read_u32().await.context("it said nothing")? as usize;
     if len > MOST_SAID {
         bail!("it said something {len} bytes long");
@@ -303,8 +315,70 @@ async fn hear(talk: &mut Stream) -> Result<Said> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A window with a script for a wall: what was asked of it is in the list,
+    /// and what it shows changes each time a hand does something.
+    pub(crate) fn scripted(asked: Arc<std::sync::Mutex<Vec<String>>>) -> Window {
+        let (ours, mut theirs) = tokio::io::duplex(64 * 1024);
+        let wall = tokio::spawn(async move {
+            let mut now = 1;
+            loop {
+                let Ok(len) = theirs.read_u32().await else {
+                    return false;
+                };
+                let mut ask = vec![0; len as usize];
+                theirs.read_exact(&mut ask).await.unwrap();
+                let ask: Ask = serde_json::from_slice(&ask).unwrap();
+                let (said, picture) = match &ask {
+                    Ask::End => {
+                        asked.lock().unwrap().push("end".into());
+                        return true;
+                    }
+                    Ask::Look { seen } if *seen == Some(now) => (Said::Same, vec![]),
+                    Ask::Look { .. } => {
+                        let picture = format!("picture {now}").into_bytes();
+                        let bytes = picture.len() as u32;
+                        (Said::Picture { seen: now, bytes }, picture)
+                    }
+                    hand => {
+                        asked.lock().unwrap().push(format!("{hand:?}"));
+                        now += 1;
+                        (Said::Done, vec![])
+                    }
+                };
+                let said = serde_json::to_vec(&said).unwrap();
+                theirs.write_u32(said.len() as u32).await.unwrap();
+                theirs.write_all(&said).await.unwrap();
+                theirs.write_all(&picture).await.unwrap();
+            }
+        });
+        let stop = CancellationToken::new();
+        Window {
+            talk: Arc::new(tokio::sync::Mutex::new(Box::new(ours))),
+            proxy: Arc::new(Proxy::new(Policy::only(|_| false), stop.clone())),
+            stop,
+            wall: std::sync::Mutex::new(Some(wall)),
+        }
+    }
+
+    /// Whoever asked for a picture may be gone before it is all there, and
+    /// the next one asked for is still whole.
+    #[tokio::test]
+    async fn an_answer_nobody_waited_for_is_not_taken_for_the_next() {
+        let window = scripted(Arc::default());
+        for _ in 0..20 {
+            let mut look = std::pin::pin!(window.look(None));
+            // Asked, and given up at once.
+            assert!(futures::poll!(look.as_mut()).is_pending());
+        }
+        let look = window.look(None).await.unwrap();
+        assert_eq!(look.jpeg.unwrap(), b"picture 1");
+        window.type_text("a").await.unwrap();
+        assert_eq!(window.look(Some(1)).await.unwrap().seen, 2);
+        window.end().await.unwrap();
+    }
 
     #[test]
     fn the_extension_was_packed_from_the_files_here() {
@@ -327,7 +401,7 @@ mod tests {
     #[test]
     fn a_window_is_the_usual_browser_less_what_a_window_cannot_have() {
         let usual = flags::browser_args(RELAY_PORT, PROFILE, false);
-        let window = args(false);
+        let window = args(false, (900, 700));
         for left_out in NOT_A_WINDOWS {
             assert!(usual.iter().any(|a| a == left_out), "{left_out}");
             assert!(!window.iter().any(|a| a == left_out), "{left_out}");

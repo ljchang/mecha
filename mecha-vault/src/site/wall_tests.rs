@@ -1155,7 +1155,7 @@ async fn window(
     let own = own.iter().map(|h| format!("^http://{h}:{port}/")).collect();
     let start = format!("http://bank.example:{port}{path}");
     let wall = walls.window(id).await.unwrap();
-    super::window::Window::start_with(wall, policy, own, start)
+    super::window::Window::start_with(wall, policy, own, start, (1100, 760))
         .await
         .unwrap()
 }
@@ -1261,7 +1261,7 @@ async fn a_window_without_its_policy_opens_nothing() {
     let start = format!("http://bank.example:{}/", at.port());
     let wall = walls.wall("window-none").await.unwrap();
     let own = vec!["^http://".to_string()];
-    let opened = super::window::Window::start_with(wall, policy(at), own, start).await;
+    let opened = super::window::Window::start_with(wall, policy(at), own, start, (1100, 760)).await;
     let why = format!("{:#}", opened.err().expect("it opened"));
     assert!(why.contains("did not take the rule"), "{why}");
     assert_eq!(asked.lock().unwrap().len(), 0);

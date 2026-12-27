@@ -72,14 +72,17 @@ pub async fn open(socket: &Path, site: &SiteId, reach: Reach) -> Result<Browser>
 }
 
 /// Open `site` in a window for the owner to sign in to.
-pub async fn open_window(site: &crate::enrolled::Site) -> Result<super::window::Window> {
+pub async fn open_window(
+    site: &crate::enrolled::Site,
+    size: super::window::Size,
+) -> Result<super::window::Window> {
     let id = SiteId::parse(&site.name)?;
     let stream = tokio::net::UnixStream::connect(WINDOW_SOCKET)
         .await
         .context(
         "the service for sign-in windows is not installed; run the vault's installer with --site",
     )?;
-    super::window::Window::open(wall(stream, &id), site).await
+    super::window::Window::open(wall(stream, &id), site, size).await
 }
 
 pub(super) fn wall(stream: tokio::net::UnixStream, site: &SiteId) -> Wall {

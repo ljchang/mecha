@@ -300,8 +300,11 @@ async function draw(picture, dots) {
   if (screen.width !== image.width || screen.height !== image.height) {
     screen.width = image.width;
     screen.height = image.height;
-    screen.style.width = `${image.width / dots}px`;
   }
+  // All of it, in its own shape: a window is not made anew when the page is
+  // made smaller, as a phone's is when it is turned.
+  const { clientWidth, clientHeight } = $("stage");
+  screen.style.width = `${Math.min(image.width / dots, clientWidth, clientHeight * image.width / image.height)}px`;
   screen.getContext("2d").drawImage(image, 0, 0);
 }
 
@@ -316,7 +319,9 @@ function place(text) {
 }
 
 // Hosts the site wanted and did not get: a page may not work without them.
+let blocked = [];
 function showUnlisted(hosts) {
+  blocked = hosts;
   $("live-unlisted").hidden = !hosts.length;
   $("live-unlisted").querySelector("summary").textContent = `Blocked: ${hosts.length} ${hosts.length === 1 ? "address" : "addresses"} not on this site's list`;
   $("live-unlisted").querySelector("p").textContent = hosts.join(", ");
@@ -336,11 +341,17 @@ async function watchLive(mine) {
       if (said.state === "starting") {
         liveSays("Starting the site's browser…");
         rest = 250;
+      } else if (said.state === "checking") {
+        liveSays("Checking whether the vault is signed in now…");
+        rest = 250;
+      } else if (said.window) {
+        liveSays("A Chrome window of your own. Its address bar says where you are.");
+        if (said.picture) await draw(said.picture, said.dots);
       } else if (said.picture) {
         liveSays(place(said.address));
         if (said.seen !== seen) await draw(said.picture, said.dots);
       } else liveSays(`Not shown: ${place(said.address)} is not one of the site's own pages.`);
-      showUnlisted(said.unlisted || []);
+      if (said.unlisted) showUnlisted(said.window ? [...new Set([...blocked, ...said.unlisted])] : said.unlisted);
       seen = said.seen || null;
     } catch (error) {
       // A page between two addresses may miss a look. Many is a lost view.
@@ -352,13 +363,17 @@ async function watchLive(mine) {
   }
 }
 
-async function openLive(name, shown) {
-  const { view } = await sign({ act: "view", name, shown });
+// `mine` is a window the owner signs in to, where the vault does nothing.
+async function openLive(name, shown, mine) {
+  const size = { width: Math.min(innerWidth - 24, 9999), height: Math.min(innerHeight - 90, 9999) };
+  const { view } = await sign(mine ? { act: "sign_in", name, shown, ...size } : { act: "view", name, shown });
   live = { token: view };
   waiting.length = 0;
   liveSays("Starting the site's browser…");
   const entry = passwordOf(name);
-  $("live-fill").hidden = !(entry && entry.approved);
+  $("live-fill").hidden = mine || !(entry && entry.approved);
+  $("live-back").hidden = $("live-check").hidden = false;
+  if (mine) $("live-back").hidden = true;
   showUnlisted([]);
   $("live-note").textContent = "";
   $("live").showModal();
@@ -426,7 +441,8 @@ function siteCard({ site, says, shown }) {
   else if (entry.cannot) card.append(element("p", `Its password cannot be approved: ${entry.cannot}`, "why"));
   else if (!entry.approved) card.append(element("p", "Its password is not approved, so the vault does not use it.", "why"));
   if (entry && !entry.approved && !entry.cannot) card.append(approve(entry));
-  card.append(button("Open", () => openLive(name, shown)));
+  card.append(button("Open", () => openLive(name, shown, false)));
+  card.append(button("Sign in myself", () => openLive(name, shown, true)));
   card.append(button("Change", async () => edit(name)));
   card.append(button("Remove", async () => {
     const { left } = await sign({ act: "drop_site", name, shown, password: entry ? entry.shown : null });
@@ -608,7 +624,13 @@ $("live-fill").addEventListener("click", () => run(async () => {
 }));
 $("live-back").addEventListener("click", () => send({ do: "back" }));
 $("live-check").addEventListener("click", () =>
-  run(async () => liveOver((await askLive("/api/view/check")).why)));
+  run(async () => {
+    const said = await askLive("/api/view/check");
+    if (said.state === "closed") return liveOver(said.why);
+    // The window is gone, and a look says what came of it.
+    $("live-check").hidden = true;
+    liveSays("Checking whether the vault is signed in now…");
+  }));
 $("live-close").addEventListener("click", () =>
   run(async () => liveOver((await askLive("/api/view/close")).why)));
 

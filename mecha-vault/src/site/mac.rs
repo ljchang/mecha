@@ -47,9 +47,13 @@ impl Disks {
     }
 
     /// Open `site` in a window for the owner to sign in to.
-    pub async fn open_window(&self, site: &crate::enrolled::Site) -> Result<super::window::Window> {
+    pub async fn open_window(
+        &self,
+        site: &crate::enrolled::Site,
+        size: super::window::Size,
+    ) -> Result<super::window::Window> {
         let wall = self.wall(&SiteId::parse(&site.name)?)?;
-        super::window::Window::open(wall, site).await
+        super::window::Window::open(wall, site, size).await
     }
 
     pub(super) fn wall(&self, site: &SiteId) -> Result<Wall> {

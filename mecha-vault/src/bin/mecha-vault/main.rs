@@ -856,6 +856,14 @@ fn serve_at(
         })
     }));
     #[cfg(target_os = "macos")]
+    let mut windows: Option<mecha_vault::page::live::Windows> = None;
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let windows: Option<mecha_vault::page::live::Windows> = None;
+    #[cfg(target_os = "linux")]
+    let windows: Option<mecha_vault::page::live::Windows> = Some(Arc::new(|site, size| {
+        Box::pin(async move { mecha_vault::site::linux::open_window(&site, size).await })
+    }));
+    #[cfg(target_os = "macos")]
     let mut forgetter: Option<mecha_vault::page::live::Forgetter> = None;
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let forgetter: Option<mecha_vault::page::live::Forgetter> = None;
@@ -910,6 +918,11 @@ fn serve_at(
             }
             let found = found.ok().map(Arc::new);
             if let Some(browsers) = found.clone() {
+                let same = browsers.clone();
+                windows = Some(Arc::new(move |site, size| {
+                    let browsers = same.clone();
+                    Box::pin(async move { browsers.current()?.1.open_window(&site, size).await })
+                }));
                 opener = Some(Arc::new(move |visit| {
                     let browsers = browsers.clone();
                     Box::pin(async move {
@@ -932,6 +945,10 @@ fn serve_at(
             let door = mecha_vault::page::Door::at(&origin).map_err(|e| e.to_string())?;
             let door = match forgetter {
                 Some(forgetter) => door.forgetting(forgetter),
+                None => door,
+            };
+            let door = match windows {
+                Some(windows) => door.showing(windows),
                 None => door,
             };
             Some(Arc::new(match opener {
