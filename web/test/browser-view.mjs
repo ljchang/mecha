@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  browseOfCall, browsesOfRun, browsesWithoutRow, isBrowse, keyAct, modeLine, placeOn, stepLine, stepsLabel,
+  browseOfCall, browsesOfRun, browsesWithoutRow, isBrowse, keyAct, modeLine, placeOn, proposingCalls, stepLine, stepsLabel,
 } from '../src/lib/browser-view.js';
 
 const rows = [
@@ -22,6 +22,14 @@ const going = [{ ...rows[0], running: true }, rows[1], { ...rows[2], running: tr
 assert.deepEqual(browsesWithoutRow(going, 's-1', []).map((r) => r.id), ['b']);
 assert.deepEqual(browsesWithoutRow(going, 's-1', [{ kind: 'tool', name: 'browse', id: 'c-2' }]), []);
 assert.deepEqual(browsesWithoutRow(going, undefined, []), []);
+
+// A proposal waits on its own row until a browse is on record for it.
+const asked = [
+  { kind: 'tool', name: 'propose_browse', id: 'c-2' }, { kind: 'tool', name: 'propose_browse', id: 'c-9' },
+  { kind: 'tool', name: 'propose_browse', id: 'c-8', pending: true }, { kind: 'tool', name: 'propose_browse' },
+  { kind: 'tool', name: 'browse', id: 'c-7' },
+];
+assert.deepEqual(proposingCalls(asked, rows), ['c-9']);
 
 assert.ok(isBrowse({ kind: 'tool', name: 'browse' }) && isBrowse({ kind: 'tool', name: 'propose_browse' }));
 assert.ok(!isBrowse({ kind: 'tool', name: 'http_fetch' }) && !isBrowse({ kind: 'you', name: 'browse' }));

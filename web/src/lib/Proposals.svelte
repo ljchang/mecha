@@ -15,7 +15,7 @@
   // Accepting a proposal off a
   // one-line title is the failure this queue exists to prevent. The server
   // refuses an unread decision too — a greyed button is only a suggestion.
-  let { store = 'rules', onstore = () => {}, single = null, onclose, ondecide, active = true, pending } = $props();
+  let { store = 'rules', onstore = () => {}, single = null, inline = false, onclose, ondecide, active = true, pending } = $props();
 
   // Short enough to sit three-across on a phone. The store's own word for
   // itself ("rule proposals") comes from the API and heads the list.
@@ -110,7 +110,7 @@
   }
 
   function decided(line, opened) {
-    if (single) return ondecide(line);
+    if (single) return ondecide(line, opened.row.id);
     if (reading !== opened) {
       if (!reading && store === opened.store) loadList();
       return;
@@ -169,6 +169,7 @@
 <div class="page" class:single={!!single}>
   {#if single && !reading}
     <div role="status">{error ?? 'Reading proposal…'}</div>
+    {#if error}<button class="abtn again" onclick={() => { error = null; open({ id: single }); }}>Try again</button>{/if}
   {:else if !reading}
     <div class="chips">
       <!-- The entities store is the graph's: with the graph off its routes
@@ -217,12 +218,16 @@
     </div>
   {:else}
     <div class="scroll">
+      <!-- Inline in a chat there is nowhere to go back to, and the button would
+           take the cursor from a message being typed. -->
+      {#if !inline}
       <div class="deckhead">
         <button class="backbtn" use:focusSingle onclick={back} aria-label="back">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
         <span class="dtitle">{reading.row.id}</span>
       </div>
+      {/if}
       {#if error}<div class="warnline">{@render hazardGlyph()}<span>{error}</span></div>{/if}
       {#if reading.text === null}
         <div class="empty">reading the candidate…</div>
@@ -288,6 +293,7 @@
 
 <style>
   .single .sheet { position: static; }
+  .again { align-self: flex-start; margin-top: 8px; }
   .single .scroll { padding: 10px 0; overflow: visible; }
   .single .actionbar { padding: 6px 0; }
   .page { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }

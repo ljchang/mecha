@@ -28,7 +28,8 @@
   import { attachmentOf, attachmentName } from './attachment.js';
   import FileViewer from './FileViewer.svelte';
   import BrowserView from './BrowserView.svelte';
-  import { browseOfCall, browsesWithoutRow, isBrowse } from './browser-view.js';
+  import Proposals from './Proposals.svelte';
+  import { browseOfCall, browsesWithoutRow, isBrowse, proposingCalls } from './browser-view.js';
   import { viewKind } from './file-view.js';
   import { pictureOf, redrawable, clipOf, stillOut, waitingPictures, repeatedPictures, downloadPicture, pictureVersions, shownVersion, makingText, repeatedClips, jobStarts } from './picture.js';
   import { clockOf } from './persona.js';
@@ -149,6 +150,42 @@
     }, browsePending ? 2000 : 20_000);
     return () => clearInterval(timer);
   });
+  // A browse this chat proposed is decided on its own row, on the card the
+  // Proposals pane shows. Asked for when a proposal appears or is decided, and
+  // again only while one waits or a read has failed: each starts a process.
+  let proposed = $state([]);
+  let proposedFor = $state('');
+  // Whose call each card is, kept after it is decided and gone from the list.
+  const callOfCard = new Map();
+  const proposing = $derived(incognito ? '' : proposingCalls(entries, browses).join(' '));
+  const waitingBrowse = $derived(proposed.some((p) => proposing.split(' ').includes(p.call_id)));
+  async function readProposed() {
+    const asked = proposing;
+    try {
+      const res = await fetch('/api/proposals/browses');
+      if (!res.ok) return;
+      proposed = (await res.json()).rows ?? [];
+      for (const p of proposed) callOfCard.set(p.id, p.call_id);
+      proposedFor = asked;
+    } catch { /* the row keeps its words; the next read asks again */ }
+  }
+  $effect(() => { if (proposing) untrack(readProposed); });
+  $effect(() => {
+    const unread = proposing !== proposedFor;
+    if (!proposing || !(waitingBrowse || unread)) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') readProposed();
+    }, unread ? 4000 : 20_000);
+    return () => clearInterval(timer);
+  });
+  // Said in the chat the card is in: a rejection held when the owner leaves is
+  // sent as they go, and is answered with another chat on the page.
+  function browseDecided(line, id) {
+    const call = callOfCard.get(id);
+    if (call && entries.some((e) => e.kind === 'tool' && e.id === call)) pushEntry({ kind: 'notice', text: line });
+    readProposed();
+    readBrowses();
+  }
   let gone = $state(null);
   // The server's prefix (`incognito::KEY_PREFIX`), which its ordinary door
   // refuses: a key carrying it is an incognito chat before any read says so.
@@ -2647,7 +2684,7 @@
     {/if}
     <!-- A catch-up can move the live card under its call. Key it by id
          so a read cannot lose an edit or give it to the next draft. -->
-    {#each entries as entry, i (entry.kind === 'draft' ? `draft:${entry.id}` : entry.kind === 'watch' ? `watch:${entry.id}` : i)}
+    {#each entries as entry, i (entry.kind === 'draft' ? `draft:${entry.id}` : entry.kind === 'watch' ? `watch:${entry.id}` : entry.name === 'propose_browse' && entry.id ? `browse:${entry.id}` : i)}
       {#if entry.kind === 'user' && followUpWake(entry.text) !== null}
         <!-- The harness waking this chat for a follow-up it proposed: not the
              owner's words, so not the owner's bubble. -->
@@ -2713,7 +2750,11 @@
              after. An incognito chat's browse is not recorded, so has none. -->
         {#if isBrowse(entry)}
           {@const browse = browseOfCall(browses, entry.id)}
-          {#if browse}<div class="browserrow"><BrowserView run={browse} ended={readBrowses} /></div>{/if}
+          {#if browse}<div class="browserrow"><BrowserView run={browse} ended={readBrowses} /></div>
+          {:else}
+            {@const ask = browseOfCall(proposed, entry.id)}
+            {#if ask}<div class="browserrow"><Proposals store="browses" single={ask.id} inline ondecide={browseDecided} onclose={readProposed} /></div>{/if}
+          {/if}
         {/if}
         <!-- A clip a deferring tool made (§8), played where its call is. -->
         {#if clip && !clipRepeats.has(i)}<ClipPlayer src={workspaceFile(clip)} />{:else if clip}<span class="tool-state">the same clip as above</span>{/if}

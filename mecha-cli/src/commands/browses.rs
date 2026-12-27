@@ -69,8 +69,10 @@ pub enum Cmd {
 /// background seat, and its chat, for good. Half an hour for the model, and
 /// one whole hold of the owner's on top, so that taking the controls is not
 /// charged to the task and a pause ends by its own rule (review of #1207).
-const RUN_LIMIT: std::time::Duration =
-    mecha_core::browser::control::HOLD.saturating_add(std::time::Duration::from_secs(30 * 60));
+/// And what a browse may take once it has its answer, which this must not cut.
+const RUN_LIMIT: std::time::Duration = mecha_core::browser::control::HOLD
+    .saturating_add(std::time::Duration::from_secs(30 * 60))
+    .saturating_add(mecha_core::tool::browse::AFTER_ANSWER);
 
 const TITLE_CHARS: usize = 100;
 
@@ -283,6 +285,7 @@ pub async fn run(opts: &GlobalOpts, args: Args) -> Result<()> {
                             "detail": detail(p),
                             "status": p.status,
                             "session_id": p.session_id,
+                            "call_id": p.call_id,
                             "taint": p.taint,
                             "proposed_at": p.proposed_at,
                         })

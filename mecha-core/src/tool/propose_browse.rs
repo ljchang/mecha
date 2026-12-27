@@ -117,8 +117,8 @@ impl Tool for ProposeBrowse {
             .propose(task, session, call, taint, self.clock.now())
         {
             Ok(p) => Ok(ToolOutput::ok(format!(
-                "Proposed browse {}. Nothing has been browsed yet: the user reads the task in \
-                 Review → Proposals → Browses and releases or declines it. The answer will \
+                "Proposed browse {}. Nothing has been browsed yet: the user reads the task on \
+                 the card under this call and releases or declines it there. The answer will \
                  replace this text.",
                 browse_proposal::short(&p.id)
             ))),

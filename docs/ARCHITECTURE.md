@@ -5828,6 +5828,9 @@ text. `forget` removes a session's proposals and answers.
   warning, and never the browse.
 - **The model and the owner never act on a page at once** (`Control::turn`),
   and a reference chosen before the owner's hand is dead after it.
+  `tool::browse::answer` takes that turn once more when the driver has
+  finished: dropping the driver closes Chrome, and it once did so under the
+  owner's hand.
 
 ## mecha-mail
 

@@ -14,6 +14,11 @@ export const browsesOfRun = (rows, session) =>
 /// A chat row's browse. No id on either side is no match, never any match.
 export const browseOfCall = (rows, id) => (id ? (rows ?? []).find((r) => r.call_id === id) : undefined);
 
+/// The calls that proposed a browse nobody has released: no browse is on
+/// record for them. One that was declined is among them until its answer lands.
+export const proposingCalls = (entries, rows) =>
+  entries.filter((e) => e?.kind === 'tool' && e.name === 'propose_browse' && e.id && !e.pending && !browseOfCall(rows, e.id)).map((e) => e.id);
+
 /// A chat's running browses that no row of it names: a chat opened while a
 /// run is under way is not told of the run's own calls until it ends.
 export const browsesWithoutRow = (rows, session, entries) =>

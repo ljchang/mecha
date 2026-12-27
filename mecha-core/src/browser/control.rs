@@ -104,9 +104,15 @@ pub struct Reply {
 struct State {
     /// When the owner last did something, for [`HOLD`].
     touched: Instant,
-    /// The owner acted on the page since the model last read it.
+    /// The owner acted on the page since the model last read it. Scrolling
+    /// is looking: what was read, and its references, stand.
     acted: bool,
     hands: Option<Hands>,
+}
+
+/// Whether any of `acts` can leave another page than the one there was.
+fn changes(acts: &[Act]) -> bool {
+    acts.iter().any(|act| !matches!(act, Act::Scroll { .. }))
 }
 
 #[derive(Debug)]
@@ -182,6 +188,19 @@ impl Control {
             serving,
             socket,
         })
+    }
+
+    /// As the owner asks over the socket, for a test whose clock is held.
+    #[cfg(test)]
+    pub(crate) fn hold_as(&self, mode: Mode) {
+        self.shared.state().touched = Instant::now();
+        self.shared.mode.send_replace(mode);
+    }
+
+    /// As after an act of the owner's, for a test with no page to act on.
+    #[cfg(test)]
+    pub(crate) fn used_by_the_owner(&self) {
+        self.shared.state().acted = true;
     }
 
     /// The page there is now, or that there is none.
@@ -312,7 +331,7 @@ async fn handle(request: Request, shared: &Shared) -> Result<()> {
                 let mut state = shared.state();
                 let hands = state.hands.clone().context("no page is open yet")?;
                 // Before the act: one that fails part way still happened.
-                state.acted = true;
+                state.acted |= changes(&acts);
                 hands
             };
             for act in &acts {
@@ -449,6 +468,17 @@ mod tests {
             // Nothing was done to the page, so what the model read stands.
             assert!(!control.turn(None).await.unwrap().changed);
         }
+    }
+
+    #[test]
+    fn scrolling_is_looking_and_not_using_the_page() {
+        let scroll = Act::Scroll {
+            x: 0.5,
+            y: 0.5,
+            dy: 40.0,
+        };
+        assert!(!changes(&[scroll.clone(), scroll.clone()]));
+        assert!(changes(&[scroll, Act::Back]));
     }
 
     #[tokio::test]
