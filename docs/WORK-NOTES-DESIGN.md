@@ -5,12 +5,17 @@ the index that makes them findable. See **Built so far** for implementation stat
 
 ## Built so far
 
-Web chats search current work notes with passages (§9 step 2, §12.3 C,
-first part). Enable `recall` and `work_notes` with `memory` and a whole
-encrypted store. Notes take the first places in the same two results.
-A clean chat gets only clean entries automatically. A chat that has
-already read outside content can receive quarantined entries marked
-as outside content (§10.3). The benchmark arms remain open.
+Web chats and board tasks search current work notes and passages (§12.3 C).
+Enable `recall` and `work_notes` with `memory` and a whole encrypted store.
+A fresh task searches by name whatever its shape. Both hosts search again
+after calls. Notes take the first places in the same two matches.
+
+A board task also gets earlier entries for its id from other sessions.
+The relationship is known, so these need no vector. A clean run gets
+only clean entries. The first outside read makes quarantined entries due
+in an outside envelope, even on a short result. A wake or answer checks
+the session's receipts so it can add new entries without repeating old
+ones. The benchmark arms remain open.
 
 The encrypted store takes a pass as a hidden capture, including its byte
 offset, counts and entries. The owner can inspect the fold with
@@ -225,7 +230,7 @@ without it has no notes.
    result as outside content. An automatic search must never make a clean
    chat untrusted. Outside passages stay excluded from automatic searches.
 
-## 11. Review of agent memory as it stands (2026-12-25)
+## 11. Review of agent memory on 2026-12-25, before step C
 
 What `MEMORY-RETENTION-DESIGN.md` §4, §7 and §11 call for, against the code
 and the owner's home. "Real use" means a surface the owner uses, not a
@@ -324,7 +329,7 @@ what it replaces in the same pull request.
 |---|---|---|
 | A | Notes in shadow (§9 step 1); lessons on related tools pool | Nothing yet |
 | B | Remove the experiment-only code | About 20,000 lines. The owner's plan of 2026-11-14, approved 2026-12-25 |
-| C | Web chats now search notes and passages together. Board tasks and past attempts remain open. | The task-only opening search; the separate attempts hand-over; the unused episode and concept hand-overs |
+| C | Web chats and board tasks now search notes and passages together. Past attempts remain open. | Removed the task-only opening search. The separate attempts hand-over and unused episode and concept hand-overs remain. |
 | D | Give chat step lists their own binding | The per-turn copy of web chats |
 | E | Lessons move into agent memory and are handed over when relevant | The learned-rules files, the always-on rules block, the nightly replay and its ledgers |
 | F | One reading pass | `reflect` as a pass of its own; `mecha`'s own episodes in the graph, once notes cover them |

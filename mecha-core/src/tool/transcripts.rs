@@ -92,6 +92,7 @@ pub(crate) const RECALL_STEMS: &[&str] = &[
     super::episodes::RETRACED_STEM,
     crate::attempts::DELIVERY_STEM,
     crate::attempts::CUE_STEM,
+    super::spans::TASK_STEM,
     super::spans::DELIVERY_STEM,
     super::spans::CUE_STEM,
     super::spans::OWN_DELIVERY_STEM,

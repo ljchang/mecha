@@ -4478,10 +4478,6 @@ async fn work(
     // worked, and that is a reason to start a new conversation, said on
     // stderr. One that could not be read does refuse. From here on
     // `pick_up` is true only with a transcript to continue.
-    // Even a pick-up that falls back to a new transcript was requested
-    // as a continuation.
-    #[cfg(feature = "memory-prototype")]
-    let fresh = resume.is_none() && !pick_up;
     let (resume, pick_up) = what_to_continue(
         resume,
         pick_up,
@@ -5089,7 +5085,11 @@ async fn work(
         )?;
     }
     let today = board["today"].as_str().unwrap_or_default();
-    let notes = task_notes(&task, &mut convo, &session)?;
+    let notes = task_notes(&task, &mut convo)?;
+    let checkpoint = !notes.is_empty()
+        || wake
+            .as_ref()
+            .is_some_and(|w| w.kind == mecha_core::wait::Kind::Reply);
     let told = if manager {
         auto::opening(&task)
     } else {
@@ -5106,13 +5106,7 @@ async fn work(
         seed
     };
     let (seed, noted) = if let Some(wait) = &wake {
-        let opening = wait.opening(&mut convo.taint);
-        // A crash after the opening lands must never let a reader resume
-        // with the earlier, clean transcript's taint.
-        if wait.kind == mecha_core::wait::Kind::Reply {
-            session.append(&mecha_core::session::Record::Taint(convo.taint))?;
-        }
-        (opening, None)
+        (wait.opening(&mut convo.taint), None)
     } else {
         seed_for(
             Opening::of(resume.is_some(), pick_up),
@@ -5135,35 +5129,32 @@ async fn work(
     };
     let seed = seed + &notes;
     #[cfg(feature = "memory-prototype")]
-    let (mut memory, seed, second) = {
-        use mecha_core::memory_session::TaskOpening;
-        let lookup = task_query(fresh && work_item.is_none(), &task).map(|query| {
-            (
-                query,
-                explain_start(work_prompt_with_delivery(
-                    &told, today, note, unattended, &reach, true,
-                )) + &notes,
-            )
-        });
-        let opening = match &lookup {
-            Some((_, warned)) => TaskOpening::fresh(&seed, warned.clone()),
-            None => TaskOpening::seed(&seed, noted.as_deref()),
-        };
-        let memory =
-            begin_task_memory(&mut prepared, &session, opening, convo.goal_anchor.as_ref());
-        let delivery = match (&memory.recording, lookup) {
-            (Some(run), Some((query, warned))) => run
-                .deliver(&prepared.agent, &mut convo, &query)
-                .await
-                .map(|block| (warned, Some(block))),
-            _ => None,
-        };
-        let (seed, second) = delivery.unwrap_or((seed, noted));
-        (memory, seed, second)
-    };
-
+    let recall = super::recall::BoardRecall::prepare(
+        &prepared,
+        &session,
+        &mut convo,
+        task_id,
+        task["name"].as_str().filter(|_| resume.is_none()),
+    )
+    .await;
+    #[cfg(feature = "memory-prototype")]
+    let recalled = recall.blocks.as_slice();
     #[cfg(not(feature = "memory-prototype"))]
-    let second = noted;
+    let recalled = &[];
+    #[cfg(feature = "memory-prototype")]
+    let mut memory = begin_task_memory(
+        &mut prepared,
+        &session,
+        mecha_core::memory_session::TaskOpening::seed(&seed, noted.as_deref())
+            .with_recall(recalled),
+        convo.goal_anchor.as_ref(),
+    );
+
+    // Start the range at the exact preceding seal. Checkpoint verified
+    // board notes and reply wakes before publishing either in the seed.
+    if checkpoint {
+        session.append(&mecha_core::session::Record::Taint(convo.taint))?;
+    }
 
     // **After every registry mutation, not before.** `RunConfig::of` snapshots
     // the tool list at call time, so appending it earlier recorded a surface
@@ -5259,8 +5250,17 @@ async fn work(
     );
     eprintln!("{name}");
 
+    #[cfg(feature = "memory-prototype")]
+    recall.record(&convo)?;
     if let Some((item, rows)) = requests {
-        seed_the_run(&mut convo, &session, seed, second, resume.is_some())?;
+        seed_the_run(
+            &mut convo,
+            &session,
+            seed,
+            noted,
+            resume.is_some(),
+            recalled,
+        )?;
         run_markers.mark_running_for(task_id, None, Some(&session.meta.id))?;
         let result = super::outbox::release_requests(
             global,
@@ -5333,6 +5333,8 @@ async fn work(
     ));
     let mut cx = task_context(&prepared.agent).with_queued_input(std::sync::Arc::clone(&steering));
     #[cfg(feature = "memory-prototype")]
+    recall.attach(&mut cx, &session);
+    #[cfg(feature = "memory-prototype")]
     memory.bind_task_steps(
         &prepared,
         &session,
@@ -5342,7 +5344,14 @@ async fn work(
     );
     // Both continuing seeds fold: a chat stopped mid-turn and then handed
     // over ends on its tool results exactly as a stopped run does.
-    let recorded = seed_the_run(&mut convo, &session, seed, second, resume.is_some())?;
+    let recorded = seed_the_run(
+        &mut convo,
+        &session,
+        seed,
+        noted,
+        resume.is_some(),
+        recalled,
+    )?;
 
     // The situation brief (B1, 1h): recorded on the run, and delivered into
     // its first user turn only behind `[agent] situation_brief` (3a).
@@ -5993,12 +6002,11 @@ fn still_this_tasks(
     Ok(())
 }
 
-/// Checkpoint before publishing private text, including on a wake or a
-/// question resume where a crash might otherwise leave a clean transcript.
+/// Arm now. Each caller checkpoints before publishing these private words,
+/// after opening any recording range at its preceding seal.
 pub(super) fn task_notes(
     task: &Value,
     convo: &mut mecha_core::agent::Conversation,
-    session: &mecha_core::session::Session,
 ) -> Result<String> {
     let Some(id) = task["id"].as_str() else {
         return Ok(String::new());
@@ -6011,7 +6019,6 @@ pub(super) fn task_notes(
     );
     if !notes.is_empty() {
         convo.taint.private = true;
-        session.append(&mecha_core::session::Record::Taint(convo.taint))?;
     }
     Ok(notes)
 }
@@ -6053,24 +6060,27 @@ fn seed_the_run(
     convo: &mut mecha_core::agent::Conversation,
     session: &mecha_core::session::Session,
     seed: String,
-    second: Option<String>,
+    note: Option<String>,
     fold: bool,
+    recalled: &[String],
 ) -> Result<Vec<mecha_core::message::Message>> {
     let before = convo.messages.clone();
     if fold {
         drop_unanswered_seed(&mut convo.messages);
         mecha_core::agent::append_user_text(&mut convo.messages, seed);
         // A continuing note is the owner's, even on a harness-marked tail.
-        if let Some(note) = second {
+        if let Some(note) = note {
             mecha_core::agent::append_owner_text(&mut convo.messages, note);
         }
     } else {
-        // Fresh notes are inside the seed. Only recalled evidence rides beside it.
         let mut message = mecha_core::message::Message::user(seed);
         message
             .content
-            .extend(second.map(mecha_core::message::Block::text));
+            .extend(note.map(mecha_core::message::Block::text));
         convo.push(message);
+    }
+    for text in recalled {
+        mecha_core::agent::append_user_text(&mut convo.messages, text.clone());
     }
     // One writer for all of it: a pushed seed is an appended message, a
     // fold an extension, and a superseded seed a rewrite.
@@ -6240,44 +6250,6 @@ fn work_prompt(
     unattended: bool,
     reach: &Reach,
 ) -> String {
-    work_prompt_with_delivery(
-        task,
-        today,
-        note,
-        unattended,
-        reach,
-        #[cfg(feature = "memory-prototype")]
-        false,
-    )
-}
-
-#[cfg(feature = "memory-prototype")]
-fn task_query(fresh: bool, task: &Value) -> Option<String> {
-    if !fresh {
-        return None;
-    }
-    delivery_shape(task)?;
-    // The name alone. The shape's own words say how the work is done and not
-    // what it is about: searched with them, "assemble-and-draft" found every
-    // record holding "draft".
-    Some(task["name"].as_str().unwrap_or_default().to_string())
-}
-
-#[cfg(feature = "memory-prototype")]
-fn delivery_shape(task: &Value) -> Option<&str> {
-    task["shape"]
-        .as_str()
-        .filter(|shape| matches!(*shape, "reach-someone" | "assemble-and-draft"))
-}
-
-fn work_prompt_with_delivery(
-    task: &Value,
-    today: &str,
-    note: Option<&str>,
-    unattended: bool,
-    reach: &Reach,
-    #[cfg(feature = "memory-prototype")] delivered: bool,
-) -> String {
     let field = |k: &str| task[k].as_str().filter(|v| !v.is_empty());
     let mut p =
         String::from("You have been handed one task from the owner's task board.\n\nTask: ");
@@ -6371,10 +6343,6 @@ fn work_prompt_with_delivery(
                 tools.join(", ")
             ));
         }
-    }
-    #[cfg(feature = "memory-prototype")]
-    if delivered && delivery_shape(task).is_some() {
-        p.push_str("\nMemory from earlier runs was handed to you above, so this run cannot fetch web pages; web search still works. Plan around that.\n");
     }
     p.push_str(
         "\nWork this task as far as you can. How this run works, so you can plan around it:\n\n\
@@ -6655,7 +6623,7 @@ mod tests {
                 _ => assert!(memory.steps.is_some()),
             }
             assert!(todo.items_in(&PlanKey::of(ctx)).is_empty(), "{case}");
-            let before = seed_the_run(&mut convo, &session, "Continue".into(), None, true)?;
+            let before = seed_the_run(&mut convo, &session, "Continue".into(), None, true, &[])?;
             let answer = prepared.agent.run(&mut convo, None).await?;
             session.record_run(&before, &convo)?;
             session.append(&Record::Taint(convo.taint))?;
@@ -7019,7 +6987,7 @@ mod tests {
                 workspace,
                 ..Default::default()
             }))?;
-            let before = seed_the_run(&mut convo, &session, seed.into(), None, false)?;
+            let before = seed_the_run(&mut convo, &session, seed.into(), None, false, &[])?;
 
             let steer = "Only count green crates";
             let queue = Arc::default();
@@ -7431,48 +7399,6 @@ mod tests {
             created(&json!({"created_at":"2026-12-18T11:20:00+01:00"}))
         );
         assert_eq!(None, created(&json!({"created_at":"later"})));
-    }
-
-    #[test]
-    fn task_memory_changes_only_the_delivery_paragraph() {
-        let reach = Reach::default();
-        let today = "2026-12-24";
-        let mut row = json!({"name":"Count lamps"});
-        let plain = work_prompt(&row, today, None, true, &reach);
-        let instruction = "This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n";
-        let original = plain.replace("Today:", &format!("{instruction}Today:"));
-        row["shape"] = json!("reach-someone");
-        assert_eq!(work_prompt(&row, today, None, true, &reach), original);
-        #[cfg(feature = "memory-prototype")]
-        {
-            let with =
-                |row: &Value| work_prompt_with_delivery(row, today, None, true, &reach, true);
-            let warning = "Memory from earlier runs was handed to you above, so this run cannot fetch web pages; web search still works. Plan around that.";
-            assert_eq!(
-                with(&row),
-                original.replace(
-                    "\nWork this task",
-                    &format!("\n{warning}\n\nWork this task")
-                )
-            );
-            assert_eq!(task_query(true, &row).as_deref(), Some("Count lamps"));
-            assert_eq!(task_query(false, &row), None);
-            row["shape"] = json!("look-up");
-            assert_eq!(
-                with(&row),
-                plain.replace(
-                    "Today:",
-                    "This is a look-up: find the answer and say where you found it.\nToday:"
-                )
-            );
-            for shape in mecha_core::capture::Shape::WORDS {
-                row["shape"] = json!(shape);
-                assert_eq!(
-                    task_query(true, &row).is_some(),
-                    matches!(shape, "reach-someone" | "assemble-and-draft")
-                );
-            }
-        }
     }
 
     #[test]
@@ -9060,7 +8986,7 @@ mod tests {
                 "Booked for Tuesday.",
             )]));
             let snapshot =
-                seed_the_run(&mut convo, &session, "carry on".into(), None, fold).unwrap();
+                seed_the_run(&mut convo, &session, "carry on".into(), None, fold, &[]).unwrap();
             assert_eq!(convo.messages.len(), 3, "fold={fold}");
             assert_eq!(
                 snapshot.len(),
@@ -9089,8 +9015,15 @@ mod tests {
         convo.push(Message::user("and tell the group"));
         session.append_messages(&convo.messages).unwrap();
         let before = convo.messages.clone();
-        let snapshot =
-            seed_the_run(&mut convo, &session, "pick it back up".into(), None, true).unwrap();
+        let snapshot = seed_the_run(
+            &mut convo,
+            &session,
+            "pick it back up".into(),
+            None,
+            true,
+            &[],
+        )
+        .unwrap();
         assert_eq!(convo.messages.len(), 3, "no second user message");
         assert!(convo
             .messages
@@ -9123,6 +9056,7 @@ mod tests {
             handover_prompt(),
             owners_note(Some("only the first two")),
             true,
+            &[],
         )
         .unwrap();
         // The run is killed here: nothing more is written.
@@ -9176,6 +9110,7 @@ mod tests {
             picked_up("2026-12-01"),
             owners_note(Some("only the first two")),
             true,
+            &[],
         )
         .unwrap();
         // Killed. The next attempt starts from the file.
@@ -9188,6 +9123,7 @@ mod tests {
             picked_up("2026-12-05"),
             owners_note(Some("all of them")),
             true,
+            &[],
         )
         .unwrap();
         assert_eq!(convo.messages.len(), 3);
@@ -9211,11 +9147,19 @@ mod tests {
         convo.push(Message::user("book the room"));
         convo.push(Message::assistant(vec![Block::text("Booked.")]));
         session.append_messages(&convo.messages).unwrap();
-        seed_the_run(&mut convo, &session, handover_prompt(), None, true).unwrap();
+        seed_the_run(&mut convo, &session, handover_prompt(), None, true, &[]).unwrap();
         let mut convo = mecha_core::session::Session::read(&session.path)
             .unwrap()
             .convo;
-        seed_the_run(&mut convo, &session, picked_up("2026-12-05"), None, true).unwrap();
+        seed_the_run(
+            &mut convo,
+            &session,
+            picked_up("2026-12-05"),
+            None,
+            true,
+            &[],
+        )
+        .unwrap();
         assert_eq!(convo.messages.len(), 3, "replaced, not stacked");
         assert_eq!(seeds(&convo.messages[2]), 1);
         assert!(convo
@@ -9227,7 +9171,7 @@ mod tests {
 
         // A seed the model answered is history, and stays.
         convo.push(Message::assistant(vec![Block::text("Told them.")]));
-        seed_the_run(&mut convo, &session, handover_prompt(), None, true).unwrap();
+        seed_the_run(&mut convo, &session, handover_prompt(), None, true, &[]).unwrap();
         assert_eq!(seeds(&convo.messages[2]), 1, "the answered one");
         assert_eq!(seeds(&convo.messages[4]), 1, "the new one");
         let _ = std::fs::remove_dir_all(dir);
@@ -9241,7 +9185,15 @@ mod tests {
         let (session, dir) = scratch_session();
         let mut convo = mecha_core::agent::Conversation::new();
         convo.push(Message::user("book the room"));
-        seed_the_run(&mut convo, &session, "pick it back up".into(), None, true).unwrap();
+        seed_the_run(
+            &mut convo,
+            &session,
+            "pick it back up".into(),
+            None,
+            true,
+            &[],
+        )
+        .unwrap();
         let on_file = mecha_core::session::Session::read(&session.path).unwrap();
         assert_eq!(on_file.convo.messages, convo.messages);
         let _ = std::fs::remove_dir_all(dir);
@@ -9401,6 +9353,7 @@ mod tests {
             handover_prompt(),
             owners_note(Some("only the first two")),
             true,
+            &[],
         )
         .unwrap();
         assert_eq!(convo.messages.len(), 3, "one message, two blocks");
@@ -9437,6 +9390,7 @@ mod tests {
             handover_prompt(),
             owners_note(Some("only the first two")),
             true,
+            &[],
         )
         .unwrap();
         assert_eq!(convo.messages.len(), 3, "folded, not pushed");
@@ -9449,7 +9403,7 @@ mod tests {
         let mut wake = Message::user(mecha_core::followup::WAKE_STEM);
         wake.harness = true;
         convo.push(wake);
-        seed_the_run(&mut convo, &session, handover_prompt(), None, true).unwrap();
+        seed_the_run(&mut convo, &session, handover_prompt(), None, true, &[]).unwrap();
         assert!(convo.messages[0].harness);
         let _ = std::fs::remove_dir_all(dir);
     }

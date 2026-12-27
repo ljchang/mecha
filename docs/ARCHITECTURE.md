@@ -7577,6 +7577,20 @@ supersede a changed copy and withdraw a cleared one. A compaction or a
 retry replacing an unanswered seed can remove the last copy, so inspect
 the actual history. The separate `--note` still belongs to one run.
 
+**Use the board id from the harness for earlier work.** A fresh task of
+any shape also searches by name. The name may come from mail, so it is
+only a query and its origin in the seed stays unchanged. Pick-ups, wait
+wakes and answers already have the conversation. They take only unseen
+entries from other sessions. A web chat handed to the board keeps its own
+recall path. The task reader lives outside the model's registry, so neither
+the board id nor a new capability appears in a tool schema. Unattended
+starts take this same path with the same approvals.
+
+**Check egress with the resulting private bit.** Even clean work notes can
+cost a previously non-private task a page fetch. The interlock counts the
+outside read declared by `http_fetch` in the same turn as its chosen
+destination. Staging still requires the usual review.
+
 **A delegated run's seed points at context; it never pastes it.** The prompt
 is built by code from the board record (D4) — name, project, context, dates,
 `defer_until`, verified notes and the owner's instruction for this run — plus `captured_from`, the
@@ -15475,8 +15489,21 @@ its outside origin.
 `work_notes` is the local writer in `WORK-NOTES-DESIGN.md` §9. The
 nightly script runs it after distill. It shares the resident chat slot,
 the router hold and the background seat. A disabled writer returns before
-the router probe. When recall is also on, web chats can search the
-current entries (§Recall).
+the router probe. When recall is also on, web chats and board tasks can
+search the current entries (§Recall).
+
+- **Give a task its own earlier entries without a vector.** A board id
+  already establishes relevance. Read the live fold, newest first within
+  each group, with open items and decisions ahead of completed work and
+  lessons. Keep at most six complete entries and 4,096 bytes per block,
+  including the envelope and count left out. This leaves the two match
+  places free and bounds even a long-running task.
+- **Check again at the first outside read.** Most task notes were made
+  after reading outside content. A clean opening alone would miss them.
+  The first untrusted result makes quarantined entries due once, even on
+  a short result or after the match budget is spent. Mark the whole mixed
+  block as outside. Keep the task stem in `RECALL_STEMS` so the writer and
+  miners cannot turn recall into fresh evidence.
 
 - **Read one snapshot in order.** The first writer kept the ends of a
   long chat and missed every owner decision in the middle. Give each
@@ -15538,11 +15565,18 @@ current entries (§Recall).
 
 ## Recall
 
-`[features] recall`, off unless the owner turns it on: what the owner's
-earlier web chats and one-shot runs said, found by meaning when it bears on
-the chat in hand, and handed to that chat by the harness. The index is
-`tool::spans` (`docs/MEMORY-RETENTION-DESIGN.md` §11), one `Spans::shared`
-for the whole door (`serve::chat::Recall`).
+Enable `[features] recall` to search earlier web chats and one-shot runs
+for passages that bear on the current chat or board task. Both hosts
+use the `tool::spans` index
+(`docs/MEMORY-RETENTION-DESIGN.md` §11).
+
+- **Share the search policy, keep receipts per session.** Both hosts use
+  `commands::recall::configure_notes`, `spans::opening_search` and
+  `spans::after_calls`. Board recall needs both switches and an initialized
+  store. Each search has the web door's six seconds. A failed search must
+  leave the run free to continue with any own entries already found.
+  A task keeps entry ids and body digests in `Record::TaskRecall` because
+  a process restart loses the in-memory set and a rebuild changes row ids.
 
 - **A passage is what it was when its session held it.** Its origin is read
   off its own session's `Record::Taint` checkpoints when it is indexed
@@ -15563,21 +15597,22 @@ for the whole door (`serve::chat::Recall`).
   `quarantined_notes` only from the conversation's taint before a turn
   or the loop's live taint after dispatch. A first outside read qualifies
   immediately. The whole outside result keeps its envelope under
-  `DELIVERY_STEM` or `CUE_STEM`. Clean results keep the chat's own voice.
+  `DELIVERY_STEM`, `CUE_STEM` or the board's `TASK_STEM`. Clean matches
+  keep the chat's own voice.
   A resumed chat recognizes the envelope even if its taint checkpoint
   was lost, from its first call on: the search before that turn still reads
   the checkpoint and may withhold. The stem alone also occurs on clean one-shot deliveries.
   `ResultRecall::outside_stem` leaves the one-shot voice option unchanged.
 - **Read current entries on each search.** With recall and work notes on,
-  the web host supplies `SessionMemory::notes_kept` and `Kept::current`.
+  each host supplies `SessionMemory::notes_kept` and `Kept::current`.
   Forget, withdrawal, replacement and closure must take effect before
   another refresh. Only a quarantined entry may use an outside label.
   The plaintext index caches a vector keyed by the digest of the topic
   name, summary and entry text. Refresh drops obsolete vectors, clears
   both kinds on a width change and embeds missing texts. Forgetting
   any session drops every note vector, since a digest names no session, and
-  the next refresh makes the rest again; switching notes off drops them too. A search skips
-  entries without vectors. An unreadable fold leaves passages available,
+  the next refresh makes the rest again. Switching notes off drops them too.
+  A likeness search skips entries without vectors. An unreadable fold leaves passages available,
   logs a warning and shows up on the `work_notes` row.
   `memory_session::current_notes` keeps the last read while the store, its
   key and identity and the marks ledger are untouched, and never while a
@@ -15591,8 +15626,9 @@ for the whole door (`serve::chat::Recall`).
   from their sessions and show each body once. For passages, count uncommon
   words over the union of conversations. A note's label helps match it but cannot
   turn an echo of the query into news. Use the entry id to suppress
-  repeats. The `work_notes` row counts entries handed over and the
-  quarantined entries that would have taken a place in a clean chat.
+  repeats. The `work_notes` row counts match deliveries and quarantined
+  entries that would have taken a match place in a clean run. Its counts
+  exclude the separate block selected by board id.
 - **A note has its own rule for the owner's message.** It is handed over at
   `handover_floor` by likeness alone (only for an embedder whose two floors
   differ; the count below is the default embedder's), or from `recall_floor` when it shares
@@ -15605,7 +15641,7 @@ for the whole door (`serve::chat::Recall`).
   nearly any topic, and that case is not measured.
 - **A note is dated by its session, in the owner's zone** (`note_day`), not
   by when it was written: a reread gave every September note December's date.
-- **The web chat is handed clean passages only.** The door asks with
+- **Both hosts automatically hand over clean passages only.** The door asks with
   `clean: true`; what that leaves out is counted in the index itself and
   never said to the run. **The index's readout is its own file, not a
   log** (`spans::standing`, the `recall` row of `mecha features`): what the
@@ -17461,40 +17497,14 @@ the checks against the running CLI and web server.
   and instructions still in the queue. `Walk::expect_steers` lets the
   recorder keep each delivered instruction as a local `UserRequest`, just
   as in chat. A missing match in the transcript prevents sealing.
-- **Only fresh contact and drafting tasks get automatic recall** (owner's
-  ruling, 2026-12-21). After recording begins, `tasks::work` searches for
-  `reach-someone` and `assemble-and-draft` using only the name. A record is
-  handed over only when it shares two uncommon words with it, or holds
-  every word of it, since a task done often makes its own words common
-  (`Memory::set_unasked`, `crate::relevance`): searched by any one word,
-  and by the shape's own, the first two real runs were each handed a
-  stranger's mail and lost `http_fetch` for it.
-  Earlier work can supply contact details or material for a draft. A
-  look-up may need to fetch a page. It and every other shape, including a
-  missing shape, keep recall on demand where available. Resumes, pick-ups,
-  answers and errors trigger no delivery. `Authority::exclude_session`
-  excludes the task's own session, including support for a derived result.
-  A nonempty packet arms private data before the first request and any
-  outside or unknown record also arms untrusted input. With both present,
-  `http_fetch` is refused for the run and web search stays restricted.
-  An empty lookup changes neither the opening nor its taint.
-- **A harness delivery has its own receipt.** `RunMemory::deliver` uses
-  the same query builder and stem as `run --memory-deliver`.
-  `SessionMemory::task_delivery` dispatches a `recall::TrackedTool` through
-  `dispatch_one` in a separate registry with the run's gates. The reader
-  skips the legacy goal composer. The board keeps its tool and examples.
-  `RunState::tool_created` still means a model-facing reader was bound,
-  so `Walk::tracked_recall` still requires receipts for its calls.
-  `TaskOpening::fresh` freezes both possible seeds. Only a verified
-  attempt zero selects the one with the fetch warning. Both seeds are
-  frozen before the store is read, so the warning rides on every
-  delivery, including one whose records are all local and which arms
-  private data alone; that run is told it can do less than it can.
-  `Walk::task_open`
-  checks the exact second block and `Walk::delivery` spends that attempt,
-  checks the packet again and adds its references to `consulted`. The
-  packet supplies no fresh passage. Missing receipts, changed text or
-  missing taint prevent sealing.
+- **Freeze a board opening after recall.** Verify the exact seed, any
+  separate owner answer and the recalled blocks against the transcript.
+  Each delivery writes `Record::Taint` and a receipt before the next
+  request. `Walk` checks the envelope against the recorded origin and
+  excludes recalled text from observations. Otherwise an answer or
+  a tool read could acquire words from another session. Keep the old
+  `delivery_seed` field readable because the signed opening rejects
+  unknown fields and has to serialize identically for verification.
 - **Memory failures cost the observation.** Test sessions and runs that
   error without an outcome are never recorded. Dropping `RunMemory`
   removes only its own unfinished claim and attempts. A partial seal

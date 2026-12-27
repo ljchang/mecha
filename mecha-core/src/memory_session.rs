@@ -115,10 +115,7 @@ impl SessionMemoryReport {
 #[derive(Default)]
 struct RunState {
     next: usize,
-    // A model-bound reader and a host delivery are independent. A board
-    // goal_context call must never have to match a host receipt.
     tool_created: bool,
-    delivery: Option<task::Delivery>,
     sealed: bool,
     task_started: bool,
     task_live: Option<std::sync::Weak<chat::task_plan::LivePlanTurn>>,
@@ -522,10 +519,6 @@ impl SessionMemory {
         })
     }
     pub fn goal_memory(&self, run: &SessionMemoryRun) -> Result<Arc<dyn Tool>> {
-        self.reader(run, None)
-    }
-
-    fn reader(&self, run: &SessionMemoryRun, opening_query: Option<&str>) -> Result<Arc<dyn Tool>> {
         self.execution_workspace()?;
         ensure!(
             run.authority == self.authority.identity,
@@ -536,35 +529,15 @@ impl SessionMemory {
             .lock()
             .map_err(|_| anyhow::anyhow!("ordinary run unavailable"))?;
         ensure!(
-            !state.sealed
-                && if opening_query.is_some() {
-                    state.next == 0 && state.delivery.is_none()
-                } else {
-                    !state.tool_created
-                },
+            !state.sealed && !state.tool_created,
             "ordinary memory tool already bound"
         );
         let frozen = self.authority.frozen(&run.id)?;
         self.authority.check_prefix(&frozen)?;
-        if opening_query.is_some() {
-            ensure!(
-                frozen
-                    .range
-                    .as_ref()
-                    .is_some_and(|r| r.previous.is_none() && r.opening.delivery_seed.is_some()),
-                "task opening unavailable"
-            );
-        }
-        let mut tool = self.goal_reader(frozen, opening_query)?;
-        if opening_query.is_some() {
-            tool = tool.unasked()?;
-        }
-        if opening_query.is_none() {
-            state.tool_created = true;
-        }
+        let tool = self.goal_reader(frozen)?;
+        state.tool_created = true;
         Ok(Arc::new(recall::TrackedTool {
             inner: tool,
-            opening: opening_query.is_some(),
             authority: self.authority.clone(),
             id: run.id.clone(),
             state: run.state.clone(),
@@ -572,11 +545,7 @@ impl SessionMemory {
         }))
     }
 
-    fn goal_reader(
-        &self,
-        frozen: Frozen,
-        opening_query: Option<&str>,
-    ) -> Result<crate::tool::goal_memory::GoalMemory> {
+    fn goal_reader(&self, frozen: Frozen) -> Result<crate::tool::goal_memory::GoalMemory> {
         let reader: Arc<dyn ExternalSourceGuard> = if frozen.range.is_some() {
             Arc::new(Authority {
                 exclude_session: Some(frozen.session_id),
@@ -591,7 +560,7 @@ impl SessionMemory {
             self.access(),
             self.request.account.clone(),
             crate::memory::context::Situation {
-                event: opening_query.map(str::to_owned).unwrap_or(frozen.prompt),
+                event: frozen.prompt,
                 goal: frozen.goal,
                 needs: None,
             },

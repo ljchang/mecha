@@ -342,6 +342,8 @@ impl Tool for Subagent {
             recall_on_error: None,
             recall_on_result: None,
             #[cfg(feature = "memory-prototype")]
+            recall_host: None,
+            #[cfg(feature = "memory-prototype")]
             appraiser: None,
             #[cfg(feature = "memory-prototype")]
             controller: None,

@@ -1,0 +1,132 @@
+//! Shared setup for automatic recall in web chats and board runs.
+use mecha_core::tool::spans;
+#[cfg(feature = "memory-prototype")]
+use std::sync::Arc;
+
+#[cfg(feature = "memory-prototype")]
+pub(crate) fn configure_notes(
+    index: &mecha_core::tool::spans::Spans,
+    config: &mecha_core::config::Config,
+) -> bool {
+    use mecha_core::{
+        feature::{switched_on, Feature},
+        memory_home,
+        tool::spans::NoteSource,
+    };
+    let source = || -> Option<NoteSource> {
+        if !switched_on(config, Feature::Recall) || !switched_on(config, Feature::WorkNotes) {
+            return None;
+        }
+        let home = mecha_core::work::mecha_home().ok()?;
+        if !memory_home::initialized(&home) {
+            return None;
+        }
+        Some(Arc::new(mecha_core::memory_session::current_notes(home)))
+    };
+    index.set_zone(config.agent.timezone());
+    let notes = source();
+    let enabled = notes.is_some();
+    index.set_notes(notes);
+    enabled
+}
+
+pub(super) fn open(sessions: &std::path::Path) -> Option<spans::Spans> {
+    let home = mecha_core::work::mecha_home().ok()?;
+    // The one embeddings server, at the address the owner's config gives
+    // every client in this process (`[documents] embed_url`, as
+    // `setup::file_embedder` reads it), and its default where there is
+    // no such table. Not the graph server's environment variable, which
+    // mecha writes for that server and never has itself (review of
+    // #890).
+    let url = mecha_core::config::Config::load_global()
+        .ok()
+        .and_then(|cfg| cfg.documents.map(|d| d.embed_url))
+        .unwrap_or_else(|| "http://127.0.0.1:8081".to_string());
+    let embedder = match mecha_core::embed::Embedder::new(&url) {
+        Ok(embedder) => embedder,
+        Err(e) => {
+            tracing::warn!("recall has no embeddings server to ask ({url}): {e:#}");
+            return None;
+        }
+    };
+
+    Some(spans::Spans::shared(
+        spans::dir_in(&home),
+        sessions.to_path_buf(),
+        embedder,
+    ))
+}
+
+#[cfg(feature = "memory-prototype")]
+use mecha_core::{
+    agent::{Conversation, RunContext},
+    session::{Session, SessionKind},
+    tool::spans::task::TaskRecall,
+};
+
+#[cfg(feature = "memory-prototype")]
+#[derive(Default)]
+pub(super) struct BoardRecall {
+    host: Option<Arc<TaskRecall>>,
+    pub blocks: Vec<String>,
+}
+
+#[cfg(feature = "memory-prototype")]
+impl BoardRecall {
+    pub async fn prepare(
+        prepared: &crate::setup::Prepared,
+        session: &Session,
+        convo: &mut Conversation,
+        board: &str,
+        name: Option<&str>,
+    ) -> Self {
+        if session.meta.kind != Some(SessionKind::Task) || SessionKind::test_override().is_some() {
+            return Self::default();
+        }
+        let cx = prepared.agent.context();
+        if cx.outbox.as_ref().is_some_and(|r| r.routes(spans::NAME)) {
+            return Self::default();
+        }
+        let Some(index) = session.path.parent().and_then(open) else {
+            return Self::default();
+        };
+        if !configure_notes(&index, &prepared.config) {
+            return Self::default();
+        }
+        // History, own notes and the name search share one deadline.
+        let until = tokio::time::Instant::now() + spans::RECALL_DEADLINE;
+        let host = match tokio::time::timeout_at(until, TaskRecall::new(index, session, board, cx))
+            .await
+        {
+            Ok(Ok(host)) => Arc::new(host),
+            Ok(Err(e)) => {
+                tracing::warn!("could not start task recall: {e:#}");
+                return Self::default();
+            }
+            Err(_) => {
+                tracing::warn!("task recall history was not read in time");
+                return Self::default();
+            }
+        };
+        host.refresh();
+        let blocks = host.opening(cx, convo, name, until).await;
+        Self {
+            host: Some(host),
+            blocks,
+        }
+    }
+
+    pub fn attach(&self, cx: &mut RunContext, session: &Session) {
+        if let Some(host) = &self.host {
+            cx.recall_on_result = Some(spans::after_calls(session.meta.id.clone()));
+            cx.recall_host = Some(host.clone());
+        }
+    }
+
+    pub fn record(&self, convo: &Conversation) -> anyhow::Result<()> {
+        if let Some(host) = &self.host {
+            host.record(convo.taint, &self.blocks)?;
+        }
+        Ok(())
+    }
+}

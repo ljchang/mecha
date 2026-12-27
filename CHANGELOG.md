@@ -97,6 +97,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Board tasks with recall and work notes enabled receive earlier notes
+  for the task even when embeddings are down. Fresh tasks of every shape
+  search by name. The first outside read can bring in quarantined notes.
+  Resuming skips entries already handed over. Receiving private notes can
+  block page fetches.
+
 - **Get a weekly summary with your briefing.** Schedules that list open
   asks now show what was finished, what is stuck and what mecha did in
   the past seven days. Run `mecha tasks week` to see it now.

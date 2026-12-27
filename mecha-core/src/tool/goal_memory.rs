@@ -265,29 +265,12 @@ impl Tool for GoalMemory {
         if self.native_recall.is_some() {
             return self.controlled_call(input, ctx).await;
         }
-        self.read(input, ctx, true).await
+        self.read(input, ctx).await
     }
 }
 
 impl GoalMemory {
-    /// For the one lookup the harness makes itself, before a task begins:
-    /// only a record that bears on it (`crate::relevance`).
-    pub(crate) fn unasked(self) -> Result<Self> {
-        self.memory
-            .lock()
-            .map_err(|_| anyhow::anyhow!("memory reader unavailable"))?
-            .set_unasked();
-        Ok(self)
-    }
-
-    /// A board opening never calls the legacy composer. Its examples
-    /// have no dependency authority in the memory store.
-    pub(crate) async fn opening(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
-        ensure!(input.get("memory").is_some(), "missing opening query");
-        self.read(input, ctx, false).await
-    }
-
-    async fn read(&self, input: Value, ctx: &ToolCtx, compose_goal: bool) -> Result<ToolOutput> {
+    async fn read(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
         let chat_version = if self.chat_context {
             if input.get("serves").is_some() {
                 return Ok(ToolOutput::err("chat memory does not accept serves"));
@@ -383,7 +366,7 @@ impl GoalMemory {
                 )))
             }
         };
-        let mut answer = if compose_goal {
+        let mut answer = {
             // Also name the goal on a context constructed outside Agent::run, where
             // GoalTrack may be absent. This is the host's goal, never a memory claim.
             let mut base_input = input;
@@ -395,8 +378,6 @@ impl GoalMemory {
                 return Ok(base);
             }
             serde_json::from_str::<Value>(&base.content)?
-        } else {
-            json!({})
         };
         // The result is from outside when any record in it is: a passage a
         // capture recorded as third-party, one whose origin nobody recorded,

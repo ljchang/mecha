@@ -66,12 +66,23 @@ MECHA_FIXTURE_DIR = {root:?}
         Self { _dir: dir, root }
     }
 
+    fn home(&self) -> PathBuf {
+        // The parent process can seed an explicit fixture store only
+        // outside .mecha. Each child still selects it as its own home.
+        let home = self.root.join("notes-home");
+        if home.exists() {
+            home
+        } else {
+            self.root.join(".mecha")
+        }
+    }
+
     fn command(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_mecha"));
         cmd.env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", &self.root)
-            .env("MECHA_HOME", self.root.join(".mecha"))
+            .env("MECHA_HOME", self.home())
             .env("MECHA_GRAPH_DB", self.root.join("graph.sqlite"))
             .current_dir(self.root.join("work"));
         cmd
@@ -83,7 +94,7 @@ MECHA_FIXTURE_DIR = {root:?}
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         board["tasks"][0]["notes"] = json!(notes);
         fs::write(path, board.to_string()).unwrap();
-        mecha_core::capture::confirm_notes(&self.root.join(".mecha"), "task-1", notes).unwrap();
+        mecha_core::capture::confirm_notes(&self.home(), "task-1", notes).unwrap();
     }
 
     fn work(&self) -> PathBuf {
@@ -93,7 +104,7 @@ MECHA_FIXTURE_DIR = {root:?}
             "task-1",
             "--unattended",
         ]));
-        let home = self.root.join(".mecha");
+        let home = self.home();
         let id = mecha_core::workflow::WorkflowStore::at(home.join("workflows"))
             .get("task-1")
             .unwrap()
@@ -104,7 +115,7 @@ MECHA_FIXTURE_DIR = {root:?}
 
     #[cfg(feature = "memory-prototype")]
     fn authority(&self) -> PathBuf {
-        memory_home::authority(&self.root.join(".mecha"))
+        memory_home::authority(&self.home())
     }
 
     #[cfg(feature = "memory-prototype")]
@@ -132,7 +143,7 @@ MECHA_FIXTURE_DIR = {root:?}
         let mut start = 0;
         for (index, (id, seal)) in seals.into_iter().enumerate() {
             let session = seal["payload"]["identity"]["session_id"].as_str().unwrap();
-            let path = self.root.join(format!(".mecha/sessions/{session}.jsonl"));
+            let path = self.home().join(format!("sessions/{session}.jsonl"));
             let bytes = fs::read(&path).unwrap();
             let end = seal["length"].as_u64().unwrap() as usize;
             let prefix = self.root.join("prefix");
@@ -298,7 +309,10 @@ fn wait_explicit_start_ends_the_wait_and_a_wake_records_outside_words() {
     use mecha_core::{questions::QuestionStore, wait::State, workflow::WorkflowStore};
     let board = Board::new(cfg!(feature = "memory-prototype"), "fs_read");
     #[cfg(feature = "memory-prototype")]
-    success(board.command().args(["memory-session", "init"]));
+    {
+        board.enable_recall();
+        board.entry("early", "task-1", "First lamp clue", false);
+    }
     let command = || {
         let mut cmd = board.command();
         // The isolated memory fixture records only native task sessions.
@@ -308,7 +322,7 @@ fn wait_explicit_start_ends_the_wait_and_a_wake_records_outside_words() {
         cmd
     };
     success(command().args(["tasks", "work", "task-1", "--unattended"]));
-    let home = board.root.join(".mecha");
+    let home = board.home();
     let store = WorkflowStore::at(home.join("workflows"));
     let session = store.get("task-1").unwrap().session_id.unwrap();
     let now = chrono::Utc::now();
@@ -340,6 +354,11 @@ fn wait_explicit_start_ends_the_wait_and_a_wake_records_outside_words() {
         .check_wait(&w, &questions, &snapshot, now, true, |_| {})
         .unwrap()
         .unwrap();
+    #[cfg(feature = "memory-prototype")]
+    {
+        board.entry("later", "task-1", "Second lamp clue", false);
+        board.entry(&session, "task-1", "Own lamp clue", false);
+    }
     success(command().args(args).args(["--wake-wait", &claim.token]));
     let wait = store.get("task-1").unwrap().wait.unwrap();
     assert_eq!(wait.state, State::Fired);
@@ -347,6 +366,18 @@ fn wait_explicit_start_ends_the_wait_and_a_wake_records_outside_words() {
     #[cfg(feature = "memory-prototype")]
     {
         board.verify(2);
+        let run =
+            mecha_core::session::Session::read(&home.join(format!("sessions/{session}.jsonl")))
+                .unwrap();
+        let text = run
+            .convo
+            .messages
+            .iter()
+            .map(|m| m.text())
+            .collect::<String>();
+        assert_eq!(text.matches("First lamp clue").count(), 1);
+        assert_eq!(text.matches("Second lamp clue").count(), 1);
+        assert!(!text.contains("Own lamp clue"));
         let seals = board.seals();
         let passages = seals[1].1["payload"]["originals"].as_array().unwrap();
         assert_eq!(passages.len(), 1);
@@ -653,6 +684,49 @@ impl Board {
     }
 
     #[cfg(feature = "memory-prototype")]
+    fn switches(&self) {
+        fs::rename(self.home(), self.root.join("notes-home")).unwrap();
+        let path = self.home().join("config.toml");
+        let config = fs::read_to_string(&path).unwrap().replace(
+            "[features]", "[documents]\nembed_url = 'http://127.0.0.1:1'\n[features]\nrecall = true\nwork_notes = true");
+        fs::write(path, config).unwrap();
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    fn enable_recall(&self) {
+        self.switches();
+        success(self.command().args(["memory-session", "init"]));
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    fn entry(&self, session: &str, board: &str, text: &str, untrusted: bool) {
+        use mecha_core::{
+            agent::Taint,
+            memory_session::SessionMemory,
+            message::Message,
+            session::Record,
+            work_notes::{Kept, Writer},
+        };
+        let home = self.home();
+        let memory =
+            SessionMemory::open_for_recovery(&memory_home::request(&home).unwrap()).unwrap();
+        let transcript = [
+            Record::Message(Message::user("Check the lamps.")),
+            Record::Taint(Taint {
+                private: false,
+                untrusted,
+            }),
+        ]
+        .map(|r| serde_json::to_string(&r).unwrap())
+        .join("\n");
+        let mut pass = Writer::new(session, &transcript, &Kept::default()).unwrap().finish(
+            &json!({"operations":[{"op":"add","name":session,"kind":"open","text":text,"source":{"message":0}}]}).to_string(),
+            chrono::Utc::now());
+        pass.records[0].topic.board = Some(board.into());
+        memory.retain_notes(&pass).unwrap();
+    }
+
+    #[cfg(feature = "memory-prototype")]
     fn fresh(&self) -> (Value, Vec<Value>) {
         let before = self.seals();
         let (_, stderr) = success(self.command().args([
@@ -670,7 +744,7 @@ impl Board {
             .find(|(id, _)| !before.iter().any(|(old, _)| old == id))
             .unwrap();
         let sid = seal["payload"]["identity"]["session_id"].as_str().unwrap();
-        let records = fs::read_to_string(self.root.join(format!(".mecha/sessions/{sid}.jsonl")))
+        let records = fs::read_to_string(self.home().join(format!("sessions/{sid}.jsonl")))
             .unwrap()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -689,47 +763,103 @@ impl Board {
 
 #[cfg(feature = "memory-prototype")]
 #[test]
-fn only_fresh_contact_and_draft_tasks_receive_earlier_evidence() {
+fn task_recall_is_private_and_clean_for_every_shape_with_embeddings_down() {
+    use mecha_core::tool::spans;
     let board = Board::new(true, "goal_context");
-    success(board.command().args(["memory-session", "init"]));
-    for (shape, query) in [
-        ("reach-someone", None),
-        ("look-up", None),
-        ("", None),
-        ("reach-someone", Some("count the lamps")),
-        ("assemble-and-draft", Some("count the lamps")),
-    ] {
-        board.task("Count the lamps", (!shape.is_empty()).then_some(shape));
+    board.enable_recall();
+    board.entry("early", "task-1", "Pack the copper brackets", false);
+    board.entry("later", "task-1", "Switch to glass fittings", true);
+    board.entry("other", "task-2", "Paint the door orange", false);
+    for shape in mecha_core::capture::Shape::WORDS
+        .iter()
+        .copied()
+        .map(Some)
+        .chain([None])
+    {
+        board.task("Count the lamps", shape);
         let (seal, records) = board.fresh();
-        let opening = records.iter().find(|r| r["record"] == "message").unwrap()["content"]
-            .as_array()
-            .unwrap();
-        let taint = records.iter().find(|r| r["record"] == "taint").unwrap();
-        let delivered = query.is_some();
-        assert_eq!(opening.len(), if delivered { 2 } else { 1 }, "{shape}");
+        let at = |kind| records.iter().position(|v| v["record"] == kind).unwrap();
+        let opening = &records[at("message")]["content"];
+        assert_eq!(opening.as_array().unwrap().len(), 2, "{shape:?}");
+        let block = opening[1]["text"].as_str().unwrap();
+        assert!(block.starts_with(spans::TASK_STEM) && block.contains("copper brackets"));
+        assert!(!block.contains("glass fittings") && !block.contains("orange"));
+        assert!(at("taint") < at("task_recall") && at("task_recall") < at("message"));
+        assert_eq!(records[at("taint")]["private"], true);
+        assert!(records
+            .iter()
+            .filter(|r| r["record"] == "taint")
+            .all(|r| r["untrusted"] == false));
         assert_eq!(
-            opening[0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("Memory from earlier runs was handed to you above"),
-            delivered
+            records[at("task_recall")]["blocks"][0],
+            json!({"text":block,"external":false})
         );
-        assert_eq!(taint["private"], delivered, "{taint}");
-        assert_eq!(taint["untrusted"], delivered, "{taint}");
         assert_eq!(seal["payload"]["originals"].as_array().unwrap().len(), 1);
         assert_eq!(seal["payload"]["originals"][0]["text"], opening[0]["text"]);
-        if let Some(query) = query {
-            let block = opening[1]["text"].as_str().unwrap();
-            assert!(block.starts_with(mecha_core::memory_session::DELIVERY_STEM));
-            assert!(block.contains("Count the lamps"));
-            let attempt = &seal["attempts"][0];
-            assert_eq!(attempt["input"], json!({"memory":{"query":query}}));
-            assert_eq!(attempt["external"], true);
-            assert!(!attempt["references"].as_array().unwrap().is_empty());
-            assert_eq!(seal["payload"]["consulted"], attempt["references"]);
+        assert_eq!(seal["attempts"], json!([]));
+    }
+}
+
+#[cfg(feature = "memory-prototype")]
+#[test]
+fn task_recall_leaves_a_handed_over_web_chat_to_its_own_door() {
+    use mecha_core::session::{Session, SessionKind, SessionMeta};
+    mecha_core::session::ignore_kind_env_for_tests();
+    let board = Board::new(true, "fs_read");
+    board.enable_recall();
+    board.entry("early", "task-1", "Old copper brackets", false);
+    let session = Session::create(
+        &board.home().join("sessions"),
+        SessionMeta {
+            id: Session::new_id(),
+            created_at: chrono::Utc::now(),
+            model: "fixture".into(),
+            provider: "fixture".into(),
+            title: None,
+            workspace: board.root.join("work"),
+            kind: Some(SessionKind::Web),
+        },
+    )
+    .unwrap();
+    success(
+        board
+            .command()
+            .args(["tasks", "work", "task-1", "--resume", &session.meta.id]),
+    );
+    let text = fs::read_to_string(session.path).unwrap();
+    assert!(!text.contains("task_recall") && !text.contains("Old copper brackets"));
+}
+
+#[cfg(feature = "memory-prototype")]
+#[test]
+fn task_recall_requires_both_switches_and_a_store() {
+    for switch in ["recall", "work_notes", "missing"] {
+        let board = Board::new(true, "fs_read");
+        if switch != "missing" {
+            board.enable_recall();
+            board.entry("early", "task-1", "Copper brackets", false);
+            let path = board.home().join("config.toml");
+            let config = fs::read_to_string(&path)
+                .unwrap()
+                .replace(&format!("{switch} = true"), &format!("{switch} = false"));
+            fs::write(path, config).unwrap();
         } else {
-            assert_eq!(seal["attempts"], json!([]));
+            board.switches();
         }
+        success(
+            board
+                .command()
+                .args(["tasks", "work", "task-1", "--unattended"]),
+        );
+        let home = board.home();
+        let sid = mecha_core::workflow::WorkflowStore::at(home.join("workflows"))
+            .get("task-1")
+            .unwrap()
+            .session_id
+            .unwrap();
+        let transcript = fs::read_to_string(home.join(format!("sessions/{sid}.jsonl"))).unwrap();
+        assert!(!transcript.contains("Copper brackets") && !transcript.contains("task_recall"));
+        assert!(!home.join("spans/index.db").exists());
     }
 }
 
@@ -783,81 +913,101 @@ fn a_disabled_store_keeps_the_original_opening_and_an_old_session_explains_why()
 
 #[cfg(feature = "memory-prototype")]
 #[test]
-fn continuing_a_contact_task_does_not_repeat_delivery() {
+fn task_recall_resumes_pickups_and_answers_only_add_unseen_other_sessions() {
+    use mecha_core::{questions::QuestionStore, session::Session};
     let board = Board::new(true, "fs_read");
-    success(board.command().args(["memory-session", "init"]));
-    board.fresh();
-    board.task("Count the lamps", Some("reach-someone"));
+    board.enable_recall();
+    board.entry("first", "task-1", "Old copper bracket", false);
     let (seal, _) = board.fresh();
-    assert_eq!(seal["attempts"].as_array().unwrap().len(), 1);
     let sid = seal["payload"]["identity"]["session_id"].as_str().unwrap();
-    let path = board.root.join(format!(".mecha/sessions/{sid}.jsonl"));
-    let store =
-        mecha_core::questions::QuestionStore::open(board.root.join(".mecha/questions")).unwrap();
-    let workspace = mecha_core::session::Session::read(&path)
-        .unwrap()
-        .meta
-        .workspace;
-    let check = |command: &mut Command| {
+    let path = board.home().join(format!("sessions/{sid}.jsonl"));
+    board.entry(sid, "task-1", "Do not repeat this session", false);
+    let check = |cmd: &mut Command, next: &str| {
         let before = fs::read_to_string(&path).unwrap();
-        let (_, stderr) = success(command);
+        let (_, stderr) = success(cmd);
         assert!(!stderr.contains("memory:"), "{stderr}");
         let after = fs::read_to_string(&path).unwrap();
         let tail = after.strip_prefix(&before).unwrap();
-        assert!(tail.contains("\"record\":\"outcome\""));
-        let seal = board
-            .seals()
-            .into_iter()
-            .find(|(_, s)| {
-                s["payload"]["identity"]["session_id"] == sid && s["length"] == after.len()
-            })
-            .unwrap()
-            .1;
-        assert_eq!(seal["attempts"], json!([]));
-        let transcript = mecha_core::session::Session::read(&path).unwrap();
-        let deliveries = transcript
+        let receipts: Vec<Value> = tail
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|r| r["record"] == "task_recall")
+            .collect();
+        assert_eq!(receipts.len(), 1, "{tail}");
+        let text = receipts[0]["blocks"][0]["text"].as_str().unwrap();
+        assert!(text.contains(next) && !text.contains("repeat this session"));
+        assert_eq!(text.matches("mecha's own account").count(), 1);
+        // A receipt alone is not the block the model saw.
+        let run = Session::read(&path).unwrap();
+        let held = run
             .convo
             .messages
             .iter()
-            .flat_map(|m| &m.content)
-            .filter(|b| {
-                matches!(b, mecha_core::message::Block::Text { text }
-                if text.starts_with(mecha_core::memory_session::DELIVERY_STEM))
-            })
-            .count();
-        assert_eq!(deliveries, 1);
-        assert!(transcript.convo.taint.trifecta_armed());
+            .map(|m| m.text())
+            .collect::<String>();
+        assert_eq!(held.matches(next).count(), 1, "{held}");
+        assert!(!held.contains("repeat this session"));
     };
+    board.entry("second", "task-1", "Check the blue glass", false);
     check(
         board
             .command()
             .args(["tasks", "work", "task-1", "--resume", sid]),
+        "blue glass",
     );
-    check(board.command().args([
-        "tasks",
-        "work",
-        "task-1",
-        "--resume",
-        sid,
-        "--pick-up",
-        "--unattended",
-    ]));
-    let question = store
+    board.entry("third", "task-1", "Find the lamp shades", false);
+    check(
+        board.command().args([
+            "tasks",
+            "work",
+            "task-1",
+            "--resume",
+            sid,
+            "--pick-up",
+            "--unattended",
+        ]),
+        "lamp shades",
+    );
+    let workspace = Session::read(&path).unwrap().meta.workspace;
+    let q = QuestionStore::open(board.home().join("questions"))
+        .unwrap()
         .park(
             "Which lamps?",
             vec![],
             sid,
             Some("task-1".into()),
             Some(workspace),
-            Default::default(),
+            mecha_core::agent::Taint {
+                private: true,
+                untrusted: true,
+            },
             None,
         )
         .unwrap();
+    board.entry("fourth", "task-1", "Use the side gate", true);
     check(
         board
             .command()
-            .args(["questions", "answer", &question.id, "The lamps in crates"]),
+            .args(["questions", "answer", &q.id, "The lamps in crates"]),
+        "side gate",
     );
+    board.verify(4);
+    let last = board.seals().pop().unwrap().1;
+    let ps = last["payload"]["originals"].as_array().unwrap();
+    assert_eq!(ps.len(), 2);
+    assert_eq!(ps[1]["text"], "The lamps in crates");
+    assert_eq!(ps[1]["external"], false);
+    assert!(Session::read(&path).unwrap().convo.taint.trifecta_armed());
+    assert!(fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .any(|r| r["record"] == "task_recall"
+            && r["blocks"][0]["external"] == true
+            && r["blocks"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("<untrusted-content ")));
 }
 
 #[cfg(feature = "memory-prototype")]
@@ -867,7 +1017,7 @@ fn board_steps_bind_even_when_the_asking_run_has_no_observation() {
     use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
 
     let board = Board::new(true, "todo");
-    let home = board.root.join(".mecha");
+    let home = board.home();
     let check_warnings = |stderr: &str, expected: &[&str]| {
         let lines: Vec<_> = stderr
             .lines()
@@ -1080,8 +1230,13 @@ async fn task_steps_are_picked_up_before_task_work_and_an_answer_without_losing_
 #[test]
 fn a_manager_child_rechecks_the_offer_and_returns_failed_work_quietly() {
     use mecha_core::{notification::NotificationStore, trigger::TriggerStore};
-    let b = Board::new(false, "fs_read");
-    let home = b.root.join(".mecha");
+    let b = Board::new(cfg!(feature = "memory-prototype"), "fs_read");
+    #[cfg(feature = "memory-prototype")]
+    {
+        b.enable_recall();
+        b.entry("early", "task-1", "Count the red lanterns", false);
+    }
+    let home = b.home();
     let path = b.root.join("board.json");
     let seed = |lane: &str| {
         let board = json!({"v":1,"next":2,"tasks":[
@@ -1165,6 +1320,19 @@ fn a_manager_child_rechecks_the_offer_and_returns_failed_work_quietly() {
         String::from_utf8_lossy(&result.stderr)
     );
     check();
+    #[cfg(feature = "memory-prototype")]
+    {
+        let sid = read(&path)["tasks"][0]["session"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let run = mecha_core::session::Session::read(&home.join(format!("sessions/{sid}.jsonl")))
+            .unwrap();
+        assert!(run.convo.messages[0]
+            .text()
+            .contains("Count the red lanterns"));
+        assert!(run.convo.taint.private && !run.convo.taint.untrusted);
+    }
     // A provider failure has no outcome row.
     seed("mecha");
     let config = home.join("config.toml");

@@ -575,13 +575,25 @@ async fn answer_and_resume(
     let run_markers = super::tasks::markers()?;
     #[cfg(feature = "memory-prototype")]
     let mut memory = super::tasks::TaskMemory::default();
+    // Do not hold the question lock over a store read. A later stamp
+    // under the lock can only increase taint.
+    #[cfg(feature = "memory-prototype")]
+    let recall = if let Some(id) = q.task_id.as_deref() {
+        prior.taint.merge(q.taint);
+        super::recall::BoardRecall::prepare(&prepared, &session, &mut prior, id, None).await
+    } else {
+        super::recall::BoardRecall::default()
+    };
     let recorded_q = questions.answer_with_plan(&q.id, answer, plan_answers, |_locked| {
         // A plan can quote questions composed after reading outside text.
         // The park can have reached disk before the transcript checkpoint.
         prior.taint.merge(_locked.taint);
-        if let Some(row) = &task {
-            context.push_str(&super::tasks::task_notes(row, &mut prior, &session)?);
-        }
+        let notes = task
+            .as_ref()
+            .map(|row| super::tasks::task_notes(row, &mut prior))
+            .transpose()?
+            .unwrap_or_default();
+        context.push_str(&notes);
         if !context.is_empty() {
             context.push('\n');
         }
@@ -593,9 +605,13 @@ async fn answer_and_resume(
                 &session,
                 mecha_core::memory_session::TaskOpening::owner_answer_with_context(
                     _locked, answer, &context,
-                ),
+                )
+                .with_recall(&recall.blocks),
                 prior.goal_anchor.as_ref(),
             );
+        }
+        if !notes.is_empty() {
+            session.append(&Record::Taint(prior.taint))?;
         }
         mecha_core::archive::reopened(&session.path, &session.meta.id);
         // Claim the workflow before consuming the question. A refused launch
@@ -712,6 +728,17 @@ async fn answer_and_resume(
         mecha_core::agent::append_user_text(&mut convo.messages, block);
     }
 
+    #[cfg(feature = "memory-prototype")]
+    let recorded = if recall.blocks.is_empty() {
+        recorded
+    } else {
+        recall.record(&convo)?;
+        for text in &recall.blocks {
+            mecha_core::agent::append_user_text(&mut convo.messages, text.clone());
+        }
+        session.record_messages(&recorded, &convo.messages)?;
+        convo.messages.clone()
+    };
     eprintln!("resuming {} with the answer", q.session_id);
     // Steerable for the same reason the first pass is: this run is just as
     // detached, just as long, and the owner is just as absent from it.
@@ -735,6 +762,8 @@ async fn answer_and_resume(
     if cx.budget.max_turns.is_none() {
         cx.budget.max_turns = Some(super::tasks::TASK_MAX_TURNS);
     }
+    #[cfg(feature = "memory-prototype")]
+    recall.attach(&mut cx, &session);
     #[cfg(feature = "memory-prototype")]
     if let Some((store, id, guard)) = &workflow {
         memory.bind_task_steps(

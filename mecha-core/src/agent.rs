@@ -490,6 +490,9 @@ pub struct RunContext {
     /// keyed by what the call returned ([`ResultRecall`]). `None` everywhere
     /// but a run that asked for it.
     pub recall_on_result: Option<ResultRecall>,
+    /// A host-only reader with records due independently of a match.
+    #[cfg(feature = "memory-prototype")]
+    pub recall_host: Option<Arc<dyn RecallHost>>,
     /// The appraiser that runs during this run, when its starter made one
     /// (`appraisal_run`): the loop tells it each decision point and never
     /// waits on it. `None` everywhere but a run that asked for it, and
@@ -614,6 +617,16 @@ pub struct ResultRecall {
     /// When set, keep the envelope on an external result and use this
     /// registered harness stem even when clean hits use the run's voice.
     pub outside_stem: Option<String>,
+}
+
+/// Additional context for a host that keeps automatic reads off the
+/// model's tool surface and records deliveries before the next request.
+#[cfg(feature = "memory-prototype")]
+#[async_trait::async_trait]
+pub trait RecallHost: Send + Sync {
+    fn reader(&self) -> &Agent;
+    async fn due(&self, taint: Taint) -> Option<String>;
+    fn checkpoint(&self, taint: Taint, blocks: &[Block]) -> Result<()>;
 }
 
 /// A web hand-over always marks outside content, even if marking ordinary
@@ -1161,6 +1174,8 @@ impl RunContext {
             recall_on_error: None,
             recall_on_result: None,
             #[cfg(feature = "memory-prototype")]
+            recall_host: None,
+            #[cfg(feature = "memory-prototype")]
             appraiser: None,
             #[cfg(feature = "memory-prototype")]
             controller: None,
@@ -1476,6 +1491,7 @@ impl Taint {
                             || [
                                 crate::tool::spans::DELIVERY_STEM,
                                 crate::tool::spans::CUE_STEM,
+                                crate::tool::spans::TASK_STEM,
                                 crate::tool::spans::OWN_DELIVERY_STEM,
                                 crate::tool::spans::OWN_CUE_STEM,
                             ]
@@ -1494,9 +1510,7 @@ impl Taint {
             m.role == Role::User
                 && m.content.iter().any(|b| {
                     matches!(b, Block::Text {text} if
-                    [crate::tool::spans::DELIVERY_STEM, crate::tool::spans::CUE_STEM]
-                        .iter().any(|stem| text.trim_start().strip_prefix(stem)
-                            .is_some_and(|body| body.starts_with("<untrusted-content "))))
+                        crate::tool::spans::outside_block(text.trim_start()))
                 })
         }) {
             self.untrusted = true;
@@ -5413,6 +5427,20 @@ impl Agent {
                     // nothing it was told.
                     let mut found: Vec<Block> = Vec::new();
                     if let Some(cue) = cx.recall_on_result.as_ref().filter(|_| closing.is_none()) {
+                        // Outside content can arrive on an error, a short
+                        // acknowledgement or after all match attempts ran out.
+                        let reader = self;
+                        #[cfg(feature = "memory-prototype")]
+                        let reader = if let Some(host) = &cx.recall_host {
+                            if let Some(text) = host.due(taint).await {
+                                taint.private = true;
+                                convo.taint = taint;
+                                found.push(Block::text(text));
+                            }
+                            host.reader()
+                        } else {
+                            reader
+                        };
                         let asks: Vec<Value> = results
                             .iter()
                             .filter_map(|block| {
@@ -5451,7 +5479,7 @@ impl Agent {
                                 [(call_id.as_str(), cue.tool.as_str(), &input)],
                                 true,
                                 &request.tools,
-                                |name| self.call_effect(cx, name),
+                                |name| reader.call_effect(cx, name),
                             );
                             let dispatched = {
                                 let mut recall_blocks = 0;
@@ -5464,7 +5492,7 @@ impl Agent {
                                 // deadline would otherwise leave a call on
                                 // the page that nothing ever answers
                                 // (review of #890).
-                                let search = self.dispatch(
+                                let search = reader.dispatch(
                                     cx,
                                     vec![(call_id.clone(), cue.tool.clone(), input)],
                                     records,
@@ -5524,6 +5552,9 @@ impl Agent {
                                 // a memory and found it empty (review of
                                 // #887).
                                 Some((content, true)) => {
+                                    if cue.deadline.is_some() {
+                                        tracing::warn!("recall after a call failed: {content}");
+                                    }
                                     found.push(Block::text(format!(
                                         "{}The search failed, and is not made again in this run: {content}",
                                         cue.failed_stem
@@ -5552,6 +5583,10 @@ impl Agent {
                                 }
                                 _ => {}
                             }
+                        }
+                        #[cfg(feature = "memory-prototype")]
+                        if let Some(host) = &cx.recall_host {
+                            host.checkpoint(taint, &found)?;
                         }
                     }
                     let cued: Vec<Block> = cx
@@ -14400,6 +14435,178 @@ mod tests {
         }
         async fn call(&self, _i: Value, _c: &ToolCtx) -> Result<ToolOutput> {
             Ok(ToolOutput::ok("SECRET-42"))
+        }
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn task_recall_clean_private_note_blocks_a_chosen_outside_fetch() {
+        use crate::tool::spans::{
+            task::TaskRecall,
+            tests::{board_note, index_with_notes, task_fixture},
+        };
+        let home = crate::testdir::TestDir::new("task-fetch");
+        let (session, _) = task_fixture(&home);
+        let (mut agent, _) = agent_with(vec![], PermissionMode::Allow);
+        agent
+            .registry
+            .insert(Arc::new(crate::tool::builtin::HttpFetch));
+        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+        agent.ctx_mut().security.block_sends_after_private = false;
+        let cx = agent.context();
+        let index =
+            index_with_notes(&home, vec![board_note("a", "board", false, "Check hinges")]).await;
+        let host = TaskRecall::new(index, &session, "board", cx).await.unwrap();
+        for recall in [false, true] {
+            let mut convo = Conversation::user("Check the lamps");
+            if recall {
+                let blocks = host
+                    .opening(
+                        cx,
+                        &mut convo,
+                        None,
+                        tokio::time::Instant::now() + crate::tool::spans::RECALL_DEADLINE,
+                    )
+                    .await;
+                assert_eq!(blocks.len(), 1);
+                assert!(convo.taint.private && !convo.taint.untrusted);
+            }
+            // An invalid URL reaches the tool without sending a packet.
+            let d = agent
+                .dispatch_one(
+                    cx,
+                    &mut convo,
+                    "http_fetch",
+                    json!({"url":"invalid"}),
+                    &None,
+                )
+                .await;
+            assert_eq!(d.blocked_sends, u32::from(recall), "{}", d.content);
+        }
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn task_recall_first_outside_read_is_due_even_after_short_or_exhausted_search() {
+        use crate::tool::spans::{
+            self,
+            tests::{board_note, index_with_notes, task_fixture},
+        };
+        struct Read;
+        #[async_trait]
+        impl Tool for Read {
+            fn name(&self) -> &str {
+                "read_notice"
+            }
+            fn description(&self) -> &str {
+                "Read a notice."
+            }
+            fn input_schema(&self) -> Value {
+                json!({"type":"object"})
+            }
+            fn read_only(&self) -> bool {
+                true
+            }
+            fn capabilities(&self) -> crate::tool::Capabilities {
+                crate::tool::Capabilities::default().untrusted()
+            }
+            async fn call(&self, input: Value, _: &ToolCtx) -> Result<ToolOutput> {
+                Ok(ToolOutput::ok(input["response"].as_str().unwrap()).from_outside())
+            }
+        }
+        for (reply, limit) in [
+            ("ok", 4),
+            ("This reading has unrelated words", 4),
+            ("berth notice detail", 4),
+            ("yes", 0),
+        ] {
+            let home = crate::testdir::TestDir::new("outside-note");
+            let (session, _) = task_fixture(&home);
+            let script = |id: &str| {
+                assistant(
+                    vec![Block::ToolUse {
+                        id: id.into(),
+                        name: "read_notice".into(),
+                        input: json!({"response":reply}),
+                    }],
+                    StopReason::ToolUse,
+                )
+            };
+            let (mut agent, _) = agent_with_tools(
+                vec![
+                    script("first"),
+                    script("second"),
+                    assistant(
+                        vec![Block::ToolUse {
+                            id: "last".into(),
+                            name: "send".into(),
+                            input: json!({}),
+                        }],
+                        StopReason::ToolUse,
+                    ),
+                    assistant(vec![Block::text("Stopped")], StopReason::EndTurn),
+                ],
+                vec![Arc::new(Read), Arc::new(SendTool)],
+                PermissionMode::Allow,
+            );
+            agent.cfg.force_final_answer = false;
+            agent.ctx_mut().security.mark_untrusted_output = false;
+            agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+            let mut cx = RunContext::clone(agent.context());
+            let index = index_with_notes(
+                &home,
+                vec![
+                    board_note("earlier", "board", true, "Gaskets need blue labels"),
+                    board_note("other", "other", true, "Berth notice needs a signature"),
+                ],
+            )
+            .await;
+            let host = Arc::new(
+                spans::task::TaskRecall::new(index, &session, "board", &cx)
+                    .await
+                    .unwrap(),
+            );
+            let mut convo = Conversation::user("Start");
+            assert!(host
+                .opening(
+                    &cx,
+                    &mut convo,
+                    None,
+                    tokio::time::Instant::now() + spans::RECALL_DEADLINE
+                )
+                .await
+                .is_empty());
+            assert_eq!(convo.taint, Taint::default());
+            let mut cue = spans::after_calls(session.meta.id.clone());
+            cue.limit = limit;
+            cx.recall_on_result = Some(cue);
+            cx.recall_host = Some(host);
+            let result = agent.run_in(&cx, &mut convo, None).await.unwrap();
+            let first = convo.messages[2].text();
+            assert!(
+                first.contains("Gaskets need blue labels")
+                    && first.contains("<untrusted-content ")
+                    && first.contains("needs a signature") == reply.starts_with("berth"),
+                "{first}"
+            );
+            assert!(is_recall_delivery(&first));
+            assert_eq!(
+                convo
+                    .messages
+                    .iter()
+                    .filter(|m| m.text().contains("Gaskets need blue labels"))
+                    .count(),
+                1
+            );
+            assert!(convo.taint.trifecta_armed());
+            assert_eq!(result.blocked_sends, 1);
+            // No end-of-run writer has been called. A crash here still
+            // leaves a receipt, and a session that cannot send.
+            let saved = crate::session::Session::read(&session.path).unwrap();
+            assert!(saved.convo.taint.trifecta_armed());
+            let rows = std::fs::read_to_string(&session.path).unwrap();
+            assert!(rows.lines().any(|line| matches!(serde_json::from_str(line),
+                Ok(crate::session::Record::TaskRecall { blocks, .. }) if blocks.iter().all(|b| b.external) && blocks[0].text.contains("Gaskets need blue labels"))));
         }
     }
 
