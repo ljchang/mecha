@@ -14,6 +14,24 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Work notes: handed to board tasks (2026-12-27)
+
+#1282, with the notes writer's lock (#1284), installed at `e49cc09a7`. A task
+starts with its own earlier notes and, when fresh, matching notes and
+passages; `ARCHITECTURE.md` §Recall has the rules.
+
+- **The writer and the reader spelled a task's label differently**, and 8,433
+  tests passed. The writer filed notes under `task:<id>` and the lookup asked
+  for the bare id, so no task would ever have been handed its notes. The
+  fixtures stamped the label by hand, in the reader's spelling. Both sides now
+  call `work_notes::board_key`, and the fixture drives the real writer.
+- **The most common notes arrive late on purpose.** Of 16 current task notes,
+  15 came from runs that had read outside content, so they wait for this
+  run's first outside read.
+- **Three unrelated tests failed once each in the final checks**, none in
+  changed code. One said "Text file busy": it ran a script it had just
+  written while another test was starting a program.
+
 ### Work notes: written nightly, kept current, and handed to web chats (2026-12-25 to 12-27)
 
 Five pull requests: notes in shadow (#1261), the memory trials removed
