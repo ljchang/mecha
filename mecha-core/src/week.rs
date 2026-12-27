@@ -30,7 +30,19 @@ struct Run {
 #[derive(Default)]
 pub struct Runs {
     rows: Vec<Run>,
+    /// By task, the session and end of a finished run from before the
+    /// window. Its transcript is opened only if the task is still open.
+    old: HashMap<String, (String, Time)>,
     gaps: BTreeSet<&'static str>,
+}
+
+/// How the turn between these two events ended, if its record says.
+fn ended(id: &str, start: Time, end: Time) -> Option<Conclusion> {
+    let dir = Session::default_dir().ok()?;
+    Path::new(id).file_name().filter(|n| *n == id)?;
+    let turn = Turn::read(&dir.join(format!("{id}.jsonl")), Some((start, end))).ok()?;
+    turn.stats.as_ref()?;
+    Some(turn.ending(false, false).conclusion)
 }
 
 impl Runs {
@@ -127,21 +139,18 @@ impl Runs {
                 };
                 // Runs before `detail` named no session. Not recorded is
                 // what the count says, and there is no file to miss.
-                let named = !id.is_empty();
-                let turn = Session::default_dir()
-                    .ok()
-                    .filter(|_| named && Path::new(id).file_name().is_some_and(|n| n == id))
-                    .and_then(|dir| {
-                        Turn::read(&dir.join(format!("{id}.jsonl")), Some((start.at, end.at))).ok()
-                    });
-                match turn {
-                    Some(t) if t.stats.is_some() => t.ending(false, false).conclusion,
-                    _ => {
-                        if named {
-                            self.gaps.insert("run record");
-                        }
-                        Conclusion::Unknown
+                if id.is_empty() {
+                    Conclusion::Unknown
+                } else if start.at < since {
+                    if let Some(task) = &w.task_id {
+                        self.old.insert(task.clone(), (id.to_owned(), end.at));
                     }
+                    Conclusion::Unknown
+                } else {
+                    ended(id, start.at, end.at).unwrap_or_else(|| {
+                        self.gaps.insert("run record");
+                        Conclusion::Unknown
+                    })
                 }
             }
         };
@@ -151,6 +160,16 @@ impl Runs {
             at: start.at,
             end: conclusion,
         });
+    }
+}
+
+impl Runs {
+    fn failed(&self, task: &str, run: &Run) -> bool {
+        run.end == Conclusion::Failed
+            || self
+                .old
+                .get(task)
+                .is_some_and(|(id, end)| ended(id, run.at, *end) == Some(Conclusion::Failed))
     }
 }
 
@@ -282,8 +301,10 @@ pub fn summary(
             None
         }
         Board::Read(b) => {
-            if b["truncated"] == true || !b["items"].is_array() {
+            if !b["items"].is_array() {
                 gaps.insert("task board");
+            } else if b["truncated"] == true {
+                gaps.insert("whole task board");
             }
             Some(b)
         }
@@ -316,7 +337,7 @@ pub fn summary(
             .and_then(|s| s.parse::<NaiveDate>().ok());
         let reason = if t["overdue"] == true || due.zip(today).is_some_and(|(d, t)| d < t) {
             "overdue"
-        } else if latest.get(id).is_some_and(|r| r.end == Conclusion::Failed) {
+        } else if latest.get(id).is_some_and(|r| runs.failed(id, r)) {
             "last run failed"
         } else if state == "waiting"
             && matches!(last, Some((_, "waiting", at)) if now - at > Duration::days(7))
@@ -439,6 +460,7 @@ mod tests {
     #[test]
     fn a_board_or_log_left_unread_leaves_the_week_owed() {
         let runs = || Runs {
+            old: HashMap::new(),
             rows: vec![Run {
                 task: None,
                 by: StartedBy::Schedule,
@@ -514,6 +536,65 @@ mod tests {
                 runs,
             ),
             None
+        );
+    }
+
+    /// Through the real stores: a finished run says how it ended only in
+    /// its transcript, between the workflow's own two events.
+    #[test]
+    fn a_finished_run_is_read_from_its_transcript_and_an_old_one_only_for_an_open_task() {
+        use crate::{agent::StopCause, session::RunStats};
+        let home = crate::work::tests::HomeGuard::new();
+        let work = WorkflowStore::default_store().unwrap();
+        let sessions = Session::default_dir().unwrap();
+        std::fs::create_dir_all(&sessions).unwrap();
+        let ran = |task: &str, day: i64, stop: Option<StopCause>| {
+            let run = work
+                .start_task(task, "Kites", task, home.dir(), StartedBy::Manager, at(day))
+                .unwrap();
+            let end = at(day) + Duration::hours(1);
+            work.finish_task(task, run.run_id(), false, vec![], vec![], end)
+                .unwrap();
+            // The owner's own turn afterwards is not how the run ended.
+            let mut log = Vec::new();
+            for (stop_cause, when) in [
+                (stop, at(day) + Duration::minutes(30)),
+                (Some(StopCause::MaxTurns), end + Duration::hours(1)),
+            ] {
+                let row = crate::session::Record::Outcome(RunStats {
+                    stop_cause,
+                    ended_at: Some(when),
+                    ..RunStats::default()
+                });
+                log.extend(crate::session::encode_record_line(&row).unwrap());
+            }
+            if stop.is_some() {
+                std::fs::write(sessions.join(format!("{task}.jsonl")), log).unwrap();
+            }
+        };
+        ran("recent", 6, Some(StopCause::Completed));
+        ran("empty", -9, Some(StopCause::NoOutput));
+        ran("fine", -9, Some(StopCause::Completed));
+        ran("pruned", -9, None);
+        let runs = Runs::read(at(8), None).unwrap();
+        let open = |id: &str| json!({"id":id,"name":id,"status":"next"});
+        assert_eq!(
+            show(
+                json!([open("recent"), open("empty"), open("fine"), open("pruned")]),
+                json!([]),
+                runs,
+            )
+            .unwrap(),
+            "Past 7 days\nStuck (1)\nempty · last run failed\nmecha did · 1 run (1 done)"
+        );
+
+        // A recent run whose transcript is gone is said, not guessed at.
+        std::fs::remove_file(sessions.join("recent.jsonl")).unwrap();
+        let runs = Runs::read(at(8), None).unwrap();
+        assert_eq!(
+            show(json!([]), json!([]), runs).unwrap(),
+            "Past 7 days\nmecha did · 1 run (1 not recorded)\n\
+            The run record could not be read, so this may be incomplete."
         );
     }
 
