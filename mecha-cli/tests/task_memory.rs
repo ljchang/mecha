@@ -786,6 +786,8 @@ fn task_recall_is_private_and_clean_for_every_shape_with_embeddings_down() {
         assert_eq!(opening.as_array().unwrap().len(), 2, "{shape:?}");
         let block = opening[1]["text"].as_str().unwrap();
         assert!(block.starts_with(spans::TASK_STEM) && block.contains("copper brackets"));
+        let seed = opening[0]["text"].as_str().unwrap();
+        assert_eq!(seed.matches("cannot fetch a web page").count(), 1);
         assert!(!block.contains("glass fittings") && !block.contains("orange"));
         assert!(at("taint") < at("task_recall") && at("task_recall") < at("message"));
         assert_eq!(records[at("taint")]["private"], true);
@@ -862,6 +864,7 @@ fn task_recall_requires_both_switches_and_a_store() {
             .unwrap();
         let transcript = fs::read_to_string(home.join(format!("sessions/{sid}.jsonl"))).unwrap();
         assert!(!transcript.contains("Copper brackets") && !transcript.contains("task_recall"));
+        assert!(!transcript.contains("cannot fetch a web page"));
         assert!(!home.join("spans/index.db").exists());
     }
 }

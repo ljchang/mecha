@@ -5138,6 +5138,12 @@ async fn work(
     )
     .await;
     #[cfg(feature = "memory-prototype")]
+    let seed = seed
+        + super::recall::fetch_notice(
+            !recall.blocks.is_empty(),
+            prepared.agent.context().tools.security.trifecta,
+        );
+    #[cfg(feature = "memory-prototype")]
     let recalled = recall.blocks.as_slice();
     #[cfg(not(feature = "memory-prototype"))]
     let recalled = &[];

@@ -7589,7 +7589,9 @@ starts take this same path with the same approvals.
 **Check egress with the resulting private bit.** Even clean work notes can
 cost a previously non-private task a page fetch. The interlock counts the
 outside read declared by `http_fetch` in the same turn as its chosen
-destination. Staging still requires the usual review.
+destination. Staging still requires the usual review. A run that starts with
+notes is told so in its seed (`recall::fetch_notice`), and one that got none
+is not: an unattended run otherwise plans around a fetch it finds refused.
 
 **A delegated run's seed points at context; it never pastes it.** The prompt
 is built by code from the board record (D4) — name, project, context, dates,

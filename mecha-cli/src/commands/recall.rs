@@ -64,6 +64,23 @@ use mecha_core::{
     tool::spans::task::TaskRecall,
 };
 
+/// What a run is told when it starts with notes: they make it private, and a
+/// page fetch both reads outside content and sends an address the model
+/// chose, so the interlock refuses it. Said only when a block was handed over
+/// and the policy refuses or asks. An unattended run otherwise plans around a
+/// tool it finds refused half way.
+#[cfg(feature = "memory-prototype")]
+pub(super) fn fetch_notice(
+    handed: bool,
+    policy: mecha_core::config::TrifectaPolicy,
+) -> &'static str {
+    if handed && policy != mecha_core::config::TrifectaPolicy::Allow {
+        "\nNotes from earlier sessions come with this task, so this run cannot fetch a web page by its address. Web search still works. Plan around that.\n"
+    } else {
+        ""
+    }
+}
+
 #[cfg(feature = "memory-prototype")]
 #[derive(Default)]
 pub(super) struct BoardRecall {
@@ -128,5 +145,20 @@ impl BoardRecall {
             host.record(convo.taint, &self.blocks)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "memory-prototype"))]
+mod tests {
+    use super::fetch_notice;
+    use mecha_core::config::TrifectaPolicy;
+
+    #[test]
+    fn a_run_is_told_of_a_lost_fetch_only_when_it_lost_one() {
+        for policy in [TrifectaPolicy::Block, TrifectaPolicy::Ask] {
+            assert!(fetch_notice(true, policy).contains("cannot fetch a web page"));
+            assert_eq!(fetch_notice(false, policy), "");
+        }
+        assert_eq!(fetch_notice(true, TrifectaPolicy::Allow), "");
     }
 }

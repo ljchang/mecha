@@ -80,6 +80,7 @@ A clean task gets only clean notes. Once it reads outside content, it
 can receive quarantined notes marked as outside content. All notes count
 as private. This can block a page fetch even on a clean task because
 the fetch both reads outside content and sends a URL chosen by the model.
+A task that starts with notes is told this, so it can plan around it.
 
 A task keeps its usual goal tool and examples. It can ask for memory through `goal_context` when both that
 name and `memory_search` are free and there are no existing goal examples.
