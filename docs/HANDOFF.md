@@ -822,6 +822,31 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
   - Steps 2 to 4 (the browser service, the emailed link, recipe repair)
     are not started.
 
+**Work notes (handed to web chats since 2026-12-27).** #1272 is merged and
+installed at `e6ef87d9a`; HISTORY has the entry and `WORK-NOTES-DESIGN.md`
+the design. Step C of its §12.3 is one third done. Open work:
+- **No live hand-over had been seen when this was written.** The owner had
+  not yet sent a web message on the new build. The first message writes the
+  `note_vectors` table in `~/.mecha/spans/index.db`; a serve log line
+  `could not read work notes` means it failed.
+- **Board tasks are next**, Autopilot's included: the task's own notes
+  (`topic.board`) and the same search, in place of the task-only opening
+  search. An automatic start has nobody watching, so its taint must be right
+  without a person. Then past attempts, and deleting the hand-overs these
+  replace.
+- **Whether a note beats a passage is unmeasured.** Notes rank first and
+  there are two places, so in the replay notes took both in 15 of 32
+  hand-overs. Compare passage recall with and without notes on the held-out
+  probes in `WORK-NOTES-DESIGN.md` §8.
+- **About half of the notes handed over in the replay were useful**, by one
+  unblinded reading of the messages the rule was chosen on. A button's own
+  words ("Edit images/…", "Regenerate …") match poorly.
+- **`mecha features` says web chats receive notes before the store exists.**
+  The row reads the two switches and not `memory_home::initialized`, which
+  `configure_notes` requires. A readout only.
+- **Steps D, E and F, the `note` tool, the topic index and the Notes page**
+  are not started.
+
 **Recall (on in the owner's web chat since 2026-11-17).** `[features] recall`
 hands a web chat clean passages from earlier chats and runs.
 `mecha features` shows what the index holds and what it has kept from chats.
@@ -834,8 +859,6 @@ Outside passages stay held until something can clear them. Open work:
   gives way to corroboration or the owner's own marking is the owner's call.
 - **Promotion and pruning (§11.2 and §11.3).** Parked by the owner until there
   is more data. A research summary is in the memory notes, not the repo.
-- **Nothing recalled in a real chat yet.** No recall hand-over has been seen
-  in a real web chat.
 
 **Latest durable-planning qualification (2026-11-11):** the opt-in CLI task
 profile supports owner Task creation, ordered model Plan updates and authenticated

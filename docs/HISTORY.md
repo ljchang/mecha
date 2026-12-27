@@ -14,6 +14,32 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Work notes: written nightly, kept current, and handed to web chats (2026-12-25 to 12-27)
+
+Five pull requests: notes in shadow (#1261), the memory trials removed
+(#1262), long chats read whole (#1264), notes kept current and an agent's
+reject no longer the owner's words (#1269), and web chats handed them
+(#1272, installed at `e6ef87d9a` on 2026-12-27). #1266 brought the owner's
+own task notes to a run, which is a different store.
+
+- **The first rule almost never fired.** Notes began under the passages'
+  rule, and replaying 197 past web messages handed over one note. They now
+  have their own rule for the owner's message (`Spans`, `ARCHITECTURE.md`
+  §Recall). On freshly written notes the same replay hands one to 32
+  messages in chats that have read outside content, and to 18 in clean
+  ones. Search took a median of about 280 ms.
+- **A note was dated by the night it was written**, so a session months old
+  read as yesterday. `note_day` takes the session's date, in the owner's zone.
+- **Forgetting a session left its notes' vectors in the index** until review
+  found it. `forget` now drops them.
+- **A smoke test marked `MECHA_SESSION_KIND=test` cannot show recall.** The
+  search runs only for a session of kind `Web`, so the marked one was handed
+  nothing and read like a broken feature. The memory store also refuses a
+  symlink and a copy at another path, so a scratch home cannot stand in: the
+  proof is a real web chat.
+- The earlier question of whether passage recall ever reached a real chat
+  was settled by the measurements in `WORK-NOTES-DESIGN.md` §1.
+
 ### Automatic task starts (2026-12-27)
 
 The owner's per-kind choices in Schedules and `tasks auto` now feed
