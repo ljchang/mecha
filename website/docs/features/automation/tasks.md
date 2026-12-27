@@ -52,7 +52,8 @@ another project or **No project**. Once you remove a label, mecha
 leaves the task unfiled. If the match is unclear, the task stays where
 it is. Adding a project gives mecha a reason to check again.
 
-For a list item, mecha checks only your active checklists. Tap **Add to
+For a list item, mecha checks your active checklists first, then your
+other projects. Tap **Add to
 Groceries?** to accept a match for a list called Groceries. Ignoring the
 offer changes nothing. Run `mecha tasks labels` to see how often you
 changed or cleared a label mecha applied.

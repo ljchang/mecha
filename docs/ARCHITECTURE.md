@@ -7353,8 +7353,9 @@ the list is asked again in reverse. Asked once, the model filed 42 of 90
 vague names like "Buy paint"; asked twice in stricter words, 7, for 86 of 90
 clear ones filed instead of 88 (made-up names, qwen4-35b, 2026-12-27). Those
 stricter words also turned milk away from Groceries, so a list item is asked
-in looser ones. A list item sees only checklists and gets an offer, since a
-task filed on one loses its Start. The owner's tap uses the usual filing
+in looser ones. A list item sees the checklists first and gets an offer, since a
+task filed on one loses its Start. One that fits no checklist is then read
+like any other name: planks for a shed are bought for the shed. The owner's tap uses the usual filing
 route. Skip generated mail names and any task with a parent or **any**
 project event, including a clear. Before saving a match, compare the
 choices, the owner's log count, the absence of project events and the whole

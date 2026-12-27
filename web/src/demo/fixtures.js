@@ -965,7 +965,7 @@ export const tasks = {
       run: null,
     },
     {
-      id: 'tsk-3408', ...projectFields('p-lamp'), name: 'Which form does the lamp order need?', status: 'next',
+      id: 'tsk-3408', ...projectFields('p-lamp'), project_by_mecha: true, name: 'Which form does the lamp order need?', status: 'next',
       shape: 'look-up', lane: 'mecha', offer: taskOffers['look-up'],
       notes: null, now: false, session: null, waiting_on: null,
     },
@@ -1078,6 +1078,7 @@ export const tasks = {
       lane: 'shared', status: 'waiting', session: 'demo-room', waiting_on: 'owner' },
     { id: 'tsk-tiles', name: 'Blue tiles', status: 'next', ...projectFields('p-tiles') },
     { id: 'tsk-grout', name: 'Grout', status: 'done', ...projectFields('p-tiles') },
+    { id: 'tsk-sponge', name: 'Grout sponge', status: 'inbox', shape: 'list-item', lane: 'yours', list_offer: 'p-tiles' },
     { id: 'tsk-glue', name: 'Try a new wing fold', status: 'next', ...projectFields('p-fins') },
     { id: 'tsk-linen', name: 'Sort the linen samples', status: 'inbox', parked_at: new Date(Date.now() - 120 * 60000).toISOString() },
   ],
