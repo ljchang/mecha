@@ -309,13 +309,25 @@ beside a run with no rule where the write arrived):
 - **The response is replaced whole** (`Fetch.fulfillRequest`, with its body).
   The same header added by `Fetch.continueResponse` is taken and has no
   effect: the page's own socket opened. Replaced, a page out of the cache is
-  held too, and a WebTransport attempt sent nothing.
+  held too. A document, a script and what Chrome calls `Other` are replaced,
+  which is where a worker's script is; a picture or an answer to the page's
+  own `fetch` is not.
 - **Service workers are cleared before the first page loads.** One left by an
   earlier session, the owner's own view included, starts from the profile: its
   `POST` arrived and was never paused, with `Network.setBypassServiceWorker`
   on as well. Chrome clears them one named origin at a time, and a site may
   have origins nobody listed, so the wall removes the profile's `Service
   Worker` folder before Chrome starts.
+
+**WebTransport is not refused by the rule**: its address is `https:`, which
+the policy lets by, and its packets left (measured). What stops it is the
+wall, whose browser has no route but the relay to the proxy, which carries no
+UDP. Held by a test in the wall, not by this paragraph.
+
+A replaced page counts to Chrome as from the public internet, so a test that
+serves its pages on loopback has its cross-origin frames refused by Chrome's
+local network check and passes with nothing tested. Such a test turns the
+check off, and asserts that each write was held and not only that none came.
 
 Owed before this ships: all of it in the vault's own browser, on both
 systems.
