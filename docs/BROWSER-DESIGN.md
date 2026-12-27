@@ -296,16 +296,29 @@ arrived.
 | `Fetch.enable` on the page | 9: the cross-origin frame's and the shared and service workers' requests, and every socket |
 | `Target.setAutoAttach` and `Fetch.enable` on every target | the 5 sockets |
 | the same, and `Network.setBlockedURLs` for `ws://` and `wss://` | 4 of the sockets |
-| the same without it, and `connect-src http: https:` on every response | none |
+| the same without it, and `connect-src http: https:` on every response, replaced whole | none |
 
 So the rule goes on every target, and **a socket is refused by a policy on
 the response, since `Fetch` never sees one** and the proxy sees a host and a
 port. A dedicated worker answers `Fetch.enable` with "wasn't found" and its
-requests are held through its page: that error is not a failure. Not measured
-yet, and owed before this ships: the same in the vault's own browser on both
-systems, a service worker left by an earlier session, a response served from
-the cache, and WebTransport, whose `https:` address that policy lets by and
-which has only the proxy's want of a UDP route against it.
+requests are held through its page: that error is not a failure.
+
+Two ways to build that fail without an error (measured the same day, each
+beside a run with no rule where the write arrived):
+
+- **The response is replaced whole** (`Fetch.fulfillRequest`, with its body).
+  The same header added by `Fetch.continueResponse` is taken and has no
+  effect: the page's own socket opened. Replaced, a page out of the cache is
+  held too, and a WebTransport attempt sent nothing.
+- **Service workers are cleared before the first page loads.** One left by an
+  earlier session, the owner's own view included, starts from the profile: its
+  `POST` arrived and was never paused, with `Network.setBypassServiceWorker`
+  on as well. Chrome clears them one named origin at a time, and a site may
+  have origins nobody listed, so the wall removes the profile's `Service
+  Worker` folder before Chrome starts.
+
+Owed before this ships: all of it in the vault's own browser, on both
+systems.
 
 **The owner approves where they are** (BR7): a card in the chat or the
 Autopilot task that met the write, showing the page, the address and what
