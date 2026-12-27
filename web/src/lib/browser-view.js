@@ -46,7 +46,7 @@ export function stepsLabel(run) {
 /// What a running read of the owner's own site says. Its page is the vault's
 /// to show, so there is no picture of it here and nothing to take over.
 export const siteLine = (site) =>
-  `The assistant is reading ${site}, signed in as you. It cannot submit a form there. Opening the site yourself on the vault’s page stops it.`;
+  `The assistant is reading ${site}, signed in as you. It can open pages, follow links and search; a link that acts as soon as it is opened would still act. Opening the site yourself on the vault’s page stops it.`;
 
 export function modeLine(mode) {
   if (mode === 'running') return 'The assistant is using this browser.';

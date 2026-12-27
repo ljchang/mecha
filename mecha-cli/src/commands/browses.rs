@@ -122,8 +122,9 @@ fn show(p: &BrowseProposal) -> String {
                 .to_string(),
             Some(site) => format!(
                 "if accepted      {site} is opened, signed in as you, to do exactly the task \
-                 below. It can read your account there and cannot submit a form. A link that \
-                 acts when it is opened, as some unsubscribe links do, would still act\n\n\
+                 below. It can open pages, follow links and search there; anything else it \
+                 would send is stopped. A link that acts as soon as it is opened, as some \
+                 unsubscribe links do, would still act\n\n\
                  ⚠ The conversation that wrote this holds your private data. What it types on \
                  {site} is seen by {site} and by no other website.\n"
             ),
@@ -420,6 +421,8 @@ mod tests {
         let said = show(&p);
         assert!(said.contains("acme is opened, signed in as you"), "{said}");
         assert!(!said.contains("signed in nowhere") && said.contains("⚠"));
+        // What is stopped is the method, so a link that acts is said to act.
+        assert!(said.contains("as soon as it is opened"), "{said}");
         assert_eq!(title(&p), "acme: Read the orders");
         // And beside the buttons, which the text alone does not reach.
         assert_eq!(card(&p)["site"], "acme");

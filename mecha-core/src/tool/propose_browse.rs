@@ -80,14 +80,14 @@ impl Tool for ProposeBrowse {
                 "type": "string",
                 "enum": self.sites,
                 "description": "To look something up in one of the user's own accounts: the site, \
-                                opened signed in as them, to read and not to change anything. \
+                                opened signed in as them, for reading and not for changing anything. \
                                 Leave it out for the open web.",
             });
         }
         if !self.web {
             schema["properties"]["site"]["description"] = json!(
-                "The user's own account to look in, opened signed in as them, to read and not to \
-                 change anything. The open web cannot be browsed here."
+                "The user's own account to look in, opened signed in as them, for reading and not for \
+                 changing anything. The open web cannot be browsed here."
             );
             schema["required"] = json!(["task", "site"]);
         }
