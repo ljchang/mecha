@@ -9644,8 +9644,19 @@ mod tests {
                     .chain([assistant(vec![Block::text("1")], StopReason::MaxTokens)])
                     // The same place twice is two projects. 2 then 1 is one.
                     .chain(
-                        ["2", "2", "2", "none", "2.", "1"]
-                            .map(|s| assistant(vec![Block::text(s)], StopReason::EndTurn)),
+                        [
+                            "2",
+                            "2",
+                            "2",
+                            "none",
+                            r#"{"project":"none"}"#,
+                            r#"{"project":"3"}"#,
+                            "2.",
+                            "1",
+                            r#"{"project":"2"}"#,
+                            r#"{"project":"1"}"#,
+                        ]
+                        .map(|s| assistant(vec![Block::text(s)], StopReason::EndTurn)),
                     )
                     .collect(),
             ),
@@ -9656,12 +9667,15 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(script.seen.lock().unwrap().is_empty());
-        for wanted in
-            replies
-                .map(|_| None)
-                .into_iter()
-                .chain([None, None, None, Some(&projects[1])])
-        {
+        for wanted in replies.map(|_| None).into_iter().chain([
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&projects[1]),
+            Some(&projects[1]),
+        ]) {
             assert_eq!(
                 read_project(&script, "lamp", name, &projects)
                     .await
