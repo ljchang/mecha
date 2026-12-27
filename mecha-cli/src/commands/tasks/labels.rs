@@ -315,6 +315,19 @@ esac"#,
                 "none"
             } else {
                 assert!(!text.contains("Groceries"), "a checklist is only offered");
+                // An edit the log has no line for, made while the model reads.
+                for (name, key, value) in [
+                    ("Date me", "last_activity_at", "2026-11-04 00:00:00"),
+                    ("Rename me", "name", "Renamed"),
+                    ("Park me", "parked_at", "2026-11-04 00:00:00"),
+                ] {
+                    if text.contains(name) {
+                        let home = mecha_core::work::mecha_home()?;
+                        let mut data = board(&home);
+                        data["tasks"][0][key] = json!(value);
+                        fs::write(home.join("board.json"), data.to_string())?;
+                    }
+                }
                 if text.contains("Edit me") {
                     let home = mecha_core::work::mecha_home()?;
                     let mut data = board(&home);
@@ -405,6 +418,21 @@ esac"#,
         fs::write(home.dir.join("projects"), PROJECTS)?;
         sweep(Some("1"), 3).await?;
         assert_eq!(board(&home.dir)["tasks"][0]["project_id"], "a");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_edit_the_log_omits_still_wins() -> Result<()> {
+        for name in ["Date me", "Rename me", "Park me"] {
+            let (_bin, home) = fixture(json!([{"id":"t","name":name,"shape":"unknown",
+                "last_activity_at":"2026-11-03 00:00:00"}]))?;
+            fs::write(home.dir.join("projects"), PROJECTS)?;
+            sweep(Some("1"), 3).await?;
+            assert!(
+                board(&home.dir)["tasks"][0]["project_id"].is_null(),
+                "{name}"
+            );
+        }
         Ok(())
     }
 

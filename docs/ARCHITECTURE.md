@@ -7349,13 +7349,14 @@ The log names the harness.
 `capture.lock` and seat, `capture::read_project` sees only the quoted task
 name and numbered names of active projects that are not checklists. A single
 in-range number selects an existing id, and it must be the same project when
-the list is asked again in reverse. The reply is held to a schema: left
-free, the model explains itself first, and with one project on offer 15 of
-24 clear names were read as no match. A local reader answers at temperature
-zero (`tasks::steady`), since a kept answer must not be a draw. Of made-up
-names, 42 of 42 clear ones were then filed and 7 of 90 vague ones, against
-42 of 90 asked once and freely in looser words (qwen4-35b, 2026-12-27). A
-reading is two calls, or four for a list item that fits no checklist. Those
+a list of two or more is asked again in reverse. Where the provider sends
+schemas (`structured_output`) the reply is held to one: left free, the model
+explains itself first, and with one project on offer 15 of 24 clear names
+were read as no match. A local reader answers at temperature zero
+(`tasks::steady`), since a kept answer must not be a draw. Of made-up names,
+42 of 42 clear ones were then filed and 7 of 90 vague ones, against 42 of 90
+asked once and freely in looser words (qwen4-35b, 2026-12-27). A reading is
+up to two calls, or four for a list item that fits no checklist. Those
 stricter words also turned milk away from Groceries, so a list item is asked
 in looser ones. A list item sees the checklists first and gets an offer,
 since a task filed on one loses its Start. One that fits no checklist is
@@ -9237,7 +9238,9 @@ name fails on every start rather than only on the runs that needed it.
 
 The graph logs creation, status moves, changes to shape, lane, project and `now`,
 moves to and from Someday, and the fact that notes changed. Its `task_event` rows (mecha-graph's `gtd::TaskEvent`)
-keep the time spent in each status and never contain the note text.
+keep the time spent in each status and never contain the note text. A
+project row says `applied`, `changed` or `cleared` and names the project in
+`to_project_id`, which is how a card knows whose label it shows.
 On each `kg_task_create` and each `kg_task_update` that sets status,
 shape, lane, project, notes or now, `tasks::stamp` adds two words for who made the change
 and through which door (`closure::LogWords`).

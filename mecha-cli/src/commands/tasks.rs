@@ -1196,6 +1196,8 @@ enum ReadFor<'a> {
 /// A name is read once and the answer kept, so take the likeliest answer and
 /// not a draw. Drawn, a clear match came back "none" one time in five. A
 /// hosted model may refuse the setting, so only a local one is given it.
+/// The repetition `ProviderConfig::temperature` warns of needs more than the
+/// one word these answers are.
 fn steady(cfg: &mecha_core::config::ProviderConfig) -> mecha_core::config::ProviderConfig {
     let mut cfg = cfg.clone();
     if cfg.kind == "local" {
