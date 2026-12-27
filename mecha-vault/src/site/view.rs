@@ -188,7 +188,7 @@ impl Place {
     /// The same, opened to be read.
     #[cfg(test)]
     #[allow(dead_code)]
-    pub(crate) fn to_read(mut self, reads: bool) -> Place {
+    pub(crate) fn opened(mut self, reads: bool) -> Place {
         self.reads = reads;
         self
     }
@@ -270,6 +270,7 @@ pub struct View {
     unlisted: Mutex<BTreeSet<String>>,
     /// The rule of a view opened to read.
     reads: Option<Arc<Reads>>,
+    page: tokio::sync::Mutex<super::drive::Driven>,
     /// How long a test's browser takes to close, and that it has.
     #[cfg(test)]
     closing: Option<(Duration, Arc<std::sync::atomic::AtomicBool>)>,
@@ -304,6 +305,7 @@ impl View {
             signing: Mutex::default(),
             unlisted: Mutex::default(),
             reads,
+            page: Default::default(),
             #[cfg(test)]
             closing: None,
         };
@@ -372,6 +374,25 @@ impl View {
         let reads = reads.context("this view was not opened to read")?;
         reads.whole()?;
         Ok(reads.refused())
+    }
+
+    pub(super) fn page(&self) -> &tokio::sync::Mutex<super::drive::Driven> {
+        &self.page
+    }
+
+    /// The tab of `session`, to be read and acted on.
+    pub(super) async fn page_of(&self, session: String) -> Result<super::page::Page> {
+        let target = held(&self.tabs)
+            .iter()
+            .find(|t| t.session == session)
+            .map(|t| t.target.clone())
+            .context("the site closed its page")?;
+        super::page::Page::over(self.cdp.clone(), session, target).await
+    }
+
+    /// Whether a page may be opened at `address`: only the site's own.
+    pub(super) fn may_open(&self, address: &str) -> bool {
+        address != "about:blank" && self.place.shows(address)
     }
 
     pub(super) fn signing(&self) -> std::sync::MutexGuard<'_, super::signin::State> {

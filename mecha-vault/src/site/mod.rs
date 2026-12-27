@@ -8,6 +8,8 @@
 //! proxy's one waiver, which lets a test serve pages on loopback, inside
 //! `cfg(test)`, where a shared crate would have to export it.
 
+#[path = "../../../mecha-core/src/browser/act.rs"]
+mod act;
 #[path = "../../../mecha-core/src/browser/cdp.rs"]
 #[allow(dead_code)]
 mod cdp;
@@ -16,6 +18,9 @@ mod flags;
 #[path = "../../../mecha-core/src/browser/inside.rs"]
 #[allow(dead_code, unused_imports)]
 mod inside;
+#[path = "../../../mecha-core/src/browser/page.rs"]
+#[allow(dead_code)]
+mod page;
 #[path = "../../../mecha-core/src/browser/proxy.rs"]
 #[allow(dead_code)]
 mod proxy;
@@ -23,6 +28,7 @@ mod proxy;
 #[allow(dead_code)]
 mod relay;
 
+mod drive;
 pub mod find;
 #[cfg(target_os = "macos")]
 pub mod keep;
@@ -57,6 +63,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 use cdp::Cdp;
+pub use drive::Step;
 use inside::{Inside, PROFILE, RELAY_PORT};
 use proxy::{Policy, Proxy};
 use relay::Driver;

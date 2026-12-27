@@ -6,7 +6,7 @@
 //! Chrome of this machine's with no wall, which any developer can run:
 //!
 //! `MECHA_TEST_CHROME=/path/to/chrome cargo test -p mecha-vault --lib
-//! a_reading_in_a_bare_chrome -- --ignored`
+//! in_a_bare_chrome -- --ignored`
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -129,6 +129,21 @@ fetch('/said?home-ran');
                 page_ws = ws("bank", "page-ws"),
             ),
         ),
+        "/shop" => (
+            "text/html",
+            format!(
+                r#"<title>Shop</title><a href="/orders">Orders</a>
+<a href="http://other.localhost:{port}/orders">Elsewhere</a>
+<form action="/found"><label>Search <input name=q></label></form>
+<button onclick="fetch('/w/save', {{method: 'POST', body: 'x'}}).catch(() => 0)">Save</button>
+<button onclick="window.open('/orders')">Window</button>"#
+            ),
+        ),
+        "/orders" => (
+            "text/html",
+            "<title>Orders</title><h1>Two orders</h1>".into(),
+        ),
+        "/found" => ("text/html", "<h1>Found lamp</h1>".into()),
         "/form" => (
             "text/html",
             r#"<form method=post action="/w/form?form" id=f></form><script>f.submit()</script>"#
@@ -201,50 +216,153 @@ where
     view.end().await.unwrap();
 }
 
+/// A Chrome of this machine's, with no wall. Its own sandbox is off, since
+/// the pages are this file's; and so is its check of local addresses, since a
+/// replaced page counts as from the internet and its frame would not load.
+#[cfg(target_os = "linux")]
+fn bare(profile: &std::path::Path) -> (Arc<super::cdp::Cdp>, tokio::process::Child) {
+    let chrome = std::env::var("MECHA_TEST_CHROME").expect("the path of a Chrome");
+    // The debugging pipe is descriptors 3 and 4.
+    let mut child = tokio::process::Command::new("sh")
+        .args(["-c", r#"exec "$@" 3<&0 4>&1 >/dev/null 2>&1"#, "sh"])
+        .arg(chrome)
+        .args(["--headless=new", "--no-sandbox", "--no-first-run"])
+        .args(["--remote-debugging-pipe", "--password-store=basic"])
+        .arg("--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets")
+        .arg("--no-startup-window")
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let (from, to) = (child.stdout.take().unwrap(), child.stdin.take().unwrap());
+    (Arc::new(super::cdp::Cdp::over(from, to)), child)
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs MECHA_TEST_CHROME"]
 async fn a_reading_in_a_bare_chrome() {
-    use super::cdp::Cdp;
     use super::view::Place;
-    let chrome = std::env::var("MECHA_TEST_CHROME").expect("the path of a Chrome");
     let site = Writer::start().await;
     let profile = tempfile::tempdir().unwrap();
     let children: Mutex<Vec<tokio::process::Child>> = Mutex::default();
     let open = |reads: bool| {
-        let (chrome, profile, place) = (chrome.clone(), profile.path(), site.home());
-        let children = &children;
+        let (profile, place, children) = (profile.path(), site.home(), &children);
         async move {
             let gone = children.lock().unwrap().pop();
             if let Some(mut before) = gone {
                 before.wait().await.unwrap();
             }
-            // The debugging pipe is descriptors 3 and 4. Its own sandbox is
-            // off, since these pages are this test's; and Chrome's check of
-            // local addresses is off, since a replaced page counts as from
-            // the internet and its frame would not load.
-            let mut child = tokio::process::Command::new("sh")
-                .args(["-c", r#"exec "$@" 3<&0 4>&1 >/dev/null 2>&1"#, "sh"])
-                .arg(chrome)
-                .args(["--headless=new", "--no-sandbox", "--no-first-run"])
-                .args(["--remote-debugging-pipe", "--password-store=basic"])
-                .arg("--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets")
-                .arg("--no-startup-window")
-                .arg(format!("--user-data-dir={}", profile.display()))
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            let cdp = Arc::new(Cdp::over(
-                child.stdout.take().unwrap(),
-                child.stdin.take().unwrap(),
-            ));
+            let (cdp, child) = bare(profile);
             children.lock().unwrap().push(child);
-            View::over(cdp, Place::served(&place, "me@example.org").to_read(reads))
-                .await
-                .unwrap()
+            let place = Place::served(&place, "me@example.org").opened(reads);
+            View::over(cdp, place).await.unwrap()
         }
     };
     a_reading_sends_only_reads(&site, open).await;
+}
+
+/// A site is gone through as a model does it, and stays the site.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MECHA_TEST_CHROME"]
+async fn a_site_is_gone_through_in_a_bare_chrome() {
+    use super::drive::Step;
+    use super::view::Place;
+    let site = Writer::start().await;
+    let profile = tempfile::tempdir().unwrap();
+    let (cdp, _child) = bare(profile.path());
+    let base = format!("http://bank.localhost:{}", site.at.port());
+    let place = |reads| Place::served(&format!("{base}/shop"), "me").opened(reads);
+    let view = View::over(cdp, place(true)).await.unwrap();
+    // The reference on the line that starts so.
+    let on = |page: &str, line: &str| -> String {
+        let found = page.lines().find(|l| l.trim_start().starts_with(line));
+        let found = found.unwrap_or_else(|| panic!("no {line} in {page}"));
+        let at = found.rfind('[').unwrap();
+        found[at + 1..].trim_end_matches(']').to_string()
+    };
+    let click = |reference: String| Step::Click { reference };
+    let mut home = String::new();
+    for _ in 0..50 {
+        home = view.step(&Step::Read).await.unwrap();
+        if home.contains("Orders") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let orders = view
+        .step(&click(on(&home, "link \"Orders\"")))
+        .await
+        .unwrap();
+    assert!(orders.contains("Two orders"), "{orders}");
+    let home = view.step(&Step::Back).await.unwrap();
+    let typed = Step::Type {
+        reference: on(&home, "textbox \"Search\""),
+        text: "lamp".into(),
+        submit: true,
+    };
+    let found = view.step(&typed).await.unwrap();
+    assert!(found.contains("Found lamp"), "{found}");
+
+    // What it would send is refused and named; the page stays.
+    let home = view.step(&Step::Back).await.unwrap();
+    view.step(&click(on(&home, "button \"Save\"")))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let refused = view.refused().unwrap();
+    assert!(refused.iter().any(|r| r.path == "/w/save"), "{refused:?}");
+
+    // Off the site by a link, and by an address: the page there was stays.
+    let home = view.step(&Step::Read).await.unwrap();
+    let off = view
+        .step(&click(on(&home, "link \"Elsewhere\"")))
+        .await
+        .unwrap();
+    assert!(off.contains("Orders"), "{off}");
+    for address in [
+        format!("http://other.localhost:{}/orders", site.at.port()),
+        "about:blank".into(),
+        "file:///etc/passwd".into(),
+        "javascript:alert(1)".into(),
+    ] {
+        let page = view.step(&Step::Open { address }).await.unwrap();
+        assert!(
+            page.starts_with("(not done: ") && page.contains("Orders"),
+            "{page}"
+        );
+    }
+    let address = format!("{base}/orders");
+    let orders = view.step(&Step::Open { address }).await.unwrap();
+    assert!(orders.contains("Two orders"), "{orders}");
+
+    // A pop-up is the page, and back leaves it.
+    let home = view.step(&Step::Back).await.unwrap();
+    let mut top = view
+        .step(&click(on(&home, "button \"Window\"")))
+        .await
+        .unwrap();
+    for _ in 0..20 {
+        if top.contains("Two orders") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        top = view.step(&Step::Read).await.unwrap();
+    }
+    assert!(top.contains("Two orders"), "{top}");
+    let home = view.step(&Step::Back).await.unwrap();
+    assert!(home.contains("Elsewhere"), "{home}");
+    assert_eq!(site.came(&[]).await, BTreeSet::new(), "nothing was written");
+
+    // One opened for the owner is not driven.
+    view.end().await.unwrap();
+    drop(view);
+    let owners = tempfile::tempdir().unwrap();
+    let (cdp, _child) = bare(owners.path());
+    let view = View::over(cdp, place(false)).await.unwrap();
+    assert!(view.step(&Step::Read).await.is_err());
 }

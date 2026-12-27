@@ -1028,7 +1028,7 @@ async fn a_reading_sends_only_reads() {
                 .serving(move |_, _| std::future::ready(vec![at]), |_| true);
             let wall = walls.wall("reads").await.unwrap();
             let browser = Browser::start_with(wall, policy).await.unwrap();
-            let place = Place::served(&home, "me@example.org").to_read(reads);
+            let place = Place::served(&home, "me@example.org").opened(reads);
             View::of(browser, place).await.unwrap()
         }
     };
