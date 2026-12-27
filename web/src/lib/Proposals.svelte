@@ -110,7 +110,7 @@
   }
 
   function decided(line, opened) {
-    if (single) return ondecide(line);
+    if (single) return ondecide(line, opened.row.id);
     if (reading !== opened) {
       if (!reading && store === opened.store) loadList();
       return;
@@ -169,6 +169,7 @@
 <div class="page" class:single={!!single}>
   {#if single && !reading}
     <div role="status">{error ?? 'Reading proposal…'}</div>
+    {#if error}<button class="abtn again" onclick={() => { error = null; open({ id: single }); }}>Try again</button>{/if}
   {:else if !reading}
     <div class="chips">
       <!-- The entities store is the graph's: with the graph off its routes
@@ -292,6 +293,7 @@
 
 <style>
   .single .sheet { position: static; }
+  .again { align-self: flex-start; margin-top: 8px; }
   .single .scroll { padding: 10px 0; overflow: visible; }
   .single .actionbar { padding: 6px 0; }
   .page { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }

@@ -514,6 +514,11 @@ impl Browse {
 /// left. The owner can take a page as often as they like; a run has an end.
 const MAX_HAND_BACKS: usize = 3;
 
+/// How long a browse that has its answer goes on for the owner's hand and for
+/// what the driver finds after it. A caller that limits a whole browse allows
+/// this on top, or its limit takes an answer already given.
+pub const AFTER_ANSWER: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 /// What the driver is told when the owner used the page after its last look:
 /// the harness's words and the task's, never the answer it had.
 const HANDED_BACK: &str = "The owner has used this browser themselves and handed it back to you, \
@@ -530,6 +535,25 @@ async fn answer(driver: &dyn Tool, input: Value, ctx: &ToolCtx) -> Result<ToolOu
     let Some(control) = ctx.browse_control.as_deref() else {
         return Ok(out);
     };
+    let after = tokio::time::timeout(
+        AFTER_ANSWER,
+        look_again(driver, &input, ctx, control, &mut out),
+    );
+    // Out of time, the last answer there was stands.
+    if let Ok(done) = after.await {
+        done?;
+    }
+    Ok(out)
+}
+
+/// The rest of [`answer`]: `out` is always the last answer there was.
+async fn look_again(
+    driver: &dyn Tool,
+    input: &Value,
+    ctx: &ToolCtx,
+    control: &Control,
+    out: &mut ToolOutput,
+) -> Result<()> {
     for round in 0.. {
         // An error is a stopped run, or an owner who never came back: the
         // answer there is stands.
@@ -538,11 +562,20 @@ async fn answer(driver: &dyn Tool, input: Value, ctx: &ToolCtx) -> Result<ToolOu
             break;
         }
         let mut again = input.clone();
-        let task = arg(&input, "task").unwrap_or_default();
+        let task = arg(input, "task").unwrap_or_default();
         again["task"] = Value::String(format!("{HANDED_BACK}{task}"));
-        out = driver.call(again, ctx).await?;
+        let next = driver.call(again, ctx).await?;
+        // A second look that failed does not take the first one's answer.
+        if next.is_error && !out.is_error {
+            out.content.push_str(
+                "\n\n[note: the owner used the page after this answer, and looking at it again \
+                 did not work]",
+            );
+            break;
+        }
+        *out = next;
     }
-    Ok(out)
+    Ok(())
 }
 
 #[async_trait]
@@ -902,7 +935,11 @@ mod tests {
     /// With a real browser: the tool opens a page, acts on it, and every
     /// result is marked as from outside; a refused host is named in it.
     /// A driver that answers at once, and says what it was asked.
-    struct Answers(std::sync::Mutex<Vec<String>>);
+    struct Answers {
+        asked: std::sync::Mutex<Vec<String>>,
+        /// The second look does not work.
+        fails: bool,
+    }
 
     #[async_trait]
     impl Tool for Answers {
@@ -917,7 +954,7 @@ mod tests {
         }
         async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput> {
             let n = {
-                let mut asked = self.0.lock().unwrap();
+                let mut asked = self.asked.lock().unwrap();
                 asked.push(arg(&input, "task").unwrap().to_string());
                 asked.len()
             };
@@ -925,6 +962,9 @@ mod tests {
                 // The page is read, as the driver is told to.
                 let control = ctx.browse_control.as_deref().unwrap();
                 control.turn(None).await?.shown();
+                if self.fails {
+                    return Ok(ToolOutput::err("the model is gone"));
+                }
             }
             Ok(ToolOutput::ok(format!("answer {n}")))
         }
@@ -938,13 +978,16 @@ mod tests {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let dir = std::path::PathBuf::from(format!("/tmp/mecha-held-{}", &id[..8]));
         std::fs::create_dir(&dir).unwrap();
-        for used in [false, true] {
+        for (used, fails) in [(false, false), (true, false), (true, true)] {
             let control = Arc::new(Control::serve(&dir).unwrap());
             let ctx = ToolCtx {
                 browse_control: Some(Arc::clone(&control)),
                 ..ToolCtx::default()
             };
-            let driver = Answers(Default::default());
+            let driver = Answers {
+                asked: Default::default(),
+                fails,
+            };
             let taken = ask(&dir, &Request::Take).await.unwrap().unwrap();
             assert_eq!(taken.mode, Mode::Yours);
             let mut browse = Box::pin(answer(&driver, json!({"task": "the task"}), &ctx));
@@ -959,14 +1002,49 @@ mod tests {
             }
             ask(&dir, &Request::Resume).await.unwrap();
             let out = browse.await.unwrap();
-            let asked = driver.0.lock().unwrap().clone();
-            if used {
+            let asked = driver.asked.lock().unwrap().clone();
+            if fails {
+                assert!(!out.is_error && out.content.starts_with("answer 1\n\n[note"));
+            } else if used {
                 assert_eq!(out.content, "answer 2");
                 assert_eq!(asked[1], format!("{HANDED_BACK}the task"));
             } else {
                 assert_eq!((out.content.as_str(), asked.len()), ("answer 1", 1));
             }
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An owner who goes on using the page does not cost the answer there is.
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_outlives_a_hold_that_is_never_let_go() {
+        use crate::browser::control::Mode;
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let dir = std::path::PathBuf::from(format!("/tmp/mecha-long-{}", &id[..8]));
+        std::fs::create_dir(&dir).unwrap();
+        let control = Arc::new(Control::serve(&dir).unwrap());
+        control.hold_as(Mode::Yours);
+        let ctx = ToolCtx {
+            browse_control: Some(Arc::clone(&control)),
+            ..ToolCtx::default()
+        };
+        let driver = Answers {
+            asked: Default::default(),
+            fails: false,
+        };
+        let began = tokio::time::Instant::now();
+        let acting = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                control.hold_as(Mode::Yours);
+            }
+        });
+        let out = answer(&driver, json!({"task": "the task"}), &ctx)
+            .await
+            .unwrap();
+        acting.abort();
+        assert_eq!(out.content, "answer 1");
+        assert_eq!(began.elapsed().as_secs(), AFTER_ANSWER.as_secs());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

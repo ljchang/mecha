@@ -152,27 +152,37 @@
   });
   // A browse this chat proposed is decided on its own row, on the card the
   // Proposals pane shows. Asked for when a proposal appears or is decided, and
-  // again only while one waits: each read starts a process.
+  // again only while one waits or a read has failed: each starts a process.
   let proposed = $state([]);
+  let proposedFor = $state('');
+  // Whose call each card is, kept after it is decided and gone from the list.
+  const callOfCard = new Map();
   const proposing = $derived(incognito ? '' : proposingCalls(entries, browses).join(' '));
   const waitingBrowse = $derived(proposed.some((p) => proposing.split(' ').includes(p.call_id)));
   async function readProposed() {
+    const asked = proposing;
     try {
       const res = await fetch('/api/proposals/browses');
-      if (res.ok) proposed = (await res.json()).rows ?? [];
+      if (!res.ok) return;
+      proposed = (await res.json()).rows ?? [];
+      for (const p of proposed) callOfCard.set(p.id, p.call_id);
+      proposedFor = asked;
     } catch { /* the row keeps its words; the next read asks again */ }
   }
+  $effect(() => { if (proposing) untrack(readProposed); });
   $effect(() => {
-    if (!proposing) return;
-    untrack(readProposed);
-    if (!waitingBrowse) return;
+    const unread = proposing !== proposedFor;
+    if (!proposing || !(waitingBrowse || unread)) return;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') readProposed();
-    }, 20_000);
+    }, unread ? 4000 : 20_000);
     return () => clearInterval(timer);
   });
-  function browseDecided(line) {
-    pushEntry({ kind: 'notice', text: line });
+  // Said in the chat the card is in: a rejection held when the owner leaves is
+  // sent as they go, and is answered with another chat on the page.
+  function browseDecided(line, id) {
+    const call = callOfCard.get(id);
+    if (call && entries.some((e) => e.kind === 'tool' && e.id === call)) pushEntry({ kind: 'notice', text: line });
     readProposed();
     readBrowses();
   }
@@ -2674,7 +2684,7 @@
     {/if}
     <!-- A catch-up can move the live card under its call. Key it by id
          so a read cannot lose an edit or give it to the next draft. -->
-    {#each entries as entry, i (entry.kind === 'draft' ? `draft:${entry.id}` : entry.kind === 'watch' ? `watch:${entry.id}` : i)}
+    {#each entries as entry, i (entry.kind === 'draft' ? `draft:${entry.id}` : entry.kind === 'watch' ? `watch:${entry.id}` : entry.name === 'propose_browse' && entry.id ? `browse:${entry.id}` : i)}
       {#if entry.kind === 'user' && followUpWake(entry.text) !== null}
         <!-- The harness waking this chat for a follow-up it proposed: not the
              owner's words, so not the owner's bubble. -->

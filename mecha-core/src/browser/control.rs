@@ -184,6 +184,13 @@ impl Control {
         })
     }
 
+    /// As the owner asks over the socket, for a test whose clock is held.
+    #[cfg(test)]
+    pub(crate) fn hold_as(&self, mode: Mode) {
+        self.shared.state().touched = Instant::now();
+        self.shared.mode.send_replace(mode);
+    }
+
     /// As after an act of the owner's, for a test with no page to act on.
     #[cfg(test)]
     pub(crate) fn used_by_the_owner(&self) {
