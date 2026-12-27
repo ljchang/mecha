@@ -154,7 +154,7 @@ pub const SWEEP_HALVES: [(&str, &str); 2] = [
 
 /// Where a half of the sweep leaves why it failed, until it works.
 pub fn sweep_failure(home: &Path, half: &str) -> PathBuf {
-    home.join(format!("sweep-{half}-failed.json"))
+    home.join(format!("{half}-failed.json"))
 }
 
 /// The scheduler starts the sweep detached, so a store it cannot read would

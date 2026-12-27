@@ -5030,6 +5030,11 @@ async fn work(
     }
     let today = board["today"].as_str().unwrap_or_default();
     let notes = task_notes(&task, &mut convo, &session)?;
+    let told = if manager {
+        auto::opening(&task)
+    } else {
+        task.clone()
+    };
     let explain_start = |mut seed: String| {
         if let Some((_, link)) = &reply {
             seed.push_str(&link.instruction());
@@ -5051,7 +5056,7 @@ async fn work(
     } else {
         seed_for(
             Opening::of(resume.is_some(), pick_up),
-            &task,
+            &told,
             today,
             note,
             unattended,
@@ -5076,7 +5081,7 @@ async fn work(
             (
                 query,
                 explain_start(work_prompt_with_delivery(
-                    &task, today, note, unattended, &reach, true,
+                    &told, today, note, unattended, &reach, true,
                 )) + &notes,
             )
         });

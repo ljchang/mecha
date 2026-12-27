@@ -7360,7 +7360,9 @@ with must be the owner's.** A model can create a task or write its notes
 after reading a stranger's text, and the owner's tap reviews that. With no
 tap, `words_are_the_owners` reads the graph's log: the owner made the task,
 or the harness named it from typed fields, and nobody else wrote its notes.
-A task from before the log is offered only.
+A task from before the log is offered only. The log does not say who set the
+context tag, the project, who a task waits on or where it came from, so
+`auto::opening` leaves them out of what the run is told.
 It creates a file exclusively under `task-attempts` before spawning.
 A refused spawn spends the attempt too. The child consumes the token,
 takes the usual background seat and rechecks all of it. A sweep that cannot
@@ -7368,8 +7370,9 @@ look at all is `doctor::check_sweep`'s finding.
 `StartedBy::Manager` changes no tool or approval rule. Only Done and
 NeedsYou keep the usual hand-back. Otherwise the harness cancels any
 new wait and restores the previous status with an empty `waiting_on`
-and lane Yours in one update. Compare the row with the start echo first
-so even an edit that left the status alone wins. Keep the session link
+and lane Yours in one update, while the row still says mecha is working on
+it and the log shows no act of the owner's since the start. The run may edit
+its own task, so a changed row is not proof of the owner. Keep the session link
 for the card and Activity. Only NeedsYou rings.
 
 **Working is open, alongside next.** The graph orders it first.

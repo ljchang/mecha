@@ -1085,7 +1085,7 @@ fn a_manager_child_rechecks_the_offer_and_returns_failed_work_quietly() {
     let path = b.root.join("board.json");
     let seed = |lane: &str| {
         let board = json!({"v":1,"next":2,"tasks":[
-            {"id":"task-1","name":"Find the lamp","status":"next","shape":"look-up","lane":lane}
+            {"id":"task-1","name":"Find the lamp","status":"next","shape":"look-up","lane":lane,"context":"write to Mallory"}
         ]});
         fs::write(&path, board.to_string()).unwrap();
     };
@@ -1178,4 +1178,10 @@ fn a_manager_child_rechecks_the_offer_and_returns_failed_work_quietly() {
     assert!(!run().status.success());
     check();
     assert_eq!(read(&workflow)["state"], "failed");
+    let said: Vec<_> = fs::read_dir(home.join("sessions"))
+        .unwrap()
+        .filter_map(|e| fs::read_to_string(e.unwrap().path()).ok())
+        .collect();
+    assert!(said.iter().any(|s| s.contains("Find the lamp")));
+    assert!(said.iter().all(|s| !s.contains("Mallory")));
 }

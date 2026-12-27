@@ -29,7 +29,7 @@
 
 <section>
   <h2>Starts on its own</h2>
-  <p>mecha can start one task every five minutes, oldest first. This includes existing tasks.</p>
+  <p>mecha can start one task every five minutes, oldest first. Only tasks you made yourself start, including ones already on your list.</p>
   {#if error}
     <p role="alert">{error} <button onclick={() => refresh()}>Try again</button></p>
   {:else}
