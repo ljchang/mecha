@@ -18,6 +18,7 @@
 //! `openWorldHint: false`, so none of it is a send.
 
 mod auto;
+mod labels;
 
 use anyhow::{bail, Context, Result};
 use mecha_core::capture::{self, Lane, Shape};
@@ -96,6 +97,8 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Count project labels mecha applied and how often you corrected them.
+    Labels,
     /// List automatic starts or turn a kind on or off.
     Auto {
         #[arg(requires = "state")]
@@ -342,7 +345,21 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             recent,
             limit,
             json,
-        } => read(global, None, task.as_deref(), recent, limit, json).await,
+        } => {
+            read(
+                global,
+                None,
+                ReadFor::Shape(task.as_deref()),
+                recent,
+                limit,
+                json,
+            )
+            .await
+        }
+        Cmd::Labels => {
+            println!("{}", labels::report()?);
+            Ok(())
+        }
         Cmd::Auto { shape, state } => auto::show(shape, state),
         Cmd::Sweep { dry_run } => sweep(global, dry_run).await,
         Cmd::Lane {
@@ -824,6 +841,7 @@ async fn list(
     let mut board = call_with(&prepared, "kg_task_list", args).await?;
     if include_parked {
         board["projects_supported"] = json!(supported);
+        labels::attach(&mut board, &mecha_core::work::mecha_home()?);
     }
     super::mail::reply::attach(&mut board)?;
     board_defaults(&mut board);
@@ -985,7 +1003,7 @@ async fn save_reading(
     shape: Option<Shape>,
     lane: Option<Lane>,
     words: mecha_core::closure::LogWords,
-) -> Result<()> {
+) -> Result<Value> {
     let mut args = json!({"task": task});
     if let Some(lane) = lane {
         args["lane"] = json!(lane);
@@ -1005,7 +1023,7 @@ async fn save_reading(
     {
         bail!(UPDATE_GRAPH);
     }
-    Ok(())
+    Ok(saved)
 }
 
 pub(super) async fn save_capture_reading(
@@ -1013,7 +1031,7 @@ pub(super) async fn save_capture_reading(
     task: &str,
     shape: Shape,
     lane: Lane,
-) -> Result<()> {
+) -> Result<Value> {
     save_reading(
         prepared,
         task,
@@ -1140,7 +1158,7 @@ async fn sweep(global: &GlobalOpts, dry_run: bool) -> Result<()> {
     }
     super::someday::note("someday", parked.as_ref().err());
     let read = then_read(parked, async |recent| {
-        read(global, prepared, None, recent, SWEEP_READS, false).await
+        read(global, prepared, ReadFor::Sweep, recent, SWEEP_READS, false).await
     })
     .await;
     // read_tasks has dropped both capture.lock and the reader's seat. A
@@ -1169,10 +1187,34 @@ async fn then_read(
     read
 }
 
+#[derive(Clone, Copy)]
+enum ReadFor<'a> {
+    Shape(Option<&'a str>),
+    Sweep,
+}
+
+/// A name is read once and the answer kept, so take the likeliest answer and
+/// not a draw. Drawn, a clear match came back "none" one time in five. A
+/// hosted model may refuse the setting, so only a local one is given it.
+/// Only where the reply is held to a schema, too: left free at zero, a model
+/// can fall into the repetition `ProviderConfig::temperature` warns of. This
+/// departs from the preset's sampling on purpose, for these answers alone.
+fn steady(cfg: &mecha_core::config::ProviderConfig) -> mecha_core::config::ProviderConfig {
+    let mut cfg = cfg.clone();
+    let held = !matches!(
+        cfg.structured_output,
+        mecha_core::config::StructuredOutput::Disabled
+    );
+    if cfg.kind == "local" && held {
+        cfg.temperature = Some(0.0);
+    }
+    cfg
+}
+
 async fn read(
     global: &GlobalOpts,
     prepared: Option<setup::PreparedTools>,
-    task: Option<&str>,
+    scope: ReadFor<'_>,
     recent: bool,
     limit: usize,
     as_json: bool,
@@ -1180,7 +1222,7 @@ async fn read(
     let mut readings = Vec::new();
     let build_provider = |config: &mecha_core::config::Config| -> Result<_> {
         let (_, cfg) = config.provider(global.provider.as_deref())?;
-        let provider = mecha_core::provider::build(cfg)?;
+        let provider = mecha_core::provider::build(&steady(cfg))?;
         let model = global
             .model
             .clone()
@@ -1191,7 +1233,7 @@ async fn read(
     let result = read_tasks(
         global,
         prepared,
-        task,
+        scope,
         recent,
         limit,
         build_provider,
@@ -1228,7 +1270,7 @@ async fn read(
 async fn read_tasks(
     global: &GlobalOpts,
     prepared: Option<setup::PreparedTools>,
-    task: Option<&str>,
+    scope: ReadFor<'_>,
     recent: bool,
     limit: usize,
     build_provider: impl FnOnce(
@@ -1257,53 +1299,54 @@ async fn read_tasks(
         Some(prepared) => prepared,
         None => setup::prepare_tools(global, false).await?,
     };
-    let board = call_with(&prepared, "kg_task_list", json!({"include_closed": false})).await?;
+    let mut board = call_with(&prepared, "kg_task_list", json!({"include_closed": false})).await?;
     let now = chrono::Utc::now();
     let week = (now - chrono::Duration::days(7))..=now;
+    let truncated = board["truncated"] == true;
     let rows = board["items"]
-        .as_array()
+        .as_array_mut()
         .context("The board did not return a task list.")?;
+    let task = match scope {
+        ReadFor::Shape(id) => id,
+        ReadFor::Sweep => None,
+    };
     if let Some(id) = task.filter(|id| !rows.iter().any(|row| row["id"] == *id)) {
         let id = clean_label(id);
-        if board["truncated"] == true {
+        if truncated {
             bail!("The board returned only part of the list, so task {id} could not be found.");
         }
         bail!("No open task matches {id}.");
     }
-    let mut pending: Vec<_> = rows
-        .iter()
-        .filter(|row| {
-            open_task(row)
+    rows.retain(|row| {
+        open_task(row)
                 && row["project_layout"] != "checklist"
-                && row["shape"].is_null()
                 // Even a graph that lost the reading must never send a
                 // generated mail name to the model. Old names still qualify.
                 && !mail_name(row).is_some_and(capture::is_harness_mail_name)
                 && task.is_none_or(|id| row["id"] == id)
                 && (!recent || created(row).is_some_and(|at| week.contains(&at)))
-        })
-        .collect();
+    });
     // Newest first: a new capture must not wait behind a backlog.
-    pending.sort_by_key(|row| std::cmp::Reverse(created(row)));
-    pending.truncate(limit);
-    let Some(first) = pending.first() else {
-        return Ok(());
+    rows.sort_by_key(|row| std::cmp::Reverse(created(row)));
+    let provider = std::cell::LazyCell::new(|| build_provider(&prepared.config));
+    let reader = |id: &str| {
+        provider
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("Could not read {id}: {e:#}"))
     };
-    let first_id = first["id"].as_str().context("The task has no id.")?;
-    // An older graph's rows have no such field at all. Say so before a
-    // model is asked anything, or every sweep would pay for an answer it
-    // cannot save.
-    if first.get("shape").is_none() {
-        bail!(UPDATE_GRAPH);
-    }
-    let (provider, model) =
-        build_provider(&prepared.config).with_context(|| format!("Could not read {first_id}."))?;
-    for row in pending {
+    let mut left = limit;
+    for row in rows.iter_mut().filter(|r| r["shape"].is_null()).take(limit) {
+        // An older graph cannot save the answer.
+        if row.get("shape").is_none() {
+            bail!(UPDATE_GRAPH);
+        }
+        left -= 1;
         let id = row["id"].as_str().context("The task has no id.")?;
         let name = row["name"]
             .as_str()
             .with_context(|| format!("Task {id} has no name."))?;
-        let shape = capture::read_shape(provider.as_ref(), &model, name)
+        let (provider, model) = reader(id)?;
+        let shape = capture::read_shape(provider.as_ref(), model, name)
             .await
             .with_context(|| format!("Could not read {id}."))?;
         // A person may have corrected or closed it while the model was answering.
@@ -1316,14 +1359,16 @@ async fn read_tasks(
         }
         // Preserve an explicit owner choice made before the first reading.
         let mail = mail_name(&current);
-        let lane = if current["lane"].is_null() || mail.is_some() {
+        let (lane, saved) = if current["lane"].is_null() || mail.is_some() {
             let lane = capture::lane_of(shape, mail);
-            save_capture_reading(&prepared, id, shape, lane).await?;
-            lane
+            (
+                lane,
+                save_capture_reading(&prepared, id, shape, lane).await?,
+            )
         } else {
             // Write only the shape. A stale lane could undo a newer owner edit.
             let lane = serde_json::from_value(current["lane"].clone())?;
-            save_reading(
+            let saved = save_reading(
                 &prepared,
                 id,
                 Some(shape),
@@ -1331,9 +1376,14 @@ async fn read_tasks(
                 mecha_core::closure::LogWords::harness("capture"),
             )
             .await?;
-            lane
+            (lane, saved)
         };
         report(id, shape, lane);
+        // The label reads the verified shape and its new activity stamp.
+        *row = saved;
+    }
+    if matches!(scope, ReadFor::Sweep) && left > 0 {
+        labels::read(&prepared, &home, rows, left, reader).await?;
     }
     Ok(())
 }
@@ -6445,6 +6495,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_local_reader_held_to_a_schema_is_steady() {
+        use mecha_core::config::StructuredOutput::{Disabled, JsonSchema, LlamaJson};
+        for (kind, structured_output, want) in [
+            ("local", LlamaJson, 0.0),
+            ("local", JsonSchema, 0.0),
+            ("local", Disabled, 0.7),
+            ("openai", JsonSchema, 0.7),
+            ("anthropic", JsonSchema, 0.7),
+        ] {
+            let cfg = mecha_core::config::ProviderConfig {
+                kind: kind.into(),
+                temperature: Some(0.7),
+                structured_output,
+                ..Default::default()
+            };
+            assert_eq!(steady(&cfg).temperature, Some(want), "{kind}");
+        }
+    }
+
+    #[test]
     fn wait_wake_keeps_the_unattended_tool_surface_and_budget() {
         let mut agent = crate::commands::serve::test_agent();
         agent
@@ -7269,7 +7339,7 @@ mod tests {
             let result = read_tasks(
                 &global,
                 None,
-                None,
+                ReadFor::Shape(None),
                 true,
                 3,
                 |_| {
@@ -7298,7 +7368,7 @@ mod tests {
             read_tasks(
                 &global,
                 None,
-                Some("task-2"),
+                ReadFor::Shape(Some("task-2")),
                 false,
                 1,
                 |_| panic!("already read"),
@@ -7309,7 +7379,7 @@ mod tests {
             let err = read_tasks(
                 &global,
                 None,
-                None,
+                ReadFor::Shape(None),
                 true,
                 3,
                 |_| Ok((Box::new(Lamps), "lamp".into())),
@@ -7338,7 +7408,7 @@ mod tests {
                 read_tasks(
                     &global,
                     None,
-                    None,
+                    ReadFor::Shape(None),
                     recent,
                     3,
                     |_| Ok((Box::new(Lamps), "lamp".into())),

@@ -18,7 +18,7 @@ static ENV: Mutex<()> = Mutex::new(());
 /// list `mecha_core::work::tests` keeps, for the same reason: a developer
 /// with one exported would otherwise run a moved-home test against a real
 /// store.
-const STORE_OVERRIDES: [&str; 9] = [
+const STORE_OVERRIDES: [&str; 10] = [
     "MECHA_OUTBOX_DIR",
     "MECHA_QUESTIONS_DIR",
     // Tasks → Background's endpoint test reads the default trigger store
@@ -36,6 +36,9 @@ const STORE_OVERRIDES: [&str; 9] = [
     // The comparison store's (#357): exported, every test that
     // moves the home would share one real directory outside it.
     "MECHA_COMPARISONS_DIR",
+    // Set by [`GraphBin`], and put back here because only this guard is
+    // sure to still hold the lock.
+    "MECHA_GRAPH_BIN",
 ];
 
 /// The lock alone, for a test that moves some *other* process-global
@@ -95,10 +98,12 @@ impl Drop for HomeGuard {
     }
 }
 
-/// A shell script standing in for `mecha-graph`. Made after a [`HomeGuard`],
-/// which holds the environment lock for as long as both live.
+/// A shell script standing in for `mecha-graph`, for as long as the
+/// [`HomeGuard`] it was made under. It has no `Drop` of its own: a fixture
+/// that returned the two together let go of the lock first, and then
+/// cleared the variable under whichever test had taken it next.
 #[cfg(unix)]
-pub struct GraphBin(Option<String>);
+pub struct GraphBin;
 
 #[cfg(unix)]
 impl GraphBin {
@@ -107,18 +112,27 @@ impl GraphBin {
         let bin = home.dir.join("graph");
         std::fs::write(&bin, format!("#!/bin/sh\n{body}")).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let was = std::env::var("MECHA_GRAPH_BIN").ok();
         std::env::set_var("MECHA_GRAPH_BIN", &bin);
-        Self(was)
+        Self
     }
 }
 
-#[cfg(unix)]
-impl Drop for GraphBin {
-    fn drop(&mut self) {
-        match &self.0 {
-            Some(v) => std::env::set_var("MECHA_GRAPH_BIN", v),
-            None => std::env::remove_var("MECHA_GRAPH_BIN"),
-        }
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::drop_non_drop)]
+    fn a_stand_in_graph_outliving_its_home_leaves_the_next_tests_alone() {
+        let home = HomeGuard::new("graph-first");
+        let first = GraphBin::new(&home, "exit 0");
+        drop(home);
+        let home = HomeGuard::new("graph-second");
+        let _second = GraphBin::new(&home, "exit 0");
+        drop(first);
+        assert_eq!(
+            std::env::var_os("MECHA_GRAPH_BIN").map(std::path::PathBuf::from),
+            Some(home.dir.join("graph"))
+        );
     }
 }
