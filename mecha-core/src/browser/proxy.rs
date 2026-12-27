@@ -333,6 +333,11 @@ impl Proxy {
         Ok(proxy)
     }
 
+    /// Carry nothing more, what is under way included. The browser runs on.
+    pub fn shut(&self) {
+        self.stop.cancel();
+    }
+
     /// What was refused since the last call, oldest first.
     pub fn refusals(&self) -> Vec<Refusal> {
         std::mem::take(&mut *self.refusals.lock().unwrap_or_else(|e| e.into_inner()))
@@ -930,6 +935,22 @@ mod tests {
         );
         drop(sending.await);
         assert_eq!(proxy.refusals()[0].reason, Reason::Internal);
+    }
+
+    /// Shut, it carries nothing, and nothing else of the run's has ended.
+    #[tokio::test]
+    async fn a_shut_proxy_carries_nothing_and_ends_nothing_else() {
+        let run = CancellationToken::new();
+        let proxy = Proxy::new(policy(&[], mecha_netguard::is_internal), run.clone());
+        proxy.shut();
+        let (mut ours, theirs) = tokio::io::duplex(1024);
+        proxy.serve(theirs);
+        let _ = ours
+            .write_all(b"CONNECT a.example:443 HTTP/1.1\r\n\r\n")
+            .await;
+        let mut said = Vec::new();
+        let _ = ours.read_to_end(&mut said).await;
+        assert!(said.is_empty() && !run.is_cancelled());
     }
 
     /// Ending the run ends the proxy: the port stops answering.

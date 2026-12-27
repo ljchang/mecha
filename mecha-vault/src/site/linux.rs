@@ -17,12 +17,18 @@ use landlock::{
     ABI,
 };
 
-use super::inside::{self, Inside, INSIDE_ENV, PROFILE};
+use super::inside::{self, INSIDE_ENV, PROFILE};
+use super::screen;
 use super::view::Reach;
 use super::{Browser, Lock, Process, SiteId, Wall, ENDED_WELL, READY};
 
 /// Where systemd listens. The installer's unit names the same path.
 pub const SOCKET: &str = "/run/mecha-vault-site/site.sock";
+/// Where systemd listens for a sign-in window: the same service under the
+/// window's own policy, which a unit binds and an instance cannot choose.
+pub const WINDOW_SOCKET: &str = "/run/mecha-vault-site/window.sock";
+/// In the unit's own `/tmp`, beside [`PROFILE`].
+const HOME: &str = "/tmp/home";
 /// The vault's instructions are Chrome's flags and a few small fields.
 const MAX_TOLD: usize = 64 * 1024;
 /// For a browser somewhere of its own: `Environment=` in a drop-in of the
@@ -63,6 +69,20 @@ pub async fn open(socket: &Path, site: &SiteId, reach: Reach) -> Result<Browser>
             )
         })?;
     Browser::start(wall(stream, site), reach).await
+}
+
+/// Open `site` in a window for the owner to sign in to.
+pub async fn open_window(
+    site: &crate::enrolled::Site,
+    size: super::window::Size,
+) -> Result<super::window::Window> {
+    let id = SiteId::parse(&site.name)?;
+    let stream = tokio::net::UnixStream::connect(WINDOW_SOCKET)
+        .await
+        .context(
+        "the service for sign-in windows is not installed; run the vault's installer with --site",
+    )?;
+    super::window::Window::open(wall(stream, &id), site, size).await
 }
 
 pub(super) fn wall(stream: tokio::net::UnixStream, site: &SiteId) -> Wall {
@@ -159,8 +179,8 @@ pub fn inside() -> Result<i32> {
         std::io::stdout().flush()?;
         return Ok(0);
     }
-    let mut told: Inside = serde_json::from_str(&told).context("the instructions")?;
-    told.browser = browser()?;
+    let mut told: serde_json::Value = serde_json::from_str(&told).context("the instructions")?;
+    told["browser"] = browser()?.into();
 
     // Held by this process and, since its descriptor is handed on, by the
     // browser: whichever ends last lets the profile go.
@@ -171,10 +191,14 @@ pub fn inside() -> Result<i32> {
     let profile = profile(&state, &site)?;
     std::os::unix::fs::symlink(&profile, PROFILE).context("placing the site's profile")?;
     shut_out_of_everything_but(&profile)?;
+    home_at(Path::new(HOME))?;
 
     std::env::set_var(INSIDE_ENV, serde_json::to_string(&told)?);
     let runtime = tokio::runtime::Runtime::new()?;
-    let ended = runtime.block_on(inside::run_inside());
+    let ended = match screen::told()? {
+        Some(window) => runtime.block_on(screen::run_window(window)),
+        None => runtime.block_on(inside::run_inside()),
+    };
     // Never let go in words: the browser may still be writing.
     std::mem::forget(only);
     if matches!(ended, Ok(0)) {
@@ -235,6 +259,22 @@ fn browser() -> Result<String> {
         .find(|at| Path::new(at).is_file())
         .map(|at| at.to_string())
         .context("there is no Chrome on this machine")
+}
+
+/// Gives the browser a home of its own. This user has none, and Google's
+/// Chrome does not start without one: its crash reporter has nowhere to
+/// write. What it writes can hold a page, so it is not kept beside the
+/// profile: it goes with the unit's own `/tmp`.
+fn home_at(home: &Path) -> Result<()> {
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(home)
+        .context("making the browser's home")?;
+    std::env::set_var("HOME", home);
+    for elsewhere in ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"] {
+        std::env::remove_var(elsewhere);
+    }
+    Ok(())
 }
 
 /// The site's folder, made if there is none, and in either case this

@@ -3440,7 +3440,7 @@ async fn bind_work(prepared: &setup::PreparedTools, rec: &Record, task: &str) {
     }
 }
 
-fn capture_ticket(rec: &Record) -> Result<std::fs::File> {
+fn capture_ticket(rec: &Record) -> Result<mecha_core::work_brief::Ticket> {
     mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?).capture_ticket(
         &mecha_core::work_brief::Thread {
             account: rec.account.clone(),

@@ -32,6 +32,9 @@
 #     /usr/local/bin/mecha-vault-site
 #     /etc/mecha-vault-site/               the policy Chrome runs under there
 #     /etc/systemd/system/mecha-vault-site.socket and mecha-vault-site@.service
+#     the same two for the window the owner signs in to by hand, named
+#     mecha-vault-site-window, with /etc/mecha-vault-site-window/ and
+#     /usr/local/lib/mecha-vault-window/; that window needs the package xvfb
 #     /var/lib/mecha-vault-site/           the sites' profiles, that user's alone
 #   /etc/sudoers.d/mecha-vault                sudo asks for the password every
 #                                             time for this one command
@@ -85,6 +88,9 @@ SITE_BIN=/usr/local/bin/mecha-vault-site
 # Compiled into the vault too, and compared by a test.
 SITE_SOCKET=/run/mecha-vault-site/site.sock
 SITE_POLICY=/etc/mecha-vault-site
+WINDOW_SOCKET=/run/mecha-vault-site/window.sock
+WINDOW_POLICY=/etc/mecha-vault-site-window
+WINDOW_FILES=/usr/local/lib/mecha-vault-window
 SUDOERS=/etc/sudoers.d/mecha-vault
 
 die() {
@@ -181,13 +187,14 @@ place_relay() {
 
 # Only the vault's user can open it, and each connection it opens is one
 # browser. Eight is more sites than are read at once.
+# Given the path to listen at.
 site_socket_unit() {
   cat <<UNIT
 [Unit]
 Description=mecha vault: a signed-in site's browser (socket)
 
 [Socket]
-ListenStream=$SITE_SOCKET
+ListenStream=$1
 SocketUser=$VAULT_USER
 SocketGroup=$VAULT_USER
 SocketMode=0600
@@ -207,6 +214,7 @@ UNIT
 # Each build of Chrome reads managed policy from a place of its own,
 # and the unit lays mecha's over all of them, for itself and nobody else.
 # RuntimeMaxSec= ends one whose connection was somehow never closed.
+# Given the folder its policy is in: the usual one, or a sign-in window's.
 site_service_unit() {
   cat <<UNIT
 [Unit]
@@ -231,10 +239,10 @@ KillMode=control-group
 PrivateNetwork=yes
 InaccessiblePaths=-/var/lib/mecha-vault -/etc/mecha-vault -/run/mecha-vault
 TemporaryFileSystem=/etc/opt:ro /etc/chromium:ro /etc/chromium-browser:ro
-BindReadOnlyPaths=$SITE_POLICY:/etc/opt/chrome/policies/managed
-BindReadOnlyPaths=$SITE_POLICY:/etc/opt/chrome_for_testing/policies/managed
-BindReadOnlyPaths=$SITE_POLICY:/etc/chromium/policies/managed
-BindReadOnlyPaths=$SITE_POLICY:/etc/chromium-browser/policies/managed
+BindReadOnlyPaths=$1:/etc/opt/chrome/policies/managed
+BindReadOnlyPaths=$1:/etc/opt/chrome_for_testing/policies/managed
+BindReadOnlyPaths=$1:/etc/chromium/policies/managed
+BindReadOnlyPaths=$1:/etc/chromium-browser/policies/managed
 
 NoNewPrivileges=yes
 CapabilityBoundingSet=
@@ -256,6 +264,14 @@ SystemCallArchitectures=native
 UNIT
 }
 
+# Both pairs of units, into a directory.
+site_units() {
+  site_socket_unit "$SITE_SOCKET" > "$1/mecha-vault-site.socket"
+  site_service_unit "$SITE_POLICY" > "$1/mecha-vault-site@.service"
+  site_socket_unit "$WINDOW_SOCKET" > "$1/mecha-vault-site-window.socket"
+  site_service_unit "$WINDOW_POLICY" > "$1/mecha-vault-site-window@.service"
+}
+
 # Everything a site's browser runs in. The vault is asked for the policy
 # and not a copy in this script, so there is one.
 place_site() {
@@ -269,25 +285,40 @@ place_site() {
     echo "made the user $SITE_USER"
   fi
   # Who can put another file here chooses what the browser holding a
-  # session may do. The folder is asked about once made, for a list its
+  # session may do. A folder is asked about once made, for a list its
   # parent hands down.
-  install -d -o root -g root -m 0755 "$SITE_POLICY"
-  why=$(not_roots_alone_to_the_top "$SITE_POLICY")
-  [ -z "$why" ] || die "$why; the policy a site's browser runs under would not be root's alone"
+  local folder name made
+  for folder in "$SITE_POLICY" "$WINDOW_POLICY" "$WINDOW_FILES"; do
+    install -d -o root -g root -m 0755 "$folder"
+    why=$(not_roots_alone_to_the_top "$folder")
+    [ -z "$why" ] || die "$why; the policy a site's browser runs under would not be root's alone"
+  done
   "$BIN" browser-policy > "$SITE_POLICY/.mecha.json.new" \
     || die "$BIN does not give the browser's policy; install the vault built beside $program first"
   chmod 0644 "$SITE_POLICY/.mecha.json.new"
   mv -f "$SITE_POLICY/.mecha.json.new" "$SITE_POLICY/mecha.json"
+  made=$(mktemp -d)
+  "$BIN" window-files "$made" \
+    || die "$BIN does not give what a sign-in window needs; install the vault built beside $program first"
+  for name in own-pages.crx update.xml; do
+    install -o root -g root -m 0644 "$made/$name" "$WINDOW_FILES/$name"
+  done
+  install -o root -g root -m 0644 "$made/policy.json" "$WINDOW_POLICY/mecha.json"
+  rm -f "$made/own-pages.crx" "$made/update.xml" "$made/policy.json"
+  rmdir "$made"
   install -o root -g root -m 0755 "$program" "$SITE_BIN.new"
   mv -f "$SITE_BIN.new" "$SITE_BIN"
-  site_socket_unit > "$UNITS/mecha-vault-site.socket"
-  site_service_unit > "$UNITS/mecha-vault-site@.service"
-  chmod 0644 "$UNITS/mecha-vault-site.socket" "$UNITS/mecha-vault-site@.service"
+  site_units "$UNITS"
+  chmod 0644 "$UNITS"/mecha-vault-site{,-window}.socket "$UNITS"/mecha-vault-site{,-window}@.service
   systemctl daemon-reload
-  systemctl enable mecha-vault-site.socket >/dev/null 2>&1 \
-    && systemctl restart mecha-vault-site.socket \
-    || die "the site browser's socket did not start; see: systemctl status mecha-vault-site.socket"
-  echo "installed $SITE_BIN, listening for the vault at $SITE_SOCKET"
+  for name in mecha-vault-site mecha-vault-site-window; do
+    systemctl enable "$name.socket" >/dev/null 2>&1 \
+      && systemctl restart "$name.socket" \
+      || die "the site browser's socket did not start; see: systemctl status $name.socket"
+  done
+  echo "installed $SITE_BIN, listening for the vault at $SITE_SOCKET and $WINDOW_SOCKET"
+  [ -x /usr/bin/Xvfb ] \
+    || echo "signing in to a site by hand in a window needs one more package: apt install xvfb"
 }
 
 
@@ -508,8 +539,7 @@ RULE
 
 write_files() {
   local dir=$1
-  site_socket_unit > "$dir/mecha-vault-site.socket"
-  site_service_unit > "$dir/mecha-vault-site@.service"
+  site_units "$dir"
   socket_unit > "$dir/mecha-vault.socket"
   service_unit > "$dir/mecha-vault.service"
   sudoers_rule > "$dir/mecha-vault.sudoers"
@@ -518,7 +548,7 @@ write_files() {
 if [ -n "$render" ]; then
   mkdir -p "$render"
   write_files "$render"
-  echo "wrote mecha-vault.socket, mecha-vault.service, mecha-vault.sudoers, mecha-vault-site.socket and mecha-vault-site@.service to $render"
+  echo "wrote mecha-vault.socket, mecha-vault.service, mecha-vault.sudoers, and a socket and a service for each of mecha-vault-site and mecha-vault-site-window to $render"
   exit 0
 fi
 

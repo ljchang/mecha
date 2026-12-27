@@ -37,14 +37,15 @@ target=${CARGO_TARGET_DIR:-$root/target}
 work=$(mktemp -d)
 tag=mecha-vault-disks:$$
 trap 'rm -rf "$work"; "$container" image delete "$tag" >/dev/null 2>&1 || true' EXIT
-image="$root/mecha-core/src/browser/image"
 mkdir -p "$work/inside/src"
 cp "$root/mecha-vault/disk/Containerfile" "$work/"
-cp "$image/inside.Cargo.toml" "$work/inside/Cargo.toml"
-cp "$image/inside.Cargo.lock" "$work/inside/Cargo.lock"
+cp "$root/mecha-vault/disk/init.Cargo.toml" "$work/inside/Cargo.toml"
+cp "$root/mecha-vault/disk/init.Cargo.lock" "$work/inside/Cargo.lock"
 cp "$root/mecha-vault/disk/init.rs" "$work/inside/src/main.rs"
-cp "$root/mecha-core/src/browser/relay.rs" "$root/mecha-core/src/browser/inside.rs" "$work/inside/src/"
+cp "$root/mecha-core/src/browser/relay.rs" "$root/mecha-core/src/browser/inside.rs" \
+  "$root/mecha-vault/src/site/screen.rs" "$work/inside/src/"
 "$target/release/mecha-vault" browser-policy > "$work/policy.json"
+"$target/release/mecha-vault" window-files "$work/window"
 "$container" build -t "$tag" -f "$work/Containerfile" "$work"
 "$container" run --rm --network none -v "$out:/out" "$tag" \
   sh -c 'cp --sparse=always /disks/* /out/'

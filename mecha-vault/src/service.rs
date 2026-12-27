@@ -202,6 +202,9 @@ impl Service {
         match request {
             Request::SignIn { site } => self.sign_in(site).await,
             Request::SignInWith { turn, form } => self.sign_in_with(turn, form).await,
+            Request::ReadSite { site } => self.read_site(site).await,
+            Request::ReadStep { turn, step } => self.read_step(turn, step).await,
+            Request::ReadEnd { turn } => self.read_end(turn).await,
             _ => Response::refused(RefusalKind::Protocol, "that is not a sign-in"),
         }
     }
@@ -225,6 +228,10 @@ impl Service {
             | Request::Month { .. }
             | Request::SignIn { .. }
             | Request::SignInWith { .. }
+            | Request::Sites
+            | Request::ReadSite { .. }
+            | Request::ReadStep { .. }
+            | Request::ReadEnd { .. }
             | Request::Saved { .. } => peer == 0 || peer == self.owner,
         }
     }
@@ -346,6 +353,12 @@ impl Service {
                 Ok(()) => Response::Forgotten,
                 Err(refusal) => refusal.into(),
             },
+            (Request::Sites, _) => match store.sites() {
+                Ok(sites) => Response::Sites {
+                    names: sites.into_iter().map(|site| site.name).collect(),
+                },
+                Err(e) => e.into(),
+            },
             (Request::Definitions, _) => Response::Definitions {
                 definitions: self.definitions(),
             },
@@ -355,7 +368,10 @@ impl Service {
                 Request::Fetch { .. }
                 | Request::Month { .. }
                 | Request::SignIn { .. }
-                | Request::SignInWith { .. },
+                | Request::SignInWith { .. }
+                | Request::ReadSite { .. }
+                | Request::ReadStep { .. }
+                | Request::ReadEnd { .. },
                 _,
             ) => Response::refused(
                 RefusalKind::Protocol,
@@ -624,7 +640,7 @@ async fn write_frame(stream: &mut UnixStream, response: &Response) -> io::Result
 /// One connection, until the other end closes it or sends something that
 /// cannot be read. After a frame that does not parse the stream's place
 /// is unknown, so the connection ends with the refusal.
-async fn connection(service: Arc<Service>, mut stream: UnixStream) -> io::Result<()> {
+pub(crate) async fn connection(service: Arc<Service>, mut stream: UnixStream) -> io::Result<()> {
     let peer = stream.peer_cred()?.uid();
     loop {
         let frame = match tokio::time::timeout(service.idle, read_frame(&mut stream)).await {
@@ -716,11 +732,30 @@ async fn connection(service: Arc<Service>, mut stream: UnixStream) -> io::Result
             }
             continue;
         }
-        if matches!(request, Request::SignIn { .. } | Request::SignInWith { .. }) {
+        if matches!(
+            request,
+            Request::SignIn { .. }
+                | Request::SignInWith { .. }
+                | Request::ReadSite { .. }
+                | Request::ReadStep { .. }
+                | Request::ReadEnd { .. }
+        ) {
             // In a task of its own: a site closes cleanly whoever hangs up.
             let signing = service.clone();
             let step = tokio::spawn(async move { signing.signing(peer, &request).await });
-            write_frame(&mut stream, &step.await.map_err(io::Error::other)?).await?;
+            let answer = step.await.map_err(io::Error::other)?;
+            let written = write_frame(&mut stream, &answer).await;
+            if let (
+                Err(_),
+                Response::Read {
+                    read: crate::reading::Read::Page { turn, .. },
+                },
+            ) = (&written, &answer)
+            {
+                // Nobody has its turn, so nobody could go on with it or end it.
+                service.read_end(turn).await;
+            }
+            written?;
             continue;
         }
         // The store's work is short and on disk; it runs where it will

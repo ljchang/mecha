@@ -4,7 +4,7 @@
 
 /// The calls a browse answers: `browse` itself, or the proposal that was
 /// released, whose browse is recorded at the call that proposed it.
-const BROWSING = new Set(['browse', 'propose_browse']);
+const BROWSING = new Set(['browse', 'browse_site', 'propose_browse']);
 export const isBrowse = (entry) => entry?.kind === 'tool' && BROWSING.has(entry.name);
 
 /// A run card's browses, newest first.
@@ -42,6 +42,11 @@ export function stepsLabel(run) {
   const failed = run.failed ? `, ${run.failed} did not work` : '';
   return `${n} browser ${n === 1 ? 'step' : 'steps'}${failed}`;
 }
+
+/// What a running read of the owner's own site says. Its page is the vault's
+/// to show, so there is no picture of it here and nothing to take over.
+export const siteLine = (site) =>
+  `The assistant is reading ${site}, signed in as you. It can open pages, follow links and search; a link that acts as soon as it is opened would still act. Opening the site yourself on the vault’s page stops it.`;
 
 export function modeLine(mode) {
   if (mode === 'running') return 'The assistant is using this browser.';

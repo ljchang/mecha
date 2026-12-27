@@ -319,6 +319,11 @@ beside a run with no rule where the write arrived):
   have origins nobody listed, so the wall removes the profile's `Service
   Worker` folder before Chrome starts.
 
+A third is at the end: **closing the browser lets go of the worker that was
+kept from running**, and its write arrived in 4 of 8 closings in the Mac's VM
+(2026-12-27). So the proxy is shut before the browser is closed: 9 of 9 then
+sent nothing, and the profile was still written out.
+
 **WebTransport is not refused by the rule**: its address is `https:`, which
 the policy lets by, and its packets left (measured). What stops it is the
 wall, whose browser has no route but the relay to the proxy, which carries no

@@ -71,6 +71,18 @@ pub const SIGN_IN: &str = "mecha/vault/sign-in";
 /// Says which of the fields it read is which. `{ "turn": .., "form": .. }`.
 pub const SIGN_IN_WITH: &str = "mecha/vault/sign-in/with";
 
+/// The names of the sites the owner set up. `{}`.
+pub const SITES: &str = "mecha/vault/sites";
+
+/// Opens a site to be read. `{ "site": name }`.
+pub const READ: &str = "mecha/vault/read";
+
+/// One act on its page. `{ "turn": .., "step": .. }`.
+pub const READ_STEP: &str = "mecha/vault/read/step";
+
+/// Closes it. `{ "turn": .. }`.
+pub const READ_END: &str = "mecha/vault/read/end";
+
 fn tools() -> Value {
     json!([{
         "name": TOOL,
@@ -266,6 +278,43 @@ fn sign_in_with(socket: &Path, params: &Value) -> Result<Value, Value> {
     Ok(json!(step.map_err(|refused| failed(&refused))?))
 }
 
+fn sites(socket: &Path) -> Result<Value, Value> {
+    let names = Client::connect(socket).and_then(|mut client| client.sites());
+    Ok(json!({"sites": names.map_err(|refused| failed(&refused))?}))
+}
+
+/// A reading's three methods. Which is asked is the method and never a field.
+fn read(socket: &Path, method: &str, params: &Value) -> Result<Value, Value> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Site {
+        site: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Act {
+        turn: String,
+        step: crate::site::Step,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct End {
+        turn: String,
+    }
+    let bad = |_| bad_params("a reading takes a site's name, or its turn and a step");
+    let mut client = Client::connect(socket).map_err(|refused| failed(&refused))?;
+    let params = params.clone();
+    let read = match method {
+        READ => client.read_site(&serde_json::from_value::<Site>(params).map_err(bad)?.site),
+        READ_STEP => {
+            let act: Act = serde_json::from_value(params).map_err(bad)?;
+            client.read_step(&act.turn, act.step)
+        }
+        _ => client.read_end(&serde_json::from_value::<End>(params).map_err(bad)?.turn),
+    };
+    Ok(json!(read.map_err(|refused| failed(&refused))?))
+}
+
 fn saved(socket: &Path, params: &Value) -> Result<Value, Value> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -375,6 +424,8 @@ fn answer(socket: &Path, message: &Value) -> Option<Value> {
         VENDORS => vendors(socket),
         SIGN_IN => sign_in(socket, &params),
         SIGN_IN_WITH => sign_in_with(socket, &params),
+        SITES => sites(socket),
+        READ | READ_STEP | READ_END => read(socket, method, &params),
         other => Err(json!({"code": -32601, "message": format!("unsupported method: {other}")})),
     };
     Some(match result {
@@ -662,6 +713,10 @@ mod tests {
         assert_eq!(SAVED, "mecha/vault/saved");
         assert_eq!(SIGN_IN, "mecha/vault/sign-in");
         assert_eq!(SIGN_IN_WITH, "mecha/vault/sign-in/with");
+        assert_eq!(SITES, "mecha/vault/sites");
+        assert_eq!(READ, "mecha/vault/read");
+        assert_eq!(READ_STEP, "mecha/vault/read/step");
+        assert_eq!(READ_END, "mecha/vault/read/end");
         assert_eq!(TOOL, "invoice_fetch");
     }
 

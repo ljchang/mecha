@@ -1,6 +1,6 @@
 <script>
   import { apiFetch as fetch } from './api.js';
-  import { keyAct, modeLine, placeOn, stepLine, stepsLabel } from './browser-view.js';
+  import { keyAct, modeLine, placeOn, siteLine, stepLine, stepsLabel } from './browser-view.js';
 
   // One browse: the page while it runs, with the controls, and its steps
   // afterwards. Every word and picture is a web page's, shown as text and as
@@ -15,7 +15,7 @@
   let typed = $state('');
   let steps = $state(null);
   let open = $state(false);
-  const live = $derived(run.running && !gone);
+  const live = $derived(run.running && !gone && !run.site);
   const yours = $derived(view?.mode === 'yours');
 
   // One request at a time, in the order they were made: an older picture
@@ -95,6 +95,9 @@
 </script>
 
 <section aria-label="Browser">
+  {#if run.site && run.running}
+    <p class="mode" role="status">{siteLine(run.site)}</p>
+  {/if}
   {#if live}
     <p class="mode" role="status">{modeLine(view?.mode)}</p>
     {#if !hidden}

@@ -650,6 +650,19 @@ pub struct Store {
     root: PathBuf,
 }
 
+/// One thread's admission ticket, held for as long as it lives.
+#[must_use]
+pub struct Ticket(pub(super) File);
+
+/// Unlocked in words and not only closed (`trigger::RunLock` has the same
+/// rule): a program being started at that moment holds a copy of the
+/// descriptor until it runs, and the thread would read as busy.
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl Store {
     pub fn remember_height(&self, height: u16) -> Result<()> {
         crate::create_private_dir(&self.root)?;
@@ -684,7 +697,7 @@ impl Store {
 
     /// A nonblocking, per-thread admission ticket. Neither ticket locks
     /// the store. Readers, proposals and unrelated threads stay independent.
-    fn ticket(&self, key: &Thread, kind: &str) -> Result<File> {
+    fn ticket(&self, key: &Thread, kind: &str) -> Result<Ticket> {
         key.validate()?;
         crate::create_private_dir(&self.root)?;
         let file = OpenOptions::new()
@@ -696,12 +709,12 @@ impl Store {
             .open(self.path(key).with_extension(kind))?;
         file.try_lock()
             .context("This thread is busy. Try again shortly.")?;
-        Ok(file)
+        Ok(Ticket(file))
     }
-    pub fn planning_turn(&self, key: &Thread) -> Result<File> {
+    pub fn planning_turn(&self, key: &Thread) -> Result<Ticket> {
         self.ticket(key, "turn")
     }
-    pub fn capture_ticket(&self, key: &Thread) -> Result<File> {
+    pub fn capture_ticket(&self, key: &Thread) -> Result<Ticket> {
         self.ticket(key, "capture")
     }
 

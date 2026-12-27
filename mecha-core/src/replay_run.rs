@@ -171,6 +171,9 @@ pub const READ_ONLY_WRITERS: &[&str] = &[
     // dependency, and an accepted cost of the list being temporary. The
     // effect class that replaces it is declared where each tool lives.
     "show_file",
+    // Sends nothing but reads, and it is still the owner's account on a live
+    // site: a replay has no business there.
+    "site_browser",
 ];
 
 impl LiveGate {
@@ -1734,6 +1737,12 @@ mod tests {
                 "mecha-core/src/tool/browse.rs",
                 "BrowserTool",
                 Some("browser"),
+                WRITES,
+            ),
+            (
+                "mecha-core/src/tool/browse_site.rs",
+                "SiteBrowser",
+                Some("site_browser"),
                 WRITES,
             ),
             (

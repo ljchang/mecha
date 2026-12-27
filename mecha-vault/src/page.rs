@@ -111,6 +111,13 @@ pub enum Act {
         name: String,
         shown: Digest,
     },
+    /// Open it in a window, of about this size, for the owner to sign in to.
+    SignIn {
+        name: String,
+        shown: Digest,
+        width: u16,
+        height: u16,
+    },
     /// A code for another device.
     Invite,
     Forget {
@@ -222,6 +229,7 @@ pub struct Door {
     now: fn() -> Instant,
     live: live::Lives,
     opener: Option<live::Opener>,
+    windows: Option<live::Windows>,
     forgetter: Option<live::Forgetter>,
     /// Whether it has its port, so that no one is sent to a page that is
     /// not there.
@@ -299,6 +307,7 @@ impl Door {
             now: Instant::now,
             live: live::Lives::default(),
             opener: None,
+            windows: None,
             forgetter: None,
             listening: false.into(),
         })
@@ -307,6 +316,12 @@ impl Door {
     /// How a site's browser is started here. Without it none is opened.
     pub fn opening(mut self, opener: live::Opener) -> Door {
         self.opener = Some(opener);
+        self
+    }
+
+    /// With what opens a window for the owner to sign in to.
+    pub fn showing(mut self, windows: live::Windows) -> Door {
+        self.windows = Some(windows);
         self
     }
 
@@ -605,7 +620,17 @@ impl Door {
                 }
                 Ok(json!({ "done": "dropped" }))
             }
-            Act::View { name, shown } => {
+            Act::View { .. } | Act::SignIn { .. } => {
+                let (name, shown, size) = match act {
+                    Act::View { name, shown } => (name, shown, None),
+                    Act::SignIn {
+                        name,
+                        shown,
+                        width,
+                        height,
+                    } => (name, shown, Some((width, height))),
+                    _ => unreachable!("one of the two"),
+                };
                 let site = store.sites()?.into_iter().find(|s| s.name == name);
                 let site = site.filter(|s| s.digest() == shown).ok_or_else(|| {
                     Refused::new(409, format!("the site {name} is not as it was shown"))
@@ -616,7 +641,14 @@ impl Door {
                         "the vault has no browser here; run its installer with --site",
                     )
                 })?;
-                self.live.open(site, opener, signings)
+                match (size, self.windows.clone()) {
+                    (None, _) => self.live.open(site, opener, signings),
+                    (Some(size), Some(windows)) => {
+                        let lives = &self.live;
+                        lives.open_window(site, size, windows, opener, signings)
+                    }
+                    (Some(_), None) => Err(Refused::new(409, "the vault has no such window here")),
+                }
             }
             Act::Invite => {
                 let code = self.invite().map_err(|why| Refused::new(500, why))?;
@@ -935,7 +967,7 @@ impl Door {
             }
             "/api/view/check" => {
                 let view = self.live.is(token.as_ref())?;
-                self.live.check(&view).await?
+                self.live.check(&view, service.signings.clone()).await?
             }
             "/api/view/close" => {
                 let view = self.live.is(token.as_ref())?;

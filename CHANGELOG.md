@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`mecha notes write` no longer says another writer is running when none is.**
+  It could be refused for a moment if mecha was starting another program as
+  the last writer finished.
+- **A mail thread no longer says it is busy when nothing is using it.**
+  *Plan this* and *Reply after* could be refused for a moment if mecha was
+  starting another program as the thread was let go.
 - **Outbox actions from Claude Code and Codex shells now count as
   `owner-approved`.** This includes taps on a surface started from that
   shell. You can still have an agent send a draft, but not one whose
@@ -102,6 +108,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   search by name. The first outside read can bring in quarantined notes.
   Resuming skips entries already handed over. Receiving private notes can
   block page fetches.
+
+- **Sign in to a site yourself, in a window of your own.** For a site that
+  checks you are a person or sends you a code, press "Sign in myself" on
+  the vault's page. You get an ordinary Chrome window for that site. Press
+  "I am signed in" and the vault checks that it is signed in too. Sites
+  that need a passkey or "Sign in with Google" do not work yet. Run the
+  vault's installer again to get it; Linux also needs the package `xvfb`.
 
 - **Get a weekly summary with your briefing.** Schedules that list open
   asks now show what was finished, what is stuck and what mecha did in

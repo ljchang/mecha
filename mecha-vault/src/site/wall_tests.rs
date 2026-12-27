@@ -5,7 +5,9 @@
 //! directory `scripts/vault/build-disks-macos.sh` was given in
 //! `$MECHA_VAULT_DISKS`. On Linux, the installed service: `--features
 //! linux-site-tests`, as the user `mecha-vault`, whose socket it is. What is
-//! missing fails.
+//! missing fails. `$MECHA_SITE_SOCKET` names another socket, for a service
+//! with no unit around it: that is no wall, and shows only that the browser
+//! runs.
 //!
 //! They are unit tests because they serve pages on this machine's loopback,
 //! which takes the proxy's waiver, and that exists only under `cfg(test)`.
@@ -47,6 +49,10 @@ impl Walls {
     async fn wall(&self, id: &str) -> anyhow::Result<super::Wall> {
         self.0.wall(&SiteId::parse(id).unwrap())
     }
+
+    async fn window(&self, id: &str) -> anyhow::Result<super::Wall> {
+        self.wall(id).await
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -59,9 +65,25 @@ impl Walls {
     }
 
     async fn wall(&self, id: &str) -> anyhow::Result<super::Wall> {
-        // The service keeps its profiles, so each run brings its own names.
-        let id = SiteId::parse(&format!("test-{id}-{}", std::process::id())).unwrap();
-        let stream = tokio::net::UnixStream::connect(super::linux::SOCKET).await?;
+        let at = std::env::var("MECHA_SITE_SOCKET");
+        self.at(at.as_deref().unwrap_or(super::linux::SOCKET), id)
+            .await
+    }
+
+    async fn window(&self, id: &str) -> anyhow::Result<super::Wall> {
+        self.at(super::linux::WINDOW_SOCKET, id).await
+    }
+
+    async fn at(&self, socket: &str, id: &str) -> anyhow::Result<super::Wall> {
+        // The service keeps its profiles, so each run brings its own names. A
+        // process's number comes round again when the machine restarts, and a
+        // new site was then found signed in.
+        static RUN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
+            format!("{}-{}", now.as_secs(), std::process::id())
+        });
+        let id = SiteId::parse(&format!("test-{id}-{}", *RUN)).unwrap();
+        let stream = tokio::net::UnixStream::connect(socket).await?;
         Ok(super::linux::wall(stream, &id))
     }
 }
@@ -1011,4 +1033,302 @@ addEventListener('mousedown', (e) => fetch('/down-' + e.clientX + ',' + e.client
     for said in ["/ticked-true", "/down-30,30-in-300x100"] {
         assert!(asked.iter().any(|a| a == said), "{said}: {asked:?}");
     }
+}
+
+/// `reads_tests`, in the wall: nothing but a read leaves a site opened to be
+/// read, and nothing is left from the owner's own look at it that could.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reading_sends_only_reads() {
+    use super::view::{Place, View};
+    let site = super::reads_tests::Writer::start().await;
+    let at = site.at;
+    let walls = Walls::new();
+    let open = |reads: bool| {
+        let (walls, home) = (&walls, site.home());
+        async move {
+            let policy = Policy::only(|h| ["bank.localhost", "other.localhost"].contains(&h))
+                .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+            let wall = walls.wall("reads").await.unwrap();
+            let browser = Browser::start_with(wall, policy).await.unwrap();
+            let place = Place::served(&home, "me@example.org").opened(reads);
+            View::of(browser, place).await.unwrap()
+        }
+    };
+    let late = super::reads_tests::a_reading_sends_only_reads(&site, open).await;
+    assert!(late.is_empty(), "closing a reading let out {late:?}");
+}
+
+/// What keeps WebTransport in, which the reading rule does not: there is no
+/// device in the VM for it to leave by. On Linux it is the service's own
+/// network namespace.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_vm_has_no_device_but_its_own_loopback() {
+    let (at, _) = site().await;
+    let browser = Walls::new().open("devices", at).await.unwrap();
+    let listed = text_of(&browser, "file:///sys/class/net/").await;
+    let devices: Vec<&str> = listed
+        .lines()
+        .skip_while(|l| !l.contains("Date Modified"))
+        .skip(1)
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert_eq!(devices, ["lo/"], "{listed}");
+}
+
+/// A sign-in as a site serves one, and what reached the server: each request's
+/// host, its first line with what was typed, and its cookies.
+async fn window_site() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let at = listener.local_addr().unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut head = vec![0; 8192];
+                let n = stream.read(&mut head).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&head[..n]).into_owned();
+                let field = |name: &str| {
+                    let line = head.lines().find_map(|l| l.strip_prefix(name));
+                    line.unwrap_or_default().to_string()
+                };
+                let line = head.lines().next().unwrap_or_default();
+                let (host, cookie) = (field("Host: "), field("Cookie: "));
+                log.lock().unwrap().push(format!("{host} {line} {cookie}"));
+                let port = at.port();
+                let page = if line.starts_with("GET /away") {
+                    // All of the page is a link to where only its picture
+                    // may come from.
+                    format!(
+                        "<img src='http://files.example:{port}/picture'>\
+                         <a href='http://files.example:{port}/page' \
+                         style='position:fixed;inset:0;font-size:60px'>away</a>"
+                    )
+                } else if line.starts_with("GET /many") {
+                    // Which only a page that was clicked may ask.
+                    "<h1>Many</h1><script>onbeforeunload = e => e.preventDefault()</script>".into()
+                } else if line.starts_with("GET /in") {
+                    "<h1>Signed in</h1>".into()
+                } else {
+                    "<form action=/in><input name=who autofocus><input name=word type=password>\
+                     <button>Sign in</button></form>"
+                        .into()
+                };
+                let mut cookies = String::new();
+                if line.starts_with("GET /in") {
+                    cookies += "Set-Cookie: session=yes\r\n\
+                                Set-Cookie: lasting=yes; Max-Age=9999\r\n";
+                } else if line.starts_with("GET /many") {
+                    cookies += "Set-Cookie: session=yes\r\n";
+                    for n in 0..MANY {
+                        cookies += &format!("Set-Cookie: many{n}=yes; Max-Age=9999\r\n");
+                    }
+                }
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n{cookies}\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    page.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    (at, asked)
+}
+
+/// Enough cookies that writing them out takes a moment.
+const MANY: usize = 150;
+
+/// Waits for a request that has all of `parts`, and gives it.
+async fn came(asked: &Mutex<Vec<String>>, parts: &[&str]) -> Option<String> {
+    for _ in 0..100 {
+        let all = asked.lock().unwrap().clone();
+        let found = all
+            .into_iter()
+            .find(|a| parts.iter().all(|p| a.contains(p)));
+        if found.is_some() {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    None
+}
+
+/// The bank's window, starting at `path`, where a main page may be on `own`.
+async fn window(
+    walls: &Walls,
+    id: &str,
+    at: SocketAddr,
+    path: &str,
+    own: &[&str],
+) -> super::window::Window {
+    let port = at.port();
+    let list = ["bank.example", "files.example"].map(|h| HostPattern::parse(h).unwrap());
+    let policy = Policy::only(move |host| list.iter().any(|h| h.matches(host)))
+        .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+    let own = own.iter().map(|h| format!("^http://{h}:{port}/")).collect();
+    let start = format!("http://bank.example:{port}{path}");
+    let wall = walls.window(id).await.unwrap();
+    super::window::Window::start_with(wall, policy, own, start, (1100, 760))
+        .await
+        .unwrap()
+}
+
+/// The owner signs in with a mouse and a keyboard, and the vault's own browser
+/// is signed in after, by a cookie that lasts and by one that would have ended
+/// with the window. Another site's is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_owner_signs_in_to_in_a_window_the_vault_is_signed_in_to() {
+    use super::view::Hand;
+    let walls = Walls::new();
+    let (at, asked) = window_site().await;
+    let shown = window(&walls, "window-one", at, "/", &["bank.example"]).await;
+    came(&asked, &["bank.example", "GET / "]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(shown.unlisted(), Vec::<String>::new());
+    let first = shown.look(None).await.unwrap();
+    let jpeg = first.jpeg.expect("a first look has a picture");
+    assert!(jpeg.starts_with(&[0xff, 0xd8]) && jpeg.ends_with(&[0xff, 0xd9]));
+
+    // Every letter a window has a key for, its own first and then the ones put
+    // on spare keys.
+    let words: [String; 2] = [
+        (' '..='~').collect(),
+        super::screen::LETTERS.chars().collect(),
+    ];
+    // One it has none for, and then nothing of it is typed.
+    assert!(shown.type_text("no漢").await.is_err());
+    assert!(shown.type_text("no\n").await.is_err());
+    shown.type_text(&words[0]).await.unwrap();
+    let key = |key: &str| Hand::Key { key: key.into() };
+    shown.act(key("Tab")).await.unwrap();
+    // What is written over is gone.
+    shown.type_text("wrong").await.unwrap();
+    shown.act(key("SelectAll")).await.unwrap();
+    shown.type_text(&words[1]).await.unwrap();
+    let mut tries = 0;
+    while shown.look(Some(first.seen)).await.unwrap().jpeg.is_none() {
+        tries += 1;
+        assert!(tries < 100, "what was typed is not in the picture");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    shown.act(key("Enter")).await.unwrap();
+    let sent = came(&asked, &["GET /in?"]).await.expect("nothing was sent");
+    let query = sent.split(' ').nth(2).unwrap();
+    let url = reqwest::Url::parse(&format!("http://x{query}")).unwrap();
+    let typed: Vec<_> = url.query_pairs().map(|(_, v)| v.into_owned()).collect();
+    assert_eq!(typed, words);
+    // Nor has Chrome asked its maker about the password.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(shown.unlisted(), Vec::<String>::new());
+    shown.end().await.unwrap();
+    assert!(shown.look(None).await.is_err(), "it goes on after its end");
+
+    for (id, signed_in) in [("window-one", true), ("window-two", false)] {
+        asked.lock().unwrap().clear();
+        let browser = Browser::start_with(walls.wall(id).await.unwrap(), policy(at))
+            .await
+            .unwrap();
+        browser
+            .text_of(&format!("http://bank.example:{}/in", at.port()))
+            .await
+            .unwrap();
+        let request = came(&asked, &["GET /in "]).await.unwrap();
+        for cookie in ["session=yes", "lasting=yes"] {
+            assert_eq!(request.contains(cookie), signed_in, "{id}: {request}");
+        }
+        browser.end().await.unwrap();
+    }
+}
+
+/// Closing a window by a signal lost the owner's sign-in in three of four
+/// tries. Every other page asks whether to leave it, which holds a window open.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_site_set_last_is_there_the_next_time() {
+    use super::view::Hand;
+    let walls = Walls::new();
+    let round = async |kind: &str, n: usize| {
+        let id = format!("last-{kind}-{n}");
+        let (at, asked) = window_site().await;
+        let url = |path: &str| format!("http://bank.example:{}{path}", at.port());
+        if kind == "window" {
+            let shown = window(&walls, &id, at, "/many", &["bank.example"]).await;
+            came(&asked, &["GET /many"]).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if n % 2 == 1 {
+                shown.act(Hand::Click { x: 0.5, y: 0.6 }).await.unwrap();
+            }
+            shown.end().await.unwrap();
+        } else {
+            let browser = walls.open(&id, at).await.unwrap();
+            browser.text_of(&url("/many")).await.unwrap();
+            browser.end().await.unwrap();
+        }
+        let browser = walls.open(&id, at).await.unwrap();
+        browser.text_of(&url("/in")).await.unwrap();
+        browser.end().await.unwrap();
+        let sent = came(&asked, &["GET /in "]).await.unwrap();
+        (
+            id,
+            sent.contains("session=yes"),
+            sent.matches("many").count(),
+        )
+    };
+    let mut kept = Vec::new();
+    for n in 0..4 {
+        let (one, two) = tokio::join!(round("window", n), round("usual", n));
+        kept.extend([one, two]);
+    }
+    assert!(
+        kept.iter().all(|(_, session, n)| *session && *n == MANY),
+        "{kept:?}"
+    );
+}
+
+/// A host the site's pages only fetch from is fetched from and never opened,
+/// from the first page a new profile shows and in one that was there before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_opens_the_sites_own_pages_and_no_other() {
+    use super::view::Hand;
+    let walls = Walls::new();
+    let (at, asked) = window_site().await;
+    // The last is the control: the same click goes where it may.
+    for (own, goes) in [
+        (&["bank.example"][..], false),
+        (&["bank.example"], false),
+        (&["bank.example", "files.example"], true),
+    ] {
+        asked.lock().unwrap().clear();
+        let shown = window(&walls, "window-away", at, "/away", own).await;
+        let picture = came(&asked, &["files.example", "GET /picture"]).await;
+        assert!(picture.is_some(), "the page's own picture did not come");
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        shown.act(Hand::Click { x: 0.5, y: 0.6 }).await.unwrap();
+        let went = came(&asked, &["files.example", "GET /page"]).await;
+        assert_eq!(went.is_some(), goes, "{own:?}");
+        // Nor was the page refused the last time asked for again by itself.
+        let first = asked.lock().unwrap()[0].clone();
+        assert!(first.contains("GET /away"), "{own:?}: {first}");
+        shown.end().await.unwrap();
+    }
+}
+
+/// The usual service has not the window's policy, and an instance cannot
+/// choose one: what is asked of the wrong one never opens the site.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_without_its_policy_opens_nothing() {
+    let walls = Walls::new();
+    let (at, asked) = window_site().await;
+    let start = format!("http://bank.example:{}/", at.port());
+    let wall = walls.wall("window-none").await.unwrap();
+    let own = vec!["^http://".to_string()];
+    let opened = super::window::Window::start_with(wall, policy(at), own, start, (1100, 760)).await;
+    let why = format!("{:#}", opened.err().expect("it opened"));
+    assert!(why.contains("did not take the rule"), "{why}");
+    assert_eq!(asked.lock().unwrap().len(), 0);
 }

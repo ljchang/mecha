@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  browseOfCall, browsesOfRun, browsesWithoutRow, isBrowse, keyAct, modeLine, placeOn, proposingCalls, stepLine, stepsLabel,
+  browseOfCall, browsesOfRun, browsesWithoutRow, isBrowse, keyAct, modeLine, placeOn, proposingCalls, siteLine, stepLine, stepsLabel,
 } from '../src/lib/browser-view.js';
 
 const rows = [
@@ -31,6 +31,12 @@ const asked = [
 ];
 assert.deepEqual(proposingCalls(asked, rows), ['c-9']);
 
+// A site of the owner's has its row and no live picture: its page is the vault's.
+assert.ok(isBrowse({ kind: 'tool', name: 'browse_site' }) && siteLine('acme').includes('acme'));
+// What is stopped is the method, so a link that acts is said to act, here and beside Accept.
+assert.match(siteLine('acme'), /as soon as it is opened/);
+assert.match(readFileSync(new URL('../src/lib/Proposals.svelte', import.meta.url), 'utf8'), /as soon as it is opened/);
+assert.match(readFileSync(new URL('../src/lib/BrowserView.svelte', import.meta.url), 'utf8'), /live = \$derived\([^;]*!run\.site/);
 assert.ok(isBrowse({ kind: 'tool', name: 'browse' }) && isBrowse({ kind: 'tool', name: 'propose_browse' }));
 assert.ok(!isBrowse({ kind: 'tool', name: 'http_fetch' }) && !isBrowse({ kind: 'you', name: 'browse' }));
 
@@ -53,9 +59,11 @@ for (const own of [{ key: 'Tab' }, { key: 'r', metaKey: true }, { key: 'c', ctrl
 }
 
 // Every key and mode this page knows is one the browser's side knows.
-const rust = readFileSync(new URL('../../mecha-core/src/browser/control.rs', import.meta.url), 'utf8');
+const read = (file) => readFileSync(new URL(`../../mecha-core/src/browser/${file}`, import.meta.url), 'utf8');
+const rust = read('control.rs');
+const acts = read('act.rs');
 for (const key of ['Enter', 'Backspace', 'Delete', 'Escape', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Tab']) {
-  assert.match(rust, new RegExp(`"${key}" => \\d+`), key);
+  assert.match(acts, new RegExp(`"${key}" => \\d+`), key);
 }
 const modes = [...rust.match(/pub enum Mode \{([\s\S]*?)\n\}/)[1].matchAll(/^\s*(\w+),/gm)].map(([, v]) => v.toLowerCase());
 assert.deepEqual(modes, ['running', 'paused', 'yours']);

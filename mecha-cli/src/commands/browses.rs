@@ -48,7 +48,11 @@ pub enum Cmd {
     },
     /// One proposed browse whole: every word that would leave this machine,
     /// and its answer once it has run.
-    Show { id: String },
+    Show {
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Release it: run exactly that task in a fresh browser, and print the
     /// answer. The conversation that asked gets it too.
     Accept {
@@ -79,8 +83,12 @@ const TITLE_CHARS: usize = 100;
 /// The task's first line, for a row. The whole of it is `show`'s.
 fn title(p: &BrowseProposal) -> String {
     let line = p.task.lines().next().unwrap_or_default();
+    let line = match &p.site {
+        Some(site) => format!("{site}: {line}"),
+        None => line.to_string(),
+    };
     if line.chars().count() <= TITLE_CHARS {
-        return line.to_string();
+        return line;
     }
     let cut: String = line.chars().take(TITLE_CHARS).collect();
     format!("{cut}…")
@@ -105,12 +113,22 @@ fn show(p: &BrowseProposal) -> String {
         p.id, p.status, p.session_id
     );
     if p.is_proposed() {
-        out.push_str(
-            "if accepted      a new browser, signed in nowhere, is given exactly the task below\n\n\
-             ⚠ The conversation that wrote this holds your private data. Every word below \
-             leaves this machine: the websites it visits can see it. Accept it only if nothing \
-             in it is something you would keep to yourself.\n",
-        );
+        out.push_str(&match &p.site {
+            None => "if accepted      a new browser, signed in nowhere, is given exactly the \
+                     task below\n\n\
+                     ⚠ The conversation that wrote this holds your private data. Every word \
+                     below leaves this machine: the websites it visits can see it. Accept it \
+                     only if nothing in it is something you would keep to yourself.\n"
+                .to_string(),
+            Some(site) => format!(
+                "if accepted      {site} is opened, signed in as you, to do exactly the task \
+                 below. It can open pages, follow links and search there; anything else it \
+                 would send is stopped. A link that acts as soon as it is opened, as some \
+                 unsubscribe links do, would still act\n\n\
+                 ⚠ The conversation that wrote this holds your private data. What it types on \
+                 {site} is seen by {site} and by no other website.\n"
+            ),
+        });
         if p.read_outside() {
             out.push_str(
                 "\n⚠ That conversation had also read content from outside (mail, the web, a \
@@ -133,6 +151,11 @@ fn show(p: &BrowseProposal) -> String {
     out
 }
 
+/// [`show`] as the web app takes it.
+fn card(p: &BrowseProposal) -> serde_json::Value {
+    serde_json::json!({ "text": show(p), "site": p.site })
+}
+
 /// Outside text as a terminal may show it: control and formatting characters
 /// out, line breaks and tabs kept.
 fn printable(text: &str) -> String {
@@ -144,12 +167,12 @@ fn printable(text: &str) -> String {
 }
 
 /// The options a released browse is built with, whatever the command line
-/// said: `browse` alone, and nothing of the owner's folded in.
-fn clean_opts(opts: &GlobalOpts) -> Result<GlobalOpts> {
+/// said: the one tool it runs, and nothing of the owner's folded in.
+fn clean_opts(opts: &GlobalOpts, tool: &str) -> Result<GlobalOpts> {
     Ok(GlobalOpts {
         provider: opts.provider.clone(),
         model: opts.model.clone(),
-        tools: vec!["browse".into()],
+        tools: vec![tool.into()],
         // Its own empty directory: the driver holds no file tool, and is not
         // pointed at the owner's folder either.
         workspace: Some(mecha_core::work::ensure("browse")?),
@@ -176,13 +199,17 @@ async fn accept(opts: &GlobalOpts, id: &str) -> Result<BrowseProposal> {
         browse_proposal::short(&p.id),
         p.status
     );
-    let prepared = setup::prepare(&clean_opts(opts)?, false).await?;
+    let tool = p.site.as_ref().map_or("browse", |_| "browse_site");
+    let prepared = setup::prepare(&clean_opts(opts, tool)?, false).await?;
     let browse = prepared
         .agent
         .registry()
-        .get("browse")
+        .get(tool)
         .cloned()
-        .context("the browser is not available on this machine; `mecha features` says why")?;
+        .context(match &p.site {
+            None => "the browser is not available on this machine; `mecha features` says why",
+            Some(_) => "the vault did not say which sites it has, so none can be opened now",
+        })?;
     let _seat = match super::tasks::permits()?
         .take(&format!("browse {}", browse_proposal::short(&p.id)))?
     {
@@ -202,7 +229,10 @@ async fn accept(opts: &GlobalOpts, id: &str) -> Result<BrowseProposal> {
     ctx.call_id = Some(p.call_id.clone());
 
     let (p, run) = store.start(&p.id, Utc::now())?;
-    let input = serde_json::json!({ "task": p.task });
+    let input = match &p.site {
+        None => serde_json::json!({ "task": p.task }),
+        Some(site) => serde_json::json!({ "task": p.task, "site": site }),
+    };
     let answer = match tokio::time::timeout(RUN_LIMIT, browse.call(input, &ctx)).await {
         Ok(Ok(out)) => Answer {
             text: out.content,
@@ -308,11 +338,15 @@ pub async fn run(opts: &GlobalOpts, args: Args) -> Result<()> {
                 println!("No proposed browses are waiting on you.");
             }
         }
-        Cmd::Show { id } => {
+        Cmd::Show { id, json } => {
             let store = BrowseProposalStore::open_existing_default()
                 .with_context(|| format!("no such proposed browse: {id}"))?;
             store.settle_interrupted(Utc::now())?;
-            print!("{}", show(&store.find(&id)?));
+            let p = store.find(&id)?;
+            match json {
+                true => println!("{}", card(&p)),
+                false => print!("{}", show(&p)),
+            }
         }
         Cmd::Accept {
             id,
@@ -350,6 +384,7 @@ mod tests {
             .unwrap()
             .propose(
                 browse_proposal::admit(task).unwrap(),
+                None,
                 "chat-1",
                 "call-1",
                 Taint {
@@ -377,6 +412,23 @@ mod tests {
         assert!(title(&p).chars().count() <= TITLE_CHARS + 1);
     }
 
+    /// A site is not the open web, and the owner is told which this is.
+    #[test]
+    fn a_site_is_named_wherever_it_is_decided() {
+        let mut p = proposed("Read the orders", false);
+        assert!(show(&p).contains("signed in nowhere"));
+        p.site = Some("acme".into());
+        let said = show(&p);
+        assert!(said.contains("acme is opened, signed in as you"), "{said}");
+        assert!(!said.contains("signed in nowhere") && said.contains("⚠"));
+        // What is stopped is the method, so a link that acts is said to act.
+        assert!(said.contains("as soon as it is opened"), "{said}");
+        assert_eq!(title(&p), "acme: Read the orders");
+        // And beside the buttons, which the text alone does not reach.
+        assert_eq!(card(&p)["site"], "acme");
+        assert_eq!(card(&p)["text"], said);
+    }
+
     /// A second click is told so, and starts no process.
     #[tokio::test]
     async fn a_decided_browse_is_not_reported_as_released() {
@@ -388,7 +440,7 @@ mod tests {
         };
         let task = browse_proposal::admit("x").unwrap();
         let p = store
-            .propose(task, "chat-1", "call-1", taint, Utc::now())
+            .propose(task, None, "chat-1", "call-1", taint, Utc::now())
             .unwrap();
         store.reject(&p.id, "no", Utc::now()).unwrap();
         let e = accept_in_background(&p.id).await.unwrap_err().to_string();
@@ -419,7 +471,7 @@ mod tests {
             yes: true,
             ..GlobalOpts::default()
         };
-        let o = clean_opts(&asked).unwrap();
+        let o = clean_opts(&asked, "browse").unwrap();
         assert_eq!(o.tools, ["browse"]);
         assert!(o.system.is_none() && !o.yes);
         assert!(o.workspace.unwrap().ends_with("browse"));

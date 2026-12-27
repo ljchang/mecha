@@ -7,6 +7,7 @@ use crate::passkey::tests::Device;
 use crate::proto;
 use crate::seal::{Key, Secret};
 use crate::store::Standing;
+use base64::engine::general_purpose::STANDARD;
 use std::path::Path;
 
 const CANARY: &str = "canary-7d21c0de55aa";
@@ -1043,6 +1044,168 @@ async fn a_live_view_takes_a_passkey_and_a_token_of_its_own() {
     assert_eq!(script.was_asked("Input.insertText").len(), 1);
 }
 
+/// The vault does nothing in a window but pass on what the owner does, and
+/// that the owner says they are signed in is not taken for it: the vault's own
+/// browser is asked, once the window has closed.
+#[tokio::test]
+async fn a_window_is_the_owners_and_what_came_of_it_is_the_vaults_to_see() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let windows: live::Windows = {
+        let asked = asked.clone();
+        Arc::new(move |site, size| {
+            asked
+                .lock()
+                .unwrap()
+                .push(format!("{} {size:?}", site.name));
+            let window = crate::site::window::tests::scripted(asked.clone());
+            Box::pin(async move { Ok(window) })
+        })
+    };
+    // The site is free for the vault's browser only once the window has ended.
+    let opener: live::Opener = {
+        let (asked, script) = (asked.clone(), script.clone());
+        Arc::new(move |visit| {
+            let ended = asked.lock().unwrap().last().is_some_and(|a| a == "end");
+            assert!(ended, "the vault opened the site beside the window");
+            scripted(&script)(visit)
+        })
+    };
+    let site = site_with(tmp.path(), |d| {
+        d.opener = Some(opener);
+        d.windows = Some(windows);
+    })
+    .await;
+    let phone = device(b"phone");
+    site.enrol(&phone).await;
+    let token = site.open(&phone).await;
+    let acme = crate::enrolled::tests::acme();
+    site.service
+        .with_store(|s, _, _| s.enrol_site(acme.clone(), None))
+        .unwrap();
+    let open = |shown: Digest| json!({ "act": "sign_in", "name": "acme", "shown": shown, "width": 900, "height": 700 });
+    let other = site.act(&phone, &token, open(Digest::of(b"other"))).await;
+    assert_eq!(other.0, 409);
+    assert!(asked.lock().unwrap().is_empty(), "a window was opened");
+
+    for signed_in in [false, true] {
+        asked.lock().unwrap().clear();
+        let (status, said) = site.act(&phone, &token, open(acme.digest())).await;
+        assert_eq!(status, 200, "{said}");
+        let view = said["view"].as_str().unwrap().to_string();
+        let (_, said) = looked(&site, &view).await;
+        assert_eq!(
+            (&said["state"], &said["window"]),
+            (&json!("open"), &json!(true))
+        );
+        assert_eq!(said["picture"], STANDARD.encode("picture 1"));
+        let hand = json!({ "do": "click", "x": 0.5, "y": 0.5 });
+        assert_eq!(site.ask("/api/view/act", &token, &hand).await.0, 401);
+        assert_eq!(site.ask("/api/view/act", &view, &hand).await.0, 200);
+        assert_eq!(site.typed(&view, "abc").await.0, 200);
+        // What it has seen is named in words, and it is sent the next.
+        let seen = json!({ "width": 390, "height": 640, "seen": said["seen"] });
+        let (_, said) = site.ask("/api/view/look", &view, &seen).await;
+        assert_eq!(said["picture"], STANDARD.encode("picture 3"));
+        // The stored login does not go into a page nothing vouches for.
+        assert_eq!(site.ask("/api/view/fill", &view, &json!({})).await.0, 409);
+
+        let signed = &script.signed;
+        signed.store(signed_in, std::sync::atomic::Ordering::SeqCst);
+        let (status, said) = site.ask("/api/view/check", &view, &json!({})).await;
+        assert_eq!((status, &said["state"]), (200, &json!("checking")));
+        assert_eq!(site.typed(&view, "late").await.0, 409);
+        let mut said = Value::Null;
+        for _ in 0..600 {
+            said = site.ask("/api/view/look", &view, &seen).await.1;
+            if said["state"] != "checking" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let why = said["why"].as_str().unwrap_or_default();
+        assert_eq!(
+            why.starts_with("The vault is signed in"),
+            signed_in,
+            "{said}"
+        );
+        assert_eq!(why.contains("not signed in"), !signed_in, "{said}");
+        let click = "Click { x: 0.5, y: 0.5 }";
+        let typed = "Type { text: \"abc\" }";
+        let all = asked.lock().unwrap().clone();
+        assert_eq!(all, ["acme (900, 700)", click, typed, "end"]);
+    }
+}
+
+/// The site is removed, or every view ended, after the owner has said they are
+/// signed in and before the vault has looked. The window is closed, and the
+/// vault does not open the site and make it a profile again.
+#[tokio::test(start_paused = true)]
+async fn a_site_removed_before_the_vault_has_looked_is_not_opened_again() {
+    for removed in [true, false] {
+        let lives = live::Lives::default();
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let note = |what: &'static str| {
+            let asked = asked.clone();
+            move || asked.lock().unwrap().push(what.into())
+        };
+        let windows: live::Windows = {
+            let asked = asked.clone();
+            Arc::new(move |_, _| {
+                let window = crate::site::window::tests::scripted(asked.clone());
+                Box::pin(async move { Ok(window) })
+            })
+        };
+        let opener: live::Opener = {
+            let opened = note("opened");
+            Arc::new(move |_| {
+                opened();
+                Box::pin(async { anyhow::bail!("a removed site was opened") })
+            })
+        };
+        let forgetter: live::Forgetter = {
+            let deleted = note("deleted");
+            Arc::new(move |_| {
+                deleted();
+                Box::pin(async { Ok(()) })
+            })
+        };
+        let acme = crate::enrolled::tests::acme();
+        let signings = crate::signing::Signings::default;
+        let said = lives
+            .open_window(acme.clone(), (900, 700), windows, opener, signings())
+            .unwrap();
+        let token = Digest::of(said["view"].as_str().unwrap().as_bytes());
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        // Whoever removes it is first in line, and the owner's word comes
+        // while they wait.
+        let turn = lives.hold_starting().await;
+        let forgetting = tokio::spawn({
+            let lives = lives.clone();
+            async move { lives.forget("acme".into(), forgetter, signings()).await }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let said = lives.check(&token, signings()).await.unwrap();
+        assert_eq!(said["state"], "checking");
+        if !removed {
+            forgetting.abort();
+            lives.end_all();
+        }
+        drop(turn);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let all = asked.lock().unwrap().clone();
+        match removed {
+            true => {
+                forgetting.await.unwrap().unwrap();
+                assert_eq!(all, ["end", "deleted"]);
+            }
+            false => assert_eq!(all, ["end"]),
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_vault_with_no_browser_says_so() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1666,4 +1829,177 @@ async fn a_sign_in_goes_through_the_relay_and_the_socket() {
     assert_eq!(said["result"], json!({ "at": "signed_in" }), "{said}");
     assert!(script.closed.load(Ordering::SeqCst));
     assert!(ask(SIGN_IN_WITH, form).await["error"]["message"].is_string());
+}
+
+/// A site opened to be read: only with what the owner approved, only while
+/// it shows their account, one at a time, and never past the owner's own
+/// wish for it. Whatever ends it, the browser is closed.
+#[tokio::test(start_paused = true)]
+async fn a_site_is_read_until_it_ends_or_the_owner_wants_it() {
+    use crate::reading::Read;
+    use crate::site::Step;
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    let opener = scripted(&script);
+    let site = site_with(tmp.path(), |d| d.opener = Some(opener)).await;
+    let service = &site.service;
+    let open = || service.read_site("acme");
+    let of = |answer: proto::Response| match answer {
+        proto::Response::Read { read } => read,
+        other => panic!("{other:?}"),
+    };
+    let refused = |answer: proto::Response| matches!(answer, proto::Response::Refused { .. });
+    let turn_of = |read: Read| match read {
+        Read::Page { turn, page, .. } => (turn, page),
+        other => panic!("{other:?}"),
+    };
+    let why = |read: Read| match read {
+        Read::Over { why } => why,
+        other => panic!("{other:?}"),
+    };
+    let closed = || script.closed.swap(false, Ordering::SeqCst);
+
+    assert!(refused(open().await), "no such site");
+    let acme = crate::enrolled::tests::acme();
+    service
+        .with_store(|s, _, _| s.enrol_site(acme, None))
+        .unwrap();
+    site.add("me@example.org");
+    assert!(why(of(open().await)).contains("approve"));
+    assert!(script.asked.lock().unwrap().is_empty(), "it was opened");
+    let handle = Handle::new("acme", Kind::Password).unwrap();
+    service.with_store(|store, _, now| {
+        let listed = crate::service::listed_only();
+        store.approve(&handle, &listed, now).unwrap();
+    });
+    assert_eq!(of(open().await), Read::SignedOut);
+    assert!(closed());
+
+    script.signed.store(true, Ordering::SeqCst);
+    *script.words.lock().unwrap() = "Two orders".into();
+    let (turn, page) = turn_of(of(open().await));
+    assert!(page.contains("Two orders"), "{page}");
+    // It is the reading's own browser, with the rule on it.
+    assert!(!script
+        .was_asked("Network.setBypassServiceWorker")
+        .is_empty());
+    assert!(refused(open().await), "one at a time");
+    assert!(refused(service.sign_in("acme").await));
+    let read = |turn: String| async move { of(service.read_step(&turn, &Step::Read).await) };
+    assert!(why(read("another".into()).await).contains("over"));
+    turn_of(read(turn.clone()).await);
+    service.signings.give_way("other").await;
+    assert!(!closed());
+
+    // The owner opens the site while a page is being waited for.
+    script.hangs.store(true, Ordering::SeqCst);
+    let began = tokio::time::Instant::now();
+    let give_way = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        service.signings.give_way("acme").await;
+        assert!(closed(), "given way to before it was closed");
+    };
+    let (answer, ()) = tokio::join!(read(turn.clone()), give_way);
+    assert!(why(answer).contains("the owner"));
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "it was waited for"
+    );
+    script.hangs.store(false, Ordering::SeqCst);
+    assert!(why(read(turn).await).contains("over"));
+
+    // The password on a page, as it is or as JSON writes it, ends it.
+    let (turn, _) = turn_of(of(open().await));
+    let secret = service.with_store(|s, _, _| {
+        let listed = crate::service::listed_only();
+        let taken = s.take(&handle, &listed, 1).unwrap().1;
+        String::from_utf8(taken.expose().to_vec()).unwrap()
+    });
+    *script.words.lock().unwrap() = format!("your password is {secret}.");
+    let ended = why(read(turn).await);
+    assert!(ended.contains("stored password") && !ended.contains(&secret));
+    assert!(closed());
+    *script.words.lock().unwrap() = "Two orders".into();
+
+    // And in what a page tried to send, which is told to the model too.
+    let (turn, _) = turn_of(of(open().await));
+    script.says.lock().unwrap().push(json!({
+        "method": "Fetch.requestPaused", "sessionId": "S",
+        "params": {"requestId": "R", "frameId": "T", "request": {
+            "method": "POST", "url": format!("https://app.acme.example/try/{secret}"),
+        }},
+    }));
+    let mut last = read(turn.clone()).await;
+    for _ in 0..50 {
+        if matches!(last, Read::Over { .. }) {
+            break;
+        }
+        assert!(!format!("{last:?}").contains(&secret), "handed over");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        last = read(turn.clone()).await;
+    }
+    assert!(why(last).contains("stored password"));
+    assert!(closed());
+
+    // Asked to end, left alone, and gone on with for too long.
+    let (turn, _) = turn_of(of(open().await));
+    service.read_end("another").await;
+    assert!(!closed());
+    service.read_end(&turn).await;
+    assert!(closed());
+    let (turn, _) = turn_of(of(open().await));
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_secs(4 * 60)).await;
+        turn_of(read(turn.clone()).await);
+    }
+    tokio::time::sleep(Duration::from_secs(6 * 60)).await;
+    assert!(closed(), "left alone");
+    assert!(why(read(turn).await).contains("over"));
+    let (turn, _) = turn_of(of(open().await));
+    for _ in 0..7 {
+        tokio::time::sleep(Duration::from_secs(4 * 60)).await;
+        turn_of(read(turn.clone()).await);
+    }
+    tokio::time::sleep(Duration::from_secs(3 * 60)).await;
+    assert!(closed(), "read without end");
+}
+
+/// An asker that hangs up while a site opens leaves nobody with its turn, so
+/// it is closed then and not when it has been left alone for long enough.
+#[tokio::test]
+async fn a_site_opened_for_an_asker_that_hung_up_is_closed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    script.signed.store(true, Ordering::SeqCst);
+    let store = Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    store
+        .enrol_site(crate::enrolled::tests::acme(), None)
+        .unwrap();
+    let secret = Secret::new(CANARY.as_bytes().to_vec()).unwrap();
+    let entry = store.add(password("me@example.org"), secret, 1).unwrap();
+    let listed = crate::service::listed_only();
+    store.approve(&entry.handle, &listed, 1).unwrap();
+    let mut door = Door::at(AT).unwrap();
+    door.opener = Some(scripted(&script));
+    // SAFETY: getuid cannot fail.
+    let me = unsafe { libc::getuid() };
+    let service = Service::new(store, me).unwrap().door(Arc::new(door));
+    let (mut asker, vault) = tokio::net::UnixStream::pair().unwrap();
+    let serving = tokio::spawn(crate::service::connection(Arc::new(service), vault));
+    let ask = proto::Request::ReadSite {
+        site: "acme".into(),
+    };
+    let ask = serde_json::to_vec(&ask).unwrap();
+    let length = u32::try_from(ask.len()).unwrap().to_be_bytes();
+    use tokio::io::AsyncWriteExt;
+    asker
+        .write_all(&[&length[..], &ask].concat())
+        .await
+        .unwrap();
+    while script.asked.lock().unwrap().is_empty() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    drop(asker);
+    assert!(serving.await.unwrap().is_err());
+    assert!(script.closed.load(Ordering::SeqCst));
 }

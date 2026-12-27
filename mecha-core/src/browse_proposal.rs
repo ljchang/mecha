@@ -77,6 +77,9 @@ pub struct BrowseProposal {
     pub status: String,
     /// The whole of what would leave this machine, in the model's words.
     pub task: String,
+    /// The owner's site to read, signed in as them. None is the open browser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
     /// The conversation that asked, and the call its answer returns to.
     pub session_id: String,
     pub call_id: String,
@@ -337,6 +340,7 @@ impl BrowseProposalStore {
     pub fn propose(
         &self,
         task: String,
+        site: Option<String>,
         session_id: &str,
         call_id: &str,
         taint: Taint,
@@ -351,6 +355,7 @@ impl BrowseProposalStore {
             id: crate::session::Session::new_id(),
             status: PROPOSED.into(),
             task,
+            site,
             session_id: session_id.into(),
             call_id: call_id.into(),
             taint: Some(taint),
@@ -375,7 +380,9 @@ impl BrowseProposalStore {
             .filter(|o| o.is_proposed() && o.session_id == p.session_id)
             .collect();
         ensure!(
-            !mine.iter().any(|o| o.task == p.task),
+            !mine
+                .iter()
+                .any(|o| (&o.task, &o.site) == (&p.task, &p.site)),
             "that browse is already proposed and waiting on the user's answer; mention it \
              instead of proposing it again"
         );
@@ -529,6 +536,7 @@ mod tests {
     fn propose(s: &BrowseProposalStore, task: &str) -> BrowseProposal {
         s.propose(
             admit(task).unwrap(),
+            None,
             "chat-1",
             "call-1",
             PRIVATE,
@@ -619,7 +627,7 @@ mod tests {
             propose(&s, &format!("task {i}"));
         }
         let ask = |task: &str, session: &str| {
-            s.propose(task.into(), session, "c", PRIVATE, Utc::now())
+            s.propose(task.into(), None, session, "c", PRIVATE, Utc::now())
                 .map_err(|e| e.to_string())
         };
         assert!(ask("one more", "chat-1")
@@ -652,7 +660,7 @@ mod tests {
         let s = BrowseProposalStore::open(dir.join("p")).unwrap();
         let task = "read \u{202e}a page".to_string();
         assert!(s
-            .propose(task, "s", "c", Taint::default(), Utc::now())
+            .propose(task, None, "s", "c", Taint::default(), Utc::now())
             .is_err());
         assert!(s.items_counting().unwrap().0.is_empty());
     }

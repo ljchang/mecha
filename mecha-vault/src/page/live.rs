@@ -1,6 +1,12 @@
 //! The live view as the page serves it: one at a time, opened by a passkey
 //! over the site as it was shown, and driven with a token of its own.
 //!
+//! It is one of two kinds. In the vault's own browser the vault reads the page
+//! and can fill in the login. In a window ([`crate::site::window`]) it can do
+//! neither: the owner signs in by hand, in an ordinary Chrome, at a site that
+//! lets nothing else in. Whether that worked is asked of the vault's own
+//! browser, opened after it, since that is what will use the site.
+//!
 //! It closes by itself: when the site shows the enrolled account, when its
 //! time is up, or when nobody has looked for a while. Each way the browser
 //! is closed and not killed, since that is when what it is signed in to is
@@ -11,6 +17,7 @@ use crate::enrolled::Site;
 use crate::entry::Digest;
 use crate::service::Service;
 use crate::site::view::{Hand, View, Visit};
+use crate::site::window::{Size, Window};
 use crate::HostPattern;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -41,17 +48,51 @@ type Opening = Pin<Box<dyn Future<Output = anyhow::Result<View>> + Send>>;
 /// Starts a site's browser, as this system does it.
 pub type Opener = Arc<dyn Fn(Visit) -> Opening + Send + Sync>;
 
+type Showing = Pin<Box<dyn Future<Output = anyhow::Result<Window>> + Send>>;
+/// Opens a site in a window for the owner to sign in to.
+pub type Windows = Arc<dyn Fn(Site, Size) -> Showing + Send + Sync>;
+
 type Forgetting = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
 /// Deletes what a site's browser kept, given the site's name.
 pub type Forgetter = Arc<dyn Fn(String) -> Forgetting + Send + Sync>;
 /// How long a browser that was closed has to let its profile go.
 const LETS_GO: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 
+/// What the owner has in front of them.
+#[derive(Clone)]
+enum Shown {
+    Page(Arc<View>),
+    /// And what opens the vault's own browser, to see what came of it.
+    Window(Arc<Window>, Opener),
+}
+
+impl Shown {
+    async fn end(&self) -> anyhow::Result<()> {
+        match self {
+            Shown::Page(view) => view.end().await,
+            Shown::Window(window, _) => window.end().await,
+        }
+    }
+}
+
 enum State {
     Starting,
-    Open(Arc<View>),
+    Open(Shown),
+    /// The owner said they signed in. The window is closed and then the
+    /// vault's browser looks; until it is, the site still has one open.
+    Checking(Shown),
     /// Over, and why, for the device that had it.
     Closed(String),
+}
+
+impl State {
+    /// What may still be running, for whoever has to end it.
+    fn running(self) -> Option<Shown> {
+        match self {
+            State::Open(shown) | State::Checking(shown) => Some(shown),
+            State::Starting | State::Closed(_) => None,
+        }
+    }
 }
 
 struct Live {
@@ -77,8 +118,9 @@ pub(super) struct Lives {
 pub(super) struct Looking {
     width: u32,
     height: u32,
-    /// What the page has. The answer waits a moment for something else.
-    seen: Option<Digest>,
+    /// What the page has, as it was named. The answer waits a moment for
+    /// something else.
+    seen: Option<Value>,
 }
 
 fn trouble(e: anyhow::Error) -> Refused {
@@ -90,12 +132,46 @@ impl Lives {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    #[cfg(test)]
+    pub(super) async fn hold_starting(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.starting.clone().lock_owned().await
+    }
+
     /// Opens `site`, in place of a view already open. What a passkey was
     /// checked for is the caller's to have settled.
     pub(super) fn open(
         &self,
         site: Site,
         opener: Opener,
+        signings: crate::signing::Signings,
+    ) -> Result<Value, Refused> {
+        let visit = Visit::of(&site);
+        let opening = async move { Ok(Shown::Page(Arc::new(opener(visit).await?))) };
+        self.start(site, opening, signings)
+    }
+
+    /// The same, in a window. `opener` is for the look that comes after.
+    pub(super) fn open_window(
+        &self,
+        site: Site,
+        size: Size,
+        windows: Windows,
+        opener: Opener,
+        signings: crate::signing::Signings,
+    ) -> Result<Value, Refused> {
+        let of = site.clone();
+        let opening = async move {
+            let window = windows(of, size).await?;
+            Ok(Shown::Window(Arc::new(window), opener))
+        };
+        self.start(site, opening, signings)
+    }
+
+    /// `opening` is waited for once nothing else has the site.
+    fn start(
+        &self,
+        site: Site,
+        opening: impl Future<Output = anyhow::Result<Shown>> + Send + 'static,
         signings: crate::signing::Signings,
     ) -> Result<Value, Refused> {
         let token: [u8; 32] = random().map_err(|why| Refused::new(500, why))?;
@@ -114,7 +190,7 @@ impl Lives {
             let turn = lives.starting.clone().lock_owned().await;
             // The one before may be this same site, whose profile one
             // browser holds at a time.
-            if let Some(State::Open(view)) = before.map(|l| l.state) {
+            if let Some(view) = before.and_then(|l| l.state.running()) {
                 let _ = view.end().await;
             }
             let ours = |l: &Live| l.token == given && matches!(l.state, State::Starting);
@@ -124,8 +200,8 @@ impl Lives {
                 return;
             }
             signings.give_way(&site.name).await;
-            match opener(Visit::of(&site)).await {
-                Ok(view) => lives.watch(given, Arc::new(view), turn).await,
+            match opening.await {
+                Ok(shown) => lives.watch(given, shown, turn).await,
                 Err(e) => drop(lives.over(&given, format!("The site did not open: {e:#}"))),
             }
         });
@@ -180,7 +256,7 @@ impl Lives {
     }
 
     /// Puts the view up, and takes it down when its time comes.
-    async fn watch(&self, token: Digest, view: Arc<View>, turn: tokio::sync::OwnedMutexGuard<()>) {
+    async fn watch(&self, token: Digest, view: Shown, turn: tokio::sync::OwnedMutexGuard<()>) {
         let ours = {
             let mut held = self.held();
             match held.as_mut().filter(|l| l.token == token) {
@@ -213,13 +289,10 @@ impl Lives {
         }
     }
 
-    fn over(&self, token: &Digest, why: String) -> Option<Arc<View>> {
+    fn over(&self, token: &Digest, why: String) -> Option<Shown> {
         let mut held = self.held();
         let live = held.as_mut().filter(|l| l.token == *token)?;
-        match std::mem::replace(&mut live.state, State::Closed(why)) {
-            State::Open(view) => Some(view),
-            _ => None,
-        }
+        std::mem::replace(&mut live.state, State::Closed(why)).running()
     }
 
     /// Closes it in a task of its own: whoever asked may be gone before it
@@ -260,7 +333,7 @@ impl Lives {
                 std::mem::replace(&mut l.state, why)
             })
         };
-        if let Some(State::Open(view)) = view {
+        if let Some(view) = view.and_then(State::running) {
             let _ = view.end().await;
         }
         signings.give_way(&name).await;
@@ -277,7 +350,7 @@ impl Lives {
 
     /// Ends whatever view there is, whoever has it.
     pub(super) fn end_all(&self) {
-        if let Some(State::Open(view)) = self.held().take().map(|l| l.state) {
+        if let Some(view) = self.held().take().and_then(|l| l.state.running()) {
             let starting = self.starting.clone();
             tokio::spawn(async move {
                 let _turn = starting.lock_owned().await;
@@ -294,12 +367,12 @@ impl Lives {
         }
     }
 
-    fn view(&self, token: &Digest) -> Result<Arc<View>, Refused> {
+    fn shown(&self, token: &Digest) -> Result<Shown, Refused> {
         match self.held().as_ref().filter(|l| l.token == *token) {
             Some(Live {
-                state: State::Open(view),
+                state: State::Open(shown),
                 ..
-            }) => Ok(view.clone()),
+            }) => Ok(shown.clone()),
             _ => Err(Refused::new(409, "the site is not open")),
         }
     }
@@ -307,18 +380,23 @@ impl Lives {
     /// The page as it is, or as it next becomes: one that looks just as it
     /// did is waited on, so that a change is on its way as it happens.
     pub(super) async fn look(&self, token: &Digest, asked: Looking) -> Result<Value, Refused> {
-        let view = match self.held().as_mut().filter(|l| l.token == *token) {
+        let shown = match self.held().as_mut().filter(|l| l.token == *token) {
             Some(live) => {
                 live.seen = Instant::now();
                 match &live.state {
                     State::Starting => return Ok(json!({ "state": "starting" })),
                     State::Closed(why) => return Ok(json!({ "state": "closed", "why": why })),
-                    State::Open(view) => view.clone(),
+                    State::Checking(_) => return Ok(json!({ "state": "checking" })),
+                    State::Open(shown) => shown.clone(),
                 }
             }
             None => return Err(Refused::new(401, "open the site with your passkey first")),
         };
         let until = Instant::now() + WAITS;
+        let view = match shown {
+            Shown::Page(view) => view,
+            Shown::Window(window, _) => return look_at(&window, asked.seen, until).await,
+        };
         loop {
             let look = view
                 .look((asked.width, asked.height))
@@ -329,8 +407,8 @@ impl Lives {
             }
             let mut shown = look.address.clone().into_bytes();
             shown.extend(look.picture.iter().flatten());
-            let seen = Digest::of(&shown);
-            if asked.seen == Some(seen) && Instant::now() < until {
+            let seen = json!(Digest::of(&shown));
+            if asked.seen.as_ref() == Some(&seen) && Instant::now() < until {
                 tokio::time::sleep(BETWEEN).await;
                 continue;
             }
@@ -349,7 +427,9 @@ impl Lives {
     /// opened this very site with a passkey, and the entry's own approval
     /// says where its value may be typed.
     pub(super) async fn fill(&self, token: &Digest, service: &Service) -> Result<Value, Refused> {
-        let view = self.view(token)?;
+        let Shown::Page(view) = self.shown(token)? else {
+            return Err(Refused::new(409, "in this window you type it yourself"));
+        };
         let site = self
             .held()
             .as_ref()
@@ -362,7 +442,11 @@ impl Lives {
     }
 
     pub(super) async fn act(&self, token: &Digest, hand: Hand) -> Result<Value, Refused> {
-        self.view(token)?.act(&hand).await.map_err(trouble)?;
+        let done = match self.shown(token)? {
+            Shown::Page(view) => view.act(&hand).await,
+            Shown::Window(window, _) => window.act(hand).await,
+        };
+        done.map_err(trouble)?;
         Ok(json!({ "done": true }))
     }
 
@@ -374,13 +458,58 @@ impl Lives {
         }
         let typed = std::str::from_utf8(&typed)
             .map_err(|_| Refused::new(400, "that request cannot be read"))?;
-        self.view(token)?.type_text(typed).await.map_err(trouble)?;
+        let done = match self.shown(token)? {
+            Shown::Page(view) => view.type_text(typed).await,
+            Shown::Window(window, _) => window.type_text(typed).await,
+        };
+        done.map_err(trouble)?;
         Ok(json!({ "done": true }))
     }
 
-    /// The owner says they are signed in: the start page is asked.
-    pub(super) async fn check(&self, token: &Digest) -> Result<Value, Refused> {
-        match self.view(token)?.check().await.map_err(trouble)? {
+    /// The owner says they are signed in: the start page is asked. After a
+    /// window it is asked in the vault's own browser, which takes a while, so
+    /// a look says how it went.
+    pub(super) async fn check(
+        &self,
+        token: &Digest,
+        signings: crate::signing::Signings,
+    ) -> Result<Value, Refused> {
+        let view = match self.shown(token)? {
+            Shown::Page(view) => view,
+            Shown::Window(window, opener) => {
+                let site = {
+                    let mut held = self.held();
+                    let live = held.as_mut().filter(|l| l.token == *token);
+                    let live = live.filter(|l| matches!(l.state, State::Open(_)));
+                    let live = live.ok_or_else(|| Refused::new(409, "the site is not open"))?;
+                    live.state = State::Checking(Shown::Window(window.clone(), opener.clone()));
+                    live.site.clone()
+                };
+                let (lives, token) = (self.clone(), *token);
+                tokio::spawn(async move {
+                    // Nothing else opens the site between the two.
+                    let _turn = lives.starting.clone().lock_owned().await;
+                    let closed = window.end().await;
+                    let ours = |l: &Live| l.token == token && matches!(l.state, State::Checking(_));
+                    if !lives.held().as_ref().is_some_and(ours) {
+                        // Over meanwhile: the site may have been removed, and
+                        // a browser would make it a profile again.
+                        return;
+                    }
+                    signings.give_way(&site.name).await;
+                    let mut why = what_came_of_it(&site, &opener).await;
+                    if let Err(e) = closed {
+                        why = format!("{why} The window did not close cleanly: {e:#}");
+                    }
+                    let mut held = lives.held();
+                    if let Some(live) = held.as_mut().filter(|l| ours(l)) {
+                        live.state = State::Closed(why);
+                    }
+                });
+                return Ok(json!({ "state": "checking" }));
+            }
+        };
+        match view.check().await.map_err(trouble)? {
             None => self.close(token, "You are signed in.".into()).await,
             Some(at) => Err(Refused::new(
                 409,
@@ -395,5 +524,59 @@ impl Lives {
 
     pub(super) async fn stop(&self, token: &Digest) -> Result<Value, Refused> {
         self.close(token, "You closed it.".into()).await
+    }
+}
+
+/// [`Lives::look`] at a window. Where it is, its own address bar says.
+async fn look_at(window: &Window, seen: Option<Value>, until: Instant) -> Result<Value, Refused> {
+    // In words, since a script's numbers do not reach as far.
+    let seen = seen.and_then(|s| s.as_str()?.parse().ok());
+    loop {
+        let look = window.look(seen).await.map_err(trouble)?;
+        if look.jpeg.is_none() && Instant::now() < until {
+            tokio::time::sleep(BETWEEN).await;
+            continue;
+        }
+        return Ok(json!({
+            "state": "open",
+            "window": true,
+            "picture": look.jpeg.map(|p| STANDARD.encode(p)),
+            "seen": look.seen.to_string(),
+            "dots": crate::site::DOTS,
+            "unlisted": window.unlisted(),
+        }));
+    }
+}
+
+/// Opens the site as the vault does for itself, and says whether it is signed
+/// in there.
+async fn what_came_of_it(site: &Site, opener: &Opener) -> String {
+    let until = Instant::now() + LETS_GO;
+    let view = loop {
+        match opener(Visit::of(site)).await {
+            Err(e) if e.is::<crate::site::Busy>() && Instant::now() < until => {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            opened => break opened,
+        }
+    };
+    let found = match view {
+        Ok(view) => {
+            let found = view.check().await;
+            let _ = view.end().await;
+            found
+        }
+        Err(e) => Err(e),
+    };
+    let name = &site.name;
+    match found {
+        Ok(None) => format!("The vault is signed in to {name}."),
+        Ok(Some(at)) => format!(
+            "The vault is not signed in to {name}. It opened the site after you, and the page it \
+             starts at does not show your account name: it is at {at}. If you did sign in, the \
+             site may keep each browser apart, or show the name on another page, which you can \
+             change the site to start at."
+        ),
+        Err(e) => format!("Whether the vault is signed in to {name} is not known: {e:#}"),
     }
 }
