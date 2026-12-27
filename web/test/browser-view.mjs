@@ -33,6 +33,9 @@ assert.deepEqual(proposingCalls(asked, rows), ['c-9']);
 
 // A site of the owner's has its row and no live picture: its page is the vault's.
 assert.ok(isBrowse({ kind: 'tool', name: 'browse_site' }) && siteLine('acme').includes('acme'));
+// What is stopped is the method, so a link that acts is said to act, here and beside Accept.
+assert.match(siteLine('acme'), /as soon as it is opened/);
+assert.match(readFileSync(new URL('../src/lib/Proposals.svelte', import.meta.url), 'utf8'), /as soon as it is opened/);
 assert.match(readFileSync(new URL('../src/lib/BrowserView.svelte', import.meta.url), 'utf8'), /live = \$derived\([^;]*!run\.site/);
 assert.ok(isBrowse({ kind: 'tool', name: 'browse' }) && isBrowse({ kind: 'tool', name: 'propose_browse' }));
 assert.ok(!isBrowse({ kind: 'tool', name: 'http_fetch' }) && !isBrowse({ kind: 'you', name: 'browse' }));

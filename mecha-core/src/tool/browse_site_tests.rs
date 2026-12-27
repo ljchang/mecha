@@ -190,3 +190,14 @@ fn an_act_is_the_vaults_step_or_says_what_is_missing() {
         assert!(asked(&not).is_err(), "{not}");
     }
 }
+
+/// The vault stops a method, not an act, so a driver told that its clicks
+/// change nothing would have no reason to leave an unsubscribe link alone.
+#[test]
+fn the_driver_is_told_that_a_link_can_act() {
+    let prompt = driver_profile().system_prompt.unwrap();
+    assert!(
+        prompt.contains("may not be stopped, so never open, click or submit one"),
+        "{prompt}"
+    );
+}
