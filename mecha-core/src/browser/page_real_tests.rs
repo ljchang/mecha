@@ -53,6 +53,11 @@ async fn origin() -> u16 {
                     format!("<!doctype html><h1>Top</h1>{frame}<script src='/slow.js'></script><p>after the slow script</p>")
                 } else if path == "/" {
                     HOME.to_string()
+                } else if path == "/asks" {
+                    "<!doctype html><title>Asks</title><script>alert('welcome')</script>\
+                     <button onclick=\"document.title = confirm('Cancel it?') ? 'gone' : 'kept'\">\
+                     Cancel order</button>"
+                        .to_string()
                 } else if path == "/second" {
                     SECOND.to_string()
                 } else if let Some(q) = path.strip_prefix("/search?") {
@@ -110,6 +115,22 @@ async fn a_page_is_read_and_driven() {
         eprintln!("/{path}: goto took {elapsed:?}, saw late text = {saw_late_text}");
         assert!(saw_late_text && !reading.load_timed_out, "{reading:?}");
     }
+
+    // A box holds the page until it is answered, and nobody is there to.
+    let start = std::time::Instant::now();
+    page.goto(&format!("{home}asks")).await.unwrap();
+    let reading = page.read().await.unwrap();
+    assert_eq!(reading.boxes, ["welcome"]);
+    page.click(&reference(&reading, "button \"Cancel order\""))
+        .await
+        .unwrap();
+    let reading = page.read().await.unwrap();
+    assert_eq!(reading.boxes, ["Cancel it?"]);
+    assert_eq!(reading.title, "kept");
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "it was waited for"
+    );
 
     page.goto(&home).await.unwrap();
     let reading = page.read().await.unwrap();

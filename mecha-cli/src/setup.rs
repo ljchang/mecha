@@ -470,7 +470,7 @@ pub async fn prepare_with_approver(
     }
     preflight_provider(&tools.config, opts).await;
     let code = code_interpreter(&tools, opts).await?;
-    let sites = sites_to_read(&tools.config, opts).await;
+    let sites = sites_to_read(&tools.config, opts).await?;
     build(tools, code, sites, opts)
 }
 
@@ -1847,7 +1847,7 @@ pub async fn prepare_tools_for_memory_graph(
 pub async fn finish_prepared_tools(tools: PreparedTools, opts: &GlobalOpts) -> Result<Prepared> {
     preflight_provider(&tools.config, opts).await;
     let code = code_interpreter(&tools, opts).await?;
-    let sites = sites_to_read(&tools.config, opts).await;
+    let sites = sites_to_read(&tools.config, opts).await?;
     build(tools, code, sites, opts)
 }
 
@@ -3176,8 +3176,8 @@ fn register_driver(
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-async fn sites_to_read(_: &Config, _: &GlobalOpts) -> Option<Vec<String>> {
-    None
+async fn sites_to_read(_: &Config, _: &GlobalOpts) -> Result<Option<Vec<String>>> {
+    Ok(None)
 }
 
 /// The owner's sites, where this run gets `browse_site`: the browser is
@@ -3186,7 +3186,7 @@ async fn sites_to_read(_: &Config, _: &GlobalOpts) -> Option<Vec<String>> {
 /// start refuses the start: nothing here is a wall, and the vault stops for
 /// its own updates.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-async fn sites_to_read(cfg: &Config, opts: &GlobalOpts) -> Option<Vec<String>> {
+async fn sites_to_read(cfg: &Config, opts: &GlobalOpts) -> Result<Option<Vec<String>>> {
     use mecha_core::feature::{switched_on, Feature};
     use mecha_core::tool::browse_site::{Opener, BROWSE_SITE};
     let named = opts.tools.iter().any(|t| t == BROWSE_SITE);
@@ -3195,17 +3195,24 @@ async fn sites_to_read(cfg: &Config, opts: &GlobalOpts) -> Option<Vec<String>> {
         || !(opts.tools.is_empty() || named)
         || !cfg.tools.registers(BROWSE_SITE)
     {
-        return None;
+        return Ok(None);
     }
-    match Opener::sites(cfg).await {
-        Ok(sites) if !sites.is_empty() => return Some(sites),
-        Ok(_) if named => {
-            eprintln!("mecha: {BROWSE_SITE} not registered — no site is set up in the vault")
-        }
-        Ok(_) => {}
-        Err(why) => eprintln!("mecha: warning: {BROWSE_SITE} is off for this start: {why}"),
+    let why = match Opener::sites(cfg).await {
+        Ok(sites) if !sites.is_empty() => return Ok(Some(sites)),
+        // Nothing to say where nobody asked for it.
+        Ok(_) if !named => return Ok(None),
+        Ok(_) => "no site is set up in the vault".to_string(),
+        Err(why) => why,
+    };
+    // A run nobody watches would answer without having read the site (BRM9).
+    if named && opts.surface == Some(mecha_core::session::SessionKind::Trigger) {
+        anyhow::bail!(
+            "this scheduled run was given `{BROWSE_SITE}` and no site can be opened: {why}. It is \
+             refused rather than run without it"
+        );
     }
-    None
+    eprintln!("mecha: warning: {BROWSE_SITE} is off for this start: {why}");
+    Ok(None)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -5795,14 +5802,35 @@ docs_read = "read"
         }
     }
 
-    /// `BROWSER-DESIGN.md` §8.1: the driver's registry is held by this test,
-    /// not by the interlock. Built the way a run builds it, the driver holds
-    /// the browser and nothing else, and `browse` declares outside content
-    /// and a chosen destination and never private data, so a conversation
-    /// holding nothing may call it. A tool added to the driver fails here.
-    #[cfg(target_os = "linux")]
+    /// A schedule told to read a site does not run without it.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[tokio::test]
+    async fn a_schedule_that_names_browse_site_is_refused_without_it() {
+        use mecha_core::session::SessionKind;
+        let mut cfg = mecha_core::config::Config::default();
+        mecha_core::feature::set_switch(&mut cfg, mecha_core::feature::Feature::Browser, true);
+        for (surface, named, refused) in [
+            (Some(SessionKind::Trigger), true, true),
+            (Some(SessionKind::Trigger), false, false),
+            (None, true, false),
+        ] {
+            let opts = GlobalOpts {
+                surface,
+                tools: named
+                    .then(|| "browse_site".to_string())
+                    .into_iter()
+                    .collect(),
+                ..GlobalOpts::default()
+            };
+            let sites = super::sites_to_read(&cfg, &opts).await;
+            assert_eq!(sites.is_err(), refused);
+            assert!(sites.ok().flatten().is_none());
+        }
+    }
+
     /// The interlock passes this driver because it holds one tool, which
     /// reaches one site and cannot write. Its whole registry, as a run has it.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn the_site_driver_holds_its_browser_and_nothing_else() {
         use mecha_core::tool::Tool;
@@ -5834,6 +5862,12 @@ docs_read = "read"
         );
     }
 
+    /// `BROWSER-DESIGN.md` §8.1: the driver's registry is held by this test,
+    /// not by the interlock. Built the way a run builds it, the driver holds
+    /// the browser and nothing else, and `browse` declares outside content
+    /// and a chosen destination and never private data, so a conversation
+    /// holding nothing may call it. A tool added to the driver fails here.
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_browse_driver_holds_the_browser_and_nothing_else() {
         use mecha_core::tool::Tool;

@@ -4,7 +4,7 @@ use std::path::Path;
 /// A relay for one site, which has to be signed in to first. It writes down
 /// everything it is asked.
 const RELAY: &str = r#"#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 def page(title, held=[], first=""):
     return {"at": "page", "turn": "t1", "refused": held,
@@ -28,6 +28,8 @@ for line in sys.stdin:
             open(signed, "w").close()
             reply["result"] = {"at": "signed_in"}
         elif method == "mecha/vault/read":
+            if os.path.exists(os.path.join(here, "slow")):
+                time.sleep(1)
             reply["result"] = page("Acme") if os.path.exists(signed) else {"at": "signed_out"}
         elif method == "mecha/vault/read/end":
             reply["result"] = {"at": "over", "why": "it was closed"}
@@ -122,6 +124,35 @@ async fn a_reading_says_what_was_stopped_once_and_ends_when_the_vault_does() {
     let all = asked_of(&tmp);
     assert_eq!(all.last().unwrap(), "read/end");
     assert!(all.len() <= asked + 1, "nothing was asked once it was over");
+}
+
+/// Given up on while the vault opens it, a site is not left open.
+#[tokio::test]
+async fn a_site_nobody_waited_for_is_closed() {
+    let tmp = crate::testdir::TestDir::new("site");
+    let opener = slow(&tmp);
+    let soon = std::time::Duration::from_millis(500);
+    let open = tokio::time::timeout(soon, opener.open("acme")).await;
+    assert!(open.is_err());
+    closed(&tmp).await;
+}
+
+/// [`scripted`], with a site that is signed in to and takes a second to open.
+pub(crate) fn slow(dir: &Path) -> Opener {
+    std::fs::write(dir.join("signed"), "").unwrap();
+    std::fs::write(dir.join("slow"), "").unwrap();
+    scripted(dir)
+}
+
+/// The site was opened once and then closed.
+pub(crate) async fn closed(dir: &Path) {
+    for _ in 0..200 {
+        if asked_of(dir).last().is_some_and(|m| m == "read/end") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(asked_of(dir), ["read", "read/end"]);
 }
 
 #[test]

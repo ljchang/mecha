@@ -232,6 +232,11 @@ mod tests {
         assert!(!t.call(call("acme"), &private).await.unwrap().is_error);
         let kept = store.items_counting().unwrap().0.remove(0);
         assert_eq!(kept.site.as_deref(), Some("acme"));
+        // The same words for the open web are another browse; for the same
+        // site they are the one already waiting.
+        assert!(t.call(call("acme"), &private).await.unwrap().is_error);
+        let open = json!({ "task": "read the orders" });
+        assert!(!t.call(open, &private).await.unwrap().is_error);
     }
 
     #[tokio::test]

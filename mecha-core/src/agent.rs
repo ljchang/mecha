@@ -15891,6 +15891,28 @@ justification = "echo is off on this box"
         }
     }
 
+    /// Stopped while the site is being opened, it stops then.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_site_being_opened_is_given_up_when_the_run_is_stopped() {
+        use crate::tool::browse_site::tests::{closed, slow};
+        let tmp = crate::testdir::TestDir::new("site");
+        let site = scripted_site(&tmp, vec![], None);
+        slow(&tmp);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let ctx = crate::tool::ToolCtx {
+            cancel: Some(cancel.clone()),
+            ..Default::default()
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            cancel.cancel();
+        });
+        let out = site.call(site_call("acme").1, &ctx).await.unwrap();
+        assert!(out.is_error && out.content.contains("the run was stopped"));
+        closed(&tmp).await;
+    }
+
     /// A name that is not set up brings nothing back, so it costs nothing.
     #[cfg(target_os = "linux")]
     #[tokio::test]

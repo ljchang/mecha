@@ -380,7 +380,9 @@ impl BrowseProposalStore {
             .filter(|o| o.is_proposed() && o.session_id == p.session_id)
             .collect();
         ensure!(
-            !mine.iter().any(|o| o.task == p.task),
+            !mine
+                .iter()
+                .any(|o| (&o.task, &o.site) == (&p.task, &p.site)),
             "that browse is already proposed and waiting on the user's answer; mention it \
              instead of proposing it again"
         );

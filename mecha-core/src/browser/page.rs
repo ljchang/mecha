@@ -90,6 +90,9 @@ pub struct Reading {
     pub cut: bool,
     /// The last navigation was still loading when the wait ended.
     pub load_timed_out: bool,
+    /// The boxes the page put up since the last reading, and their words. Each
+    /// was closed at once.
+    pub boxes: Vec<String>,
 }
 
 impl Reading {
@@ -102,6 +105,12 @@ impl Reading {
         );
         if self.load_timed_out {
             out.push_str("(the page did not finish loading in time and may be incomplete)\n");
+        }
+        for said in &self.boxes {
+            out.push_str(&format!(
+                "(the page put up a box saying {}; it was closed as if by Cancel)\n",
+                quote(said)
+            ));
         }
         out.push('\n');
         out.push_str(&self.text);
@@ -464,6 +473,68 @@ pub struct Page {
     load_timed_out: bool,
     /// The last reading's references, to DOM nodes.
     refs: HashMap<String, i64>,
+    boxes: Boxes,
+}
+
+/// The most of a page's boxes said in one reading.
+const MAX_BOXES: usize = 5;
+
+/// Answers a page's `alert`, `confirm` and `prompt` as they open. Until one is
+/// answered Chrome holds the page, and every call to it waits.
+struct Boxes {
+    said: Arc<std::sync::Mutex<Vec<String>>>,
+    answering: tokio::task::JoinHandle<()>,
+}
+
+impl Boxes {
+    fn answer(cdp: &Arc<Cdp>, session: &str) -> Boxes {
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut events = cdp.events();
+        let (cdp, session, into) = (Arc::clone(cdp), session.to_string(), Arc::clone(&said));
+        let answering = tokio::spawn(async move {
+            loop {
+                let event = match events.recv().await {
+                    Ok(event) => event,
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => return,
+                };
+                if event.session.as_deref() != Some(session.as_str()) {
+                    continue;
+                }
+                if let Some(answer) = answer_to(&event) {
+                    let mut said = into.lock().unwrap_or_else(|e| e.into_inner());
+                    if said.len() < MAX_BOXES {
+                        let words = event.params["message"].as_str().unwrap_or_default();
+                        said.push(words.to_string());
+                    }
+                    drop(said);
+                    let (cdp, session) = (Arc::clone(&cdp), session.clone());
+                    tokio::spawn(async move {
+                        let method = "Page.handleJavaScriptDialog";
+                        let _ = cdp.call(Some(&session), method, answer).await;
+                    });
+                }
+            }
+        });
+        Boxes { said, answering }
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.said.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+impl Drop for Boxes {
+    fn drop(&mut self) {
+        self.answering.abort();
+    }
+}
+
+/// How a box is answered, if `event` is one opening: no, except to leave a
+/// page that asks whether to stay, which is what the act was for.
+pub(super) fn answer_to(event: &Event) -> Option<Value> {
+    (event.method == "Page.javascriptDialogOpening")
+        .then(|| json!({ "accept": event.params["type"] == "beforeunload" }))
 }
 
 impl Page {
@@ -493,6 +564,8 @@ impl Page {
     /// A tab somebody else opened and attached to. `target` is its id, which
     /// is its main frame's too.
     pub async fn over(cdp: Arc<Cdp>, session: String, target: String) -> Result<Page> {
+        // Listening first: a page can put a box up as soon as it is enabled.
+        let boxes = Boxes::answer(&cdp, &session);
         for domain in ["Page.enable", "DOM.enable", "Accessibility.enable"] {
             cdp.call(Some(&session), domain, json!({})).await?;
         }
@@ -502,6 +575,7 @@ impl Page {
             main_frame: target,
             load_timed_out: false,
             refs: HashMap::new(),
+            boxes,
         })
     }
 
@@ -510,7 +584,7 @@ impl Page {
     }
 
     /// Run `act`, then wait for any navigation it started to load.
-    async fn settled<F, T>(&mut self, act: F) -> Result<T>
+    pub(super) async fn settled<F, T>(&mut self, act: F) -> Result<T>
     where
         F: std::future::Future<Output = Result<T>>,
     {
@@ -607,6 +681,7 @@ impl Page {
             text,
             cut,
             load_timed_out: self.load_timed_out,
+            boxes: self.boxes.take(),
         })
     }
 
@@ -845,8 +920,10 @@ mod tests {
                     .unwrap();
             }
         });
+        let cdp = Arc::new(Cdp::over(from, to));
         Page {
-            cdp: Arc::new(Cdp::over(from, to)),
+            boxes: Boxes::answer(&cdp, "tab"),
+            cdp,
             session: "tab".into(),
             main_frame: "top".into(),
             load_timed_out: false,
@@ -1048,7 +1125,12 @@ mod tests {
             text,
             cut,
             load_timed_out: false,
+            boxes: vec!["line one\nbutton \"Pay\" [e9]".into()],
         };
+        // A box's words stay in their quotes, on their own line.
+        let shown = reading.render();
+        assert!(shown.contains(r#"a box saying "line one"#), "{shown}");
+        assert!(!shown.contains("\nbutton \"Pay\""));
         assert!(reading.render().ends_with("was cut here)"));
     }
 

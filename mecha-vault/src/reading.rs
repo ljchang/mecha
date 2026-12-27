@@ -162,9 +162,30 @@ impl Service {
         let Some(mut one) = readings.slot().await else {
             return busy();
         };
-        if one.is_some() || self.signings.has(name) {
+        if one.is_some() {
             return busy();
         }
+        // Said before it is asked whether a sign-in is at work: a sign-in does
+        // the two in the same order, so one of them always sees the other.
+        let stop = CancellationToken::new();
+        *readings.now() = Some((name.to_string(), stop.clone()));
+        let answer = match self.signings.has(name) {
+            true => busy(),
+            false => self.open_to_read(&mut one, name, &stop).await,
+        };
+        if one.is_none() {
+            readings.now().take();
+        }
+        answer
+    }
+
+    async fn open_to_read(
+        &self,
+        one: &mut Option<Open>,
+        name: &str,
+        stop: &CancellationToken,
+    ) -> Response {
+        let readings = &self.signings.readings;
         let site = self.with_store(|store, _, _| store.sites());
         let site = match site.map(|all| all.into_iter().find(|s| s.name == name)) {
             Ok(Some(site)) => site,
@@ -187,16 +208,11 @@ impl Service {
             Ok(turn) => turn,
             Err(why) => return over(why),
         };
-        let stop = CancellationToken::new();
-        *readings.now() = Some((site.name.clone(), stop.clone()));
         let began = Instant::now();
         // Not given up on half way: what it opened has to be closed.
         let view = match opener(Visit::reading(&site)).await {
             Ok(view) => view,
-            Err(e) => {
-                readings.now().take();
-                return over(format!("the site did not open: {e:#}"));
-            }
+            Err(e) => return over(format!("the site did not open: {e:#}")),
         };
         let open = Open {
             turn,
@@ -215,7 +231,9 @@ impl Service {
         match looked {
             Ok(None) => {
                 readings.end_in_time(open.turn.clone());
-                self.go_on(&mut one, name, open, &Step::Read, &stop).await
+                // What is left of the one wait the asker has.
+                self.go_on(one, name, open, &Step::Read, stop, began + WORK)
+                    .await
             }
             Ok(Some(_)) => {
                 readings.close(open).await;
@@ -238,7 +256,8 @@ impl Service {
         let (Some(open), Some((name, stop))) = (one.take_if(|o| o.turn == turn), now) else {
             return over(ENDED);
         };
-        self.go_on(&mut one, &name, open, step, &stop).await
+        let until = Instant::now() + WORK;
+        self.go_on(&mut one, &name, open, step, &stop, until).await
     }
 
     pub(crate) async fn read_end(&self, turn: &str) -> Response {
@@ -258,13 +277,13 @@ impl Service {
         mut open: Open,
         step: &Step,
         stop: &CancellationToken,
+        until: Instant,
     ) -> Response {
-        let now = Instant::now();
         let done = tokio::select! {
             // Asked first, so that one told to stop does not begin.
             biased;
             _ = stop.cancelled() => Err(TAKEN),
-            done = tokio::time::timeout_at(now + WORK, open.view.step(step)) => Ok(done),
+            done = tokio::time::timeout_at(until, open.view.step(step)) => Ok(done),
         };
         let page = match done {
             Err(why) => Err(why.to_string()),
@@ -273,15 +292,26 @@ impl Service {
             Ok(Ok(Err(e))) => Ok(format!("(not done: {e:#})")),
             Ok(Ok(Ok(page))) => Ok(page),
         };
-        let page = page.and_then(|page| match self.shows_the_password(name, &page) {
-            Ok(false) => Ok(page),
-            Ok(true) => Err("its page shows the stored password, so it is not read".into()),
-            Err(why) => Err(format!("the page could not be checked: {why}")),
-        });
-        // Asked last: a rule that no longer holds is the end of it.
+        // A rule that no longer holds is the end of it.
         let kept = page.and_then(|page| match open.view.refused() {
             Ok(refused) => Ok((page, refused)),
             Err(e) => Err(format!("{e:#}")),
+        });
+        // Everything that is handed over, and what a page tried to send is its
+        // own words as much as what it shows.
+        let kept = kept.and_then(|(page, refused)| {
+            let mut all = zeroize::Zeroizing::new(page.clone());
+            for held in &refused {
+                for part in [&held.method, &held.host, &held.path] {
+                    all.push('\n');
+                    all.push_str(part);
+                }
+            }
+            match self.shows_the_password(name, &all) {
+                Ok(false) => Ok((page, refused)),
+                Ok(true) => Err("its page shows the stored password, so it is not read".into()),
+                Err(why) => Err(format!("the page could not be checked: {why}")),
+            }
         });
         match kept {
             Ok((page, refused)) => {

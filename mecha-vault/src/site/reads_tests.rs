@@ -8,6 +8,12 @@
 //! `MECHA_TEST_CHROME=/path/to/chrome cargo test -p mecha-vault --lib
 //! in_a_bare_chrome -- --ignored`
 
+// On a Mac only the VM's tests use these, and they are behind a feature.
+#![cfg_attr(
+    all(target_os = "macos", not(feature = "macos-vm-tests")),
+    allow(dead_code)
+)]
+
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

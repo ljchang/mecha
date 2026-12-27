@@ -59,7 +59,10 @@ impl View {
         }
         let done = match (step, &mut driven.0) {
             (Step::Read, _) => Ok(()),
-            (Step::Back, _) => self.act(&super::view::Hand::Back).await,
+            (Step::Back, _) => {
+                let page = self.tab(&mut driven, self.top()?).await?;
+                page.settled(self.act(&super::view::Hand::Back)).await
+            }
             (_, None) => bail!("the site closed its page"),
             (Step::Open { address }, Some((_, page))) => match self.may_open(address) {
                 true => page.goto(address).await,

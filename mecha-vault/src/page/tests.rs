@@ -1758,6 +1758,26 @@ async fn a_site_is_read_until_it_ends_or_the_owner_wants_it() {
     assert!(closed());
     *script.words.lock().unwrap() = "Two orders".into();
 
+    // And in what a page tried to send, which is told to the model too.
+    let (turn, _) = turn_of(of(open().await));
+    script.says.lock().unwrap().push(json!({
+        "method": "Fetch.requestPaused", "sessionId": "S",
+        "params": {"requestId": "R", "frameId": "T", "request": {
+            "method": "POST", "url": format!("https://app.acme.example/try/{secret}"),
+        }},
+    }));
+    let mut last = read(turn.clone()).await;
+    for _ in 0..50 {
+        if matches!(last, Read::Over { .. }) {
+            break;
+        }
+        assert!(!format!("{last:?}").contains(&secret), "handed over");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        last = read(turn.clone()).await;
+    }
+    assert!(why(last).contains("stored password"));
+    assert!(closed());
+
     // Asked to end, left alone, and gone on with for too long.
     let (turn, _) = turn_of(of(open().await));
     service.read_end("another").await;
@@ -1779,4 +1799,44 @@ async fn a_site_is_read_until_it_ends_or_the_owner_wants_it() {
     }
     tokio::time::sleep(Duration::from_secs(3 * 60)).await;
     assert!(closed(), "read without end");
+}
+
+/// An asker that hangs up while a site opens leaves nobody with its turn, so
+/// it is closed then and not when it has been left alone for long enough.
+#[tokio::test]
+async fn a_site_opened_for_an_asker_that_hung_up_is_closed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    script.signed.store(true, Ordering::SeqCst);
+    let store = Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    store
+        .enrol_site(crate::enrolled::tests::acme(), None)
+        .unwrap();
+    let secret = Secret::new(CANARY.as_bytes().to_vec()).unwrap();
+    let entry = store.add(password("me@example.org"), secret, 1).unwrap();
+    let listed = crate::service::listed_only();
+    store.approve(&entry.handle, &listed, 1).unwrap();
+    let mut door = Door::at(AT).unwrap();
+    door.opener = Some(scripted(&script));
+    // SAFETY: getuid cannot fail.
+    let me = unsafe { libc::getuid() };
+    let service = Service::new(store, me).unwrap().door(Arc::new(door));
+    let (mut asker, vault) = tokio::net::UnixStream::pair().unwrap();
+    let serving = tokio::spawn(crate::service::connection(Arc::new(service), vault));
+    let ask = proto::Request::ReadSite {
+        site: "acme".into(),
+    };
+    let ask = serde_json::to_vec(&ask).unwrap();
+    let length = u32::try_from(ask.len()).unwrap().to_be_bytes();
+    use tokio::io::AsyncWriteExt;
+    asker
+        .write_all(&[&length[..], &ask].concat())
+        .await
+        .unwrap();
+    while script.asked.lock().unwrap().is_empty() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    drop(asker);
+    assert!(serving.await.unwrap().is_err());
+    assert!(script.closed.load(Ordering::SeqCst));
 }

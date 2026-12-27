@@ -824,7 +824,18 @@ async fn watch(
                     let _ = cdp.call(Some(&session), method, params).await;
                 });
             }
-            _ => {}
+            _ => {
+                // Nobody is there to press a page's box, and the first can come
+                // before the page is ever read.
+                let answer = super::page::answer_to(&event).filter(|_| reads.is_some());
+                if let (Some(answer), Some(session)) = (answer, event.session.clone()) {
+                    let cdp = cdp.clone();
+                    tokio::spawn(async move {
+                        let method = "Page.handleJavaScriptDialog";
+                        let _ = cdp.call(Some(&session), method, answer).await;
+                    });
+                }
+            }
         }
     }
 }

@@ -197,25 +197,36 @@ impl Opener {
     async fn open(&self, site: &str) -> Result<Session, String> {
         for signed_in in [false, true] {
             let vault = Vault::open(&self.config).await?;
-            let read = vault.ask(READ, json!({ "site": site })).await;
-            let read = match read.and_then(read_of) {
-                Ok(Read::Page {
-                    turn,
-                    page,
-                    refused,
-                }) => {
-                    return Ok(Session {
+            let asked = json!({ "site": site });
+            // In a task of its own: if this is given up on, the site is open
+            // all the same, and its session, dropped there, closes it.
+            let read = tokio::spawn(async move {
+                match vault.ask(READ, asked).await.and_then(read_of) {
+                    Ok(Read::Page {
+                        turn,
+                        page,
+                        refused,
+                    }) => Ok(Ok(Session {
                         vault: Some(vault),
                         turn,
                         first: Some((page, refused)),
                         told: BTreeSet::new(),
                         outline: String::new(),
-                    })
+                    })),
+                    other => {
+                        vault.close().await;
+                        other.map(Err)
+                    }
                 }
-                other => other,
+            });
+            let read = read
+                .await
+                .map_err(|_| "opening the site failed".to_string())?;
+            let read = match read? {
+                Ok(session) => return Ok(session),
+                Err(read) => read,
             };
-            vault.close().await;
-            match read? {
+            match read {
                 Read::Over { why } => return Err(why),
                 _ if signed_in => break,
                 _ => self.sign_in(site).await?,
@@ -284,7 +295,7 @@ fn said(page: &str, what: &str) -> String {
 }
 
 /// What was stopped since the driver was last told.
-fn stopped(refused: Vec<Held>, told: &mut BTreeSet<Held>) -> String {
+fn held_back(refused: Vec<Held>, told: &mut BTreeSet<Held>) -> String {
     let new: Vec<String> = refused
         .into_iter()
         .filter(|held| told.insert(held.clone()))
@@ -351,15 +362,9 @@ impl Tool for SiteBrowser {
         let done = match first {
             Some(first) => Ok(first),
             None => {
-                let cancelled = async {
-                    match &ctx.cancel {
-                        Some(cancel) => cancel.cancelled().await,
-                        None => std::future::pending().await,
-                    }
-                };
                 tokio::select! {
                     done = open.act(step) => done,
-                    _ = cancelled => Err("the run was stopped".to_string()),
+                    _ = stopped(ctx) => Err(STOPPED.to_string()),
                 }
             }
         };
@@ -376,7 +381,7 @@ impl Tool for SiteBrowser {
                 let not_done = page.starts_with("(not done: ");
                 recorded.error = not_done.then(|| page.lines().next().unwrap_or_default().into());
                 record(recorded);
-                let text = format!("{page}{}", stopped(refused, &mut open.told));
+                let text = format!("{page}{}", held_back(refused, &mut open.told));
                 open.outline = page;
                 let out = match not_done {
                     true => ToolOutput::err(text),
@@ -393,6 +398,16 @@ impl Tool for SiteBrowser {
                 Ok(ToolOutput::err(why).from_outside())
             }
         }
+    }
+}
+
+const STOPPED: &str = "the run was stopped";
+
+/// Waits for the run to be stopped.
+async fn stopped(ctx: &ToolCtx) {
+    match &ctx.cancel {
+        Some(cancel) => cancel.cancelled().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -499,7 +514,12 @@ impl Tool for BrowseSite {
         ctx.browse_record = record_for(&input, &ctx);
         // The owner looks at this one on the vault's page, with their passkey.
         ctx.browse_control = None;
-        let opened = match self.opener.open(site).await {
+        // Before a sign-in types anything more, too.
+        let opened = tokio::select! {
+            opened = self.opener.open(site) => opened,
+            _ = stopped(&ctx) => Err(STOPPED.to_string()),
+        };
+        let opened = match opened {
             Ok(session) => session,
             Err(why) => {
                 if let Some(record) = ctx.browse_record.as_deref() {
