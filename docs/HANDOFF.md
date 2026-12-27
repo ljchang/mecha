@@ -850,7 +850,7 @@ Open work:
   has the fix's shape.
 - **Tests that write a script and run it at once can fail with "Text file
   busy"** in a full parallel run: seen in `serve/vault.rs`, and the likely
-  cause of one failure in `hud.rs`. A rerun passes.
+  cause of one failure in `mecha-cli/src/commands/hud.rs`. A rerun passes.
 - **Whether a note beats a passage is unmeasured.** Notes rank first and
   there are two places, so in the replay notes took both in 15 of 32
   hand-overs. Compare passage recall with and without notes on the held-out

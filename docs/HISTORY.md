@@ -25,6 +25,9 @@ passages; `ARCHITECTURE.md` §Recall has the rules.
   for the bare id, so no task would ever have been handed its notes. The
   fixtures stamped the label by hand, in the reader's spelling. Both sides now
   call `work_notes::board_key`, and the fixture drives the real writer.
+- **`mecha features` said web chats receive notes before the store existed.**
+  It read the two switches and not the store the hand-over requires;
+  `note_delivery` now asks for both.
 - **The most common notes arrive late on purpose.** Of 16 current task notes,
   15 came from runs that had read outside content, so they wait for this
   run's first outside read.
