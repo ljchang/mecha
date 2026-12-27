@@ -118,7 +118,8 @@ Open work:
     has no floor on relevance.
 - **A capture is read, and a look-up is offered** (#1178, #1271,
   `capture::read_shape`, `lane_of`, `offer`). `mecha tasks sweep`, every
-  fifth minute (`CAPTURE_SWEEP_MINUTES`), reads unread names of any age.
+  fifth minute (`CAPTURE_SWEEP_MINUTES`), reads unread names of any age, or
+  only the last week's when the Someday move failed.
   Open in it: a shape or lane cannot go back to unread; a graph that takes
   the fields and drops them fails every sweep with no trace, and the
   doctor does not say so.
@@ -239,7 +240,7 @@ Open work:
   taint (`planGate`). The transcript is written as before. Open in
   it:
   - **It has not been checked against the live store.** Four
-    real task sessions have written a step list since (2026-12-27), and
+    real task transcripts hold a `todo` call since (2026-12-27), and
     nobody has read back what was stored, picked up or drawn.
     Once a real chat turn has recorded cleanly, delete the copy at
     `~/.mecha/memory-backup-before-planning-20261221`.

@@ -66,7 +66,8 @@ the bar.
 **What real tasks showed** (#1243, #1265, #1266, #1268, #1270). A plan's
 question was cut mid-word by a length limit in the tool's schema, which
 llama.cpp compiles into its grammar; the call parsed, so nothing knew. No
-tool schema has `maxLength` now. A task's notes never reached its run. A
+tool's input schema has `maxLength` now; a code-mode pass that asks for
+`str[n]` still does (`code_shape.rs`), since the program names the length. A task's notes never reached its run. A
 wait was set five hours late from a clock with no zone. A 15-second refresh
 threw away a reason being typed. A reject no longer needs a reason. mecha can now
 fix a document it made itself and has not shared (`docs_revise`, #1265).
