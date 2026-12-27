@@ -216,8 +216,9 @@ fn activity(log: &Value, since: Time, now: Time) -> Option<Activity<'_>> {
 
 pub struct Summary {
     pub text: String,
-    /// The board and its log were both read. Otherwise it is worth sending
-    /// and the week is still owed.
+    /// The board and its log both answered. Otherwise it is worth sending
+    /// and the week is still owed. An answer cut short or partly unreadable
+    /// still spends the week: it would be the same tomorrow, every day.
     pub whole: bool,
 }
 
@@ -229,6 +230,11 @@ pub fn summary(
     since: Time,
     now: Time,
 ) -> Option<Summary> {
+    let whole = match board {
+        Board::Off => true,
+        Board::Unread => false,
+        Board::Read(_) => log.is_some(),
+    };
     let mut gaps = runs.gaps.clone();
     let window = since..=now;
     let Activity {
@@ -375,7 +381,6 @@ pub fn summary(
         };
         lines.push(format!("{heading}{}", acts.join(" · ")));
     }
-    let whole = !gaps.contains("task board") && !gaps.contains("task log");
     for gap in gaps {
         lines.push(format!(
             "The {gap} could not be read, so this may be incomplete."
@@ -443,11 +448,16 @@ mod tests {
             gaps: BTreeSet::from(["run record"]),
         };
         let (board, log) = (json!({"items":[]}), json!([]));
+        let cut = json!({"items":[{"id":"a"}],"truncated":true});
+        let torn = json!([{"kind":"status"}]);
         for (board, log, whole) in [
             (Board::Read(&board), Some(&log), true),
             (Board::Read(&board), None, false),
             (Board::Unread, Some(&log), false),
             (Board::Off, None, true),
+            // These read the same tomorrow.
+            (Board::Read(&cut), Some(&log), true),
+            (Board::Read(&board), Some(&torn), true),
         ] {
             assert_eq!(
                 summary(board, log, &runs(), at(1), at(8)).unwrap().whole,
