@@ -15457,7 +15457,8 @@ for the whole door (`serve::chat::Recall`).
   immediately. The whole outside result keeps its envelope under
   `DELIVERY_STEM` or `CUE_STEM`. Clean results keep the chat's own voice.
   A resumed chat recognizes the envelope even if its taint checkpoint
-  was lost. The stem alone also occurs on clean one-shot deliveries.
+  was lost, from its first call on: the search before that turn still reads
+  the checkpoint and may withhold. The stem alone also occurs on clean one-shot deliveries.
   `ResultRecall::outside_stem` leaves the one-shot voice option unchanged.
 - **Read current entries on each search.** With recall and work notes on,
   the web host supplies `SessionMemory::notes_kept` and `Kept::current`.
@@ -15474,7 +15475,7 @@ for the whole door (`serve::chat::Recall`).
   key and identity and the marks ledger are untouched, and never while a
   journal is there: one open and scan took 0.65 s on the owner's home, and
   a turn can make five searches.
-- **Two lists say what is history.** `quotable` decides whose passages are
+- **Two lists say what is history.** `spans::admitted` decides whose passages are
   indexed, and `work_notes::eligible` whose sessions are noted, which adds
   terminal chats and board tasks. A chat can so be handed a note from a
   session whose passages it would not be. The entry's origin still governs it.
@@ -15533,7 +15534,7 @@ for the whole door (`serve::chat::Recall`).
   owner's words, such a line was the nearest passage to every later one of
   its kind.
 - **Which sessions are history is a closed list read from each header**
-  (`quotable`): one-shot runs, and web chats for the shared index. A
+  (`spans::admitted`): one-shot runs, and web chats for the shared index. A
   persona's chat, a call, a delegated task, a front-door conversation and a
   test are never indexed. The header is read on every pass; the body only
   when the file's length changed.

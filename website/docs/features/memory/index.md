@@ -601,6 +601,9 @@ It is off until you turn it on.
   shows the count on the `recall` line beside what the index holds.
 - Persona chats, calls, delegated tasks, front-door conversations and test
   sessions are excluded from the passage index.
+  Work notes come from a wider list: web and terminal chats, one-shot runs
+  and board tasks. So a web chat can be handed a note from a task or a
+  terminal chat, though never its passages.
 - The index lives under the mecha home (`spans/`) and is embedded by the
   local embeddings server. It is brought up to date in the background when
   a chat starts, so the first chat after a long history is indexed may be
