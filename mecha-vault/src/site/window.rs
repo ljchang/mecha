@@ -116,6 +116,9 @@ fn args(no_sandbox: bool, size: Size) -> Vec<String> {
             // Cookies that end with the browser are kept, as in the other
             // kind of session. The tabs are not (`screen.rs`).
             "--restore-last-session".into(),
+            // Google's own build adds two extensions of its own and asks
+            // Google for them, whatever the policy says of installing any.
+            "--disable-default-apps".into(),
             "--window-position=0,0".into(),
             format!("--window-size={},{}", size.0, size.1),
             format!("--force-device-scale-factor={}", super::DOTS),

@@ -261,7 +261,15 @@ that shows it, 1.5 s for the check afterwards.
 **Not covered**: a site that signs in only with its own passkey; "Sign in
 with Google" and anything else that opens a second window; pasting; letters
 the screen has no key for, which are refused whole. Not measured: the
-owner's network, x86_64, Google's branded Chrome on Linux.
+owner's network, x86_64.
+
+**What Chrome asks for by itself** (Linux arm64, 2026-12-27; a window held
+open for 40 s, twice, on Google's own Chrome 159 and on Chrome for Testing
+159): nothing on a first start, and on the second one request to
+`update.googleapis.com`, which the wall refuses (it looks like the check
+`BROWSER-DESIGN.md` §12.2 item 8 found no setting for). Google's build also
+asked `clients2.google.com` for two extensions it adds itself, though the
+policy lets none be installed; `--disable-default-apps` ends that.
 
 ## 4. Build steps, for both systems together
 
