@@ -1032,5 +1032,24 @@ async fn a_reading_sends_only_reads() {
             View::of(browser, place).await.unwrap()
         }
     };
-    super::reads_tests::a_reading_sends_only_reads(&site, open).await;
+    let late = super::reads_tests::a_reading_sends_only_reads(&site, open).await;
+    assert!(late.is_empty(), "closing a reading let out {late:?}");
+}
+
+/// What keeps WebTransport in, which the reading rule does not: there is no
+/// device in the VM for it to leave by. On Linux it is the service's own
+/// network namespace.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_vm_has_no_device_but_its_own_loopback() {
+    let (at, _) = site().await;
+    let browser = Walls::new().open("devices", at).await.unwrap();
+    let listed = text_of(&browser, "file:///sys/class/net/").await;
+    let devices: Vec<&str> = listed
+        .lines()
+        .skip_while(|l| !l.contains("Date Modified"))
+        .skip(1)
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert_eq!(devices, ["lo/"], "{listed}");
 }

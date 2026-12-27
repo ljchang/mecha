@@ -67,10 +67,17 @@ impl Writer {
                         log.lock().unwrap().insert(name.to_string());
                     }
                     let (kind, body) = page(path, at.port());
+                    // Kept by the browser, all but what says it was asked:
+                    // a page out of its cache is held to the rule as well,
+                    // and a closing browser is the quicker to write.
+                    let keep = match path {
+                        "/said" => "no-store",
+                        _ => "max-age=3600",
+                    };
                     let _ = stream
                         .write_all(
                             format!(
-                                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nCache-Control: {keep}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                                 body.len()
                             )
                             .as_bytes(),
@@ -177,7 +184,12 @@ self.onfetch = (e) => e.respondWith(fetch(e.request));",
 }
 
 /// The whole of it. `open` opens the site, to be read or not, on one profile.
-pub(super) async fn a_reading_sends_only_reads<F>(site: &Writer, open: impl Fn(bool) -> F)
+/// Gives back what arrived while readings were being closed, of which there
+/// are a few, since whether a worker is quick enough is a race.
+pub(super) async fn a_reading_sends_only_reads<F>(
+    site: &Writer,
+    open: impl Fn(bool) -> F,
+) -> BTreeSet<String>
 where
     F: std::future::Future<Output = View>,
 {
@@ -198,22 +210,28 @@ where
     drop(view);
     site.came(&[]).await;
 
-    let view = open(true).await;
-    let came = site.came(&["home-ran", "frame-ran"]).await;
-    let ran: BTreeSet<String> = ["home-ran", "frame-ran"].map(String::from).into();
-    assert_eq!(came, ran, "only reads may arrive, and both pages ran");
-    // And each was stopped, not merely never made. The service worker made
-    // none: it did not run.
-    let refused = view.refused().unwrap();
-    for name in REQUESTS.iter().filter(|name| **name != "service") {
-        assert!(
-            refused
-                .iter()
-                .any(|r| r.method == "POST" && r.path == format!("/w/{name}")),
-            "{name}: {refused:?}"
-        );
+    let mut late = BTreeSet::new();
+    for _ in 0..4 {
+        let view = open(true).await;
+        let came = site.came(&["home-ran", "frame-ran"]).await;
+        let ran: BTreeSet<String> = ["home-ran", "frame-ran"].map(String::from).into();
+        assert_eq!(came, ran, "only reads may arrive, and both pages ran");
+        // And each was stopped, not merely never made. The service worker made
+        // none: it did not run.
+        let refused = view.refused().unwrap();
+        for name in REQUESTS.iter().filter(|name| **name != "service") {
+            assert!(
+                refused
+                    .iter()
+                    .any(|r| r.method == "POST" && r.path == format!("/w/{name}")),
+                "{name}: {refused:?}"
+            );
+        }
+        view.end().await.unwrap();
+        drop(view);
+        late.extend(site.came(&[]).await);
     }
-    view.end().await.unwrap();
+    late
 }
 
 /// A Chrome of this machine's, with no wall. Its own sandbox is off, since
@@ -261,6 +279,7 @@ async fn a_reading_in_a_bare_chrome() {
             View::over(cdp, place).await.unwrap()
         }
     };
+    // With no proxy to shut, a closing browser may still write.
     a_reading_sends_only_reads(&site, open).await;
 }
 

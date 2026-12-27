@@ -15,6 +15,8 @@
 //!   earlier session starts from the profile, where nothing holds what it
 //!   sends; one that is closed is started again. It is left waiting, and
 //!   pages are told to go round it, or they would wait for it too.
+//! - *The way out is shut before the browser is closed* (`View::end`).
+//!   Closing lets that worker go, and its write arrived in 4 of 8 closings.
 //! - *An event that was missed ends the reading.* Its request stays stopped,
 //!   which from here looks like a slow site.
 //!

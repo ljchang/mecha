@@ -702,7 +702,14 @@ impl View {
             .unwrap_or_else(|e| e.into_inner())
             .take();
         let ended = match browser {
-            Some(browser) => browser.end().await,
+            Some(browser) => {
+                // Closing lets go of the service worker that was kept from
+                // running, and it writes. So the way out is shut first.
+                if self.reads.is_some() {
+                    browser.proxy.shut();
+                }
+                browser.end().await
+            }
             None => Ok(()),
         };
         #[cfg(test)]
