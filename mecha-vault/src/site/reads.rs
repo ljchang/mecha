@@ -1,5 +1,7 @@
 //! What a browser opened to *read* a signed-in site may send: a `GET` or a
-//! `HEAD` to a listed host, and nothing else (docs/BROWSER-DESIGN.md §6).
+//! `HEAD`, and nothing else (docs/BROWSER-DESIGN.md §6). Which hosts it may
+//! reach is the proxy's (`view::Reach::policy`), but for the page itself. A
+//! `GET` that acts is not told from one that reads, and goes.
 //! Held on the request and not on the click, from every tab, frame and
 //! worker, and from before the first of them loads.
 //!
