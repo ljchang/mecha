@@ -390,6 +390,8 @@ async fn place_project<'a>(
     }
     let text = response.message.text();
     let answer = text.trim();
+    // "2." is how some templates end a sentence, and as good as "2".
+    let answer = answer.strip_suffix('.').unwrap_or(answer);
     Ok(answer
         .parse::<usize>()
         .ok()

@@ -9635,7 +9635,7 @@ mod tests {
             layout: "list".into(),
             status: "active".into(),
         });
-        let replies = ["none", "1 or 2", "1,2", "Lamp", "1.", "+1", "01", "0", "3"];
+        let replies = ["none", "1 or 2", "1,2", "Lamp", "1..", "+1", "01", "0", "3"];
         let script = ScriptedProvider {
             turns: Mutex::new(
                 replies
@@ -9644,7 +9644,7 @@ mod tests {
                     .chain([assistant(vec![Block::text("1")], StopReason::MaxTokens)])
                     // The same place twice is two projects. 2 then 1 is one.
                     .chain(
-                        ["2", "2", "2", "none", "2", "1"]
+                        ["2", "2", "2", "none", "2.", "1"]
                             .map(|s| assistant(vec![Block::text(s)], StopReason::EndTurn)),
                     )
                     .collect(),
