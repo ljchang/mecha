@@ -5,7 +5,9 @@
 //! directory `scripts/vault/build-disks-macos.sh` was given in
 //! `$MECHA_VAULT_DISKS`. On Linux, the installed service: `--features
 //! linux-site-tests`, as the user `mecha-vault`, whose socket it is. What is
-//! missing fails.
+//! missing fails. `$MECHA_SITE_SOCKET` names another socket, for a service
+//! with no unit around it: that is no wall, and shows only that the browser
+//! runs.
 //!
 //! They are unit tests because they serve pages on this machine's loopback,
 //! which takes the proxy's waiver, and that exists only under `cfg(test)`.
@@ -61,7 +63,9 @@ impl Walls {
     async fn wall(&self, id: &str) -> anyhow::Result<super::Wall> {
         // The service keeps its profiles, so each run brings its own names.
         let id = SiteId::parse(&format!("test-{id}-{}", std::process::id())).unwrap();
-        let stream = tokio::net::UnixStream::connect(super::linux::SOCKET).await?;
+        let at = std::env::var("MECHA_SITE_SOCKET");
+        let at = at.as_deref().unwrap_or(super::linux::SOCKET);
+        let stream = tokio::net::UnixStream::connect(at).await?;
         Ok(super::linux::wall(stream, &id))
     }
 }
