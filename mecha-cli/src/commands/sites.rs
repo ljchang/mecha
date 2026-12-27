@@ -1,6 +1,6 @@
 //! `mecha sites`: the web sites the owner set up on the vault's page
-//! (docs/SITE-SESSIONS-DESIGN.md). Signing in is all there is yet; no run
-//! can use one.
+//! (docs/SITE-SESSIONS-DESIGN.md). Signing in is all there is to do here by
+//! hand; a run reads one through `browse_site`, which signs in by itself.
 
 use crate::GlobalOpts;
 use anyhow::{bail, Result};

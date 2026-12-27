@@ -474,10 +474,11 @@ impl Tool for BrowserTool {
 pub(super) fn record_for(input: &Value, ctx: &ToolCtx) -> Option<Arc<Recorder>> {
     let session = ctx.browse_session.as_deref()?;
     let started = crate::work::mecha_home().and_then(|home| {
-        Recorder::start(
+        Recorder::start_on(
             &crate::browser::record::root_under(&home),
             session,
             ctx.call_id.as_deref(),
+            arg(input, "site"),
             arg(input, "task").unwrap_or_default(),
             chrono::Utc::now(),
         )

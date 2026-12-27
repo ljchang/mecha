@@ -260,6 +260,9 @@
         {:else if store === 'proposedjobs'}
           Accepting makes it a job, switched on: it runs on its schedule, reads only, and holds
           anything it would send in Drafts. Edit, pause or delete it in Tasks → Schedules.
+        {:else if store === 'browses' && reading.row.site}
+          Accepting opens {reading.row.site}, signed in as you, for exactly this task. It can read
+          your account and not change anything. The answer goes back to the chat that asked.
         {:else if store === 'browses'}
           Accepting sends exactly this task to a new browser, signed in nowhere. The websites it
           visits can see these words. The answer goes back to the chat that asked.

@@ -215,7 +215,7 @@ impl ToolFamily {
         }
         match tool {
             "shell" | "code" => Some(Self::Shell),
-            "web_search" | "web_open" | "http_fetch" | "browse" => Some(Self::Web),
+            "web_search" | "web_open" | "http_fetch" | "browse" | "browse_site" => Some(Self::Web),
             t if t.starts_with("fs_") => Some(Self::Files),
             t if t.starts_with("image_") || t.starts_with("video_") => Some(Self::Pictures),
             t if t.starts_with("kg_") => Some(Self::Graph),

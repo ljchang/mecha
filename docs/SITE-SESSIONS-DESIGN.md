@@ -231,6 +231,14 @@ have it and as V3 rules.
 | 4 | Emailed links and codes. Built after step 5 (SS5). | The same, for sites that email you | `VAULT-DESIGN.md` §9 step 3's |
 | 6 | Held writes. | mecha can act on a site, each write approved | `BROWSER-DESIGN.md` §10 step 5's |
 
+**Step 5, as built 2026-12-27.** Built: the reading at the vault, the
+driver, the exemption, `propose_browse` with a `site`, and the schedule
+checks. Not built: allowing a kind of `POST` read with the passkey, and
+watching a reading in the live view, since opening the live view stops the
+reading and gives the owner the site. Not run yet: a reading of a real
+signed-in site, and any of it inside the Linux unit, which is installed by
+the owner.
+
 **Where the owner is still needed**, so that it is said once: setting up a
 site, with a passkey; a CAPTCHA, a new-device check or a site that signs in
 only by its own passkey or through Google, in the live view; the first time

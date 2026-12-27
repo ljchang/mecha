@@ -3820,12 +3820,20 @@ pub fn register_proposed_browses(
     if agent.registry().get("browse").is_none() || !cfg.tools.registers(name) {
         return None;
     }
+    // The names `browse_site` was built with, so the two cannot disagree.
+    let sites = agent
+        .registry()
+        .get("browse_site")
+        .map(|t| t.input_schema()["properties"]["site"]["enum"].take())
+        .and_then(|names| serde_json::from_value(names).ok())
+        .unwrap_or_default();
     match mecha_core::browse_proposal::BrowseProposalStore::open_default() {
         Ok(store) => {
             agent.registry_mut().insert(Arc::new(
                 mecha_core::tool::propose_browse::ProposeBrowse::new(
                     Arc::new(store),
                     Arc::new(mecha_core::clock::SystemClock),
+                    sites,
                 ),
             ));
             None
@@ -4211,6 +4219,7 @@ pub fn surface_only_registry() -> Registry {
                 ),
             ),
             Arc::new(mecha_core::clock::SystemClock),
+            Vec::new(),
         ),
     ));
     r

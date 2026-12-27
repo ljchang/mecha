@@ -15258,6 +15258,7 @@ justification = "echo is off on this box"
                         "(never called)".into(),
                     )),
                     Arc::new(crate::clock::SystemClock),
+                    Vec::new(),
                 )));
             }
             let (mut agent, _) = agent_with_tools(
@@ -15832,6 +15833,62 @@ justification = "echo is off on this box"
         let also: Arc<dyn crate::tool::Tool> = Arc::new(PrivateTool);
         let (_, _, asked) = with_a_site(&tmp, Taint::default(), turns, Some(also)).await;
         assert_eq!(asked, ["read", "sign-in", "read", "read/end"], "it acted");
+    }
+
+    /// A job still out may bring private data into this conversation, and one
+    /// whose tool is gone may bring anything.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_site_is_refused_beside_a_job_that_may_bring_private_data() {
+        struct Out(&'static str);
+        impl crate::jobs::JobSink for Out {
+            fn submit(
+                &self,
+                _: &str,
+                _: &str,
+                _: Arc<crate::jobs::DeferredJob>,
+            ) -> std::result::Result<crate::jobs::Submitted, crate::jobs::Busy> {
+                Err(crate::jobs::Busy)
+            }
+            fn idle(&self) -> futures::future::BoxFuture<'static, ()> {
+                Box::pin(async {})
+            }
+            fn stops(&self) -> u64 {
+                0
+            }
+            fn pending_tools(&self) -> Vec<String> {
+                vec![self.0.into()]
+            }
+        }
+        for (tool, refused) in [("read_private", 1), ("gone", 1), ("fetch_page", 0)] {
+            let tmp = crate::testdir::TestDir::new("site");
+            let site = scripted_site(&tmp, vec![], None);
+            let (name, input) = site_call("acme");
+            let call = Block::ToolUse {
+                id: "a".into(),
+                name: name.into(),
+                input,
+            };
+            let turns = vec![
+                assistant(vec![call], StopReason::ToolUse),
+                assistant(vec![Block::text("done")], StopReason::EndTurn),
+            ];
+            let (mut agent, _) = agent_with_tools(
+                turns,
+                vec![
+                    Arc::new(site),
+                    Arc::new(PrivateTool),
+                    Arc::new(UntrustedTool),
+                ],
+                PermissionMode::Allow,
+            );
+            agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+            let mut cx = agent.context().as_ref().clone();
+            cx.jobs = Some(Arc::new(Out(tool)));
+            let mut convo = Conversation::user("what did I order");
+            let run = agent.run_in(&cx, &mut convo, None).await.unwrap();
+            assert_eq!(run.blocked_sends, refused, "{tool}");
+        }
     }
 
     /// A name that is not set up brings nothing back, so it costs nothing.

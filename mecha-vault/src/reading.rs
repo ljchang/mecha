@@ -311,3 +311,48 @@ impl Service {
 
 const TAKEN: &str = "the owner opened this site, and has it now";
 const ENDED: &str = "that reading is over";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// mecha says these again (`mecha-core/src/tool/browse_site.rs`), with no
+    /// crate edge to hold the two together. Its test has the same words.
+    #[test]
+    fn what_mecha_reads_and_asks_is_spelled_as_it_spells_it() {
+        let page = Read::Page {
+            turn: "t1".into(),
+            page: "p".into(),
+            refused: vec![Refused {
+                method: "POST".into(),
+                host: "acme.example".into(),
+                path: "/save".into(),
+            }],
+        };
+        let held = json!({ "method": "POST", "host": "acme.example", "path": "/save" });
+        for (read, said) in [
+            (
+                page,
+                json!({ "at": "page", "turn": "t1", "page": "p", "refused": [held] }),
+            ),
+            (Read::SignedOut, json!({ "at": "signed_out" })),
+            (
+                Read::Over { why: "w".into() },
+                json!({ "at": "over", "why": "w" }),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(read).unwrap(), said);
+        }
+        for step in [
+            json!({ "do": "read" }),
+            json!({ "do": "back" }),
+            json!({ "do": "open", "address": "https://acme.example/" }),
+            json!({ "do": "click", "reference": "e1" }),
+            json!({ "do": "type", "reference": "e2", "text": "shoes", "submit": false }),
+            json!({ "do": "choose", "reference": "e3", "option": "Two" }),
+        ] {
+            serde_json::from_value::<Step>(step).unwrap();
+        }
+    }
+}

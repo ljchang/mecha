@@ -126,9 +126,29 @@ async fn a_reading_says_what_was_stopped_once_and_ends_when_the_vault_does() {
 
 #[test]
 fn an_act_is_the_vaults_step_or_says_what_is_missing() {
-    let typed = json!({ "action": "type", "ref": "e2", "text": "shoes" });
-    let step = json!({ "do": "type", "reference": "e2", "text": "shoes", "submit": false });
-    assert_eq!(asked(&typed).unwrap(), step);
+    // The vault's test (`mecha-vault/src/reading.rs`) takes the same words.
+    for (call, step) in [
+        (json!({ "action": "read" }), json!({ "do": "read" })),
+        (json!({ "action": "back" }), json!({ "do": "back" })),
+        (
+            json!({ "action": "open", "address": "https://acme.example/" }),
+            json!({ "do": "open", "address": "https://acme.example/" }),
+        ),
+        (
+            json!({ "action": "click", "ref": "e1" }),
+            json!({ "do": "click", "reference": "e1" }),
+        ),
+        (
+            json!({ "action": "type", "ref": "e2", "text": "shoes" }),
+            json!({ "do": "type", "reference": "e2", "text": "shoes", "submit": false }),
+        ),
+        (
+            json!({ "action": "choose", "ref": "e3", "option": "Two" }),
+            json!({ "do": "choose", "reference": "e3", "option": "Two" }),
+        ),
+    ] {
+        assert_eq!(asked(&call).unwrap(), step);
+    }
     for not in [
         json!({}),
         json!({ "action": "delete" }),
