@@ -97,6 +97,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Get a weekly summary with your briefing.** Schedules that list open
+  asks now show what was finished, what is stuck and what mecha did in
+  the past seven days. Run `mecha tasks week` to see it now.
+
 - **mecha files a task when one active project clearly matches.**
   Tap the label to change or clear it. List items get a checklist
   offer on the card. `mecha tasks labels` shows how often you corrected

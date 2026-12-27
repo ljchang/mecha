@@ -1215,7 +1215,7 @@ lapsed group approvals; proposal age currently uses file modification time.
 The GTD board in the knowledge graph. `list` is the default subcommand.
 
 ```
-mecha tasks [list|add|read|sweep|labels|auto|lane|shape|set|source|work|stop|steer] [ARGS]
+mecha tasks [list|add|read|sweep|labels|week|auto|lane|shape|set|source|work|stop|steer] [ARGS]
 ```
 
 Reached through the MCP tool surface (`kg_task_list` / `kg_task_create` /
@@ -1234,6 +1234,7 @@ server says so instead of showing an empty board.
 | `read` | `[ID] [--recent] [--limit N] [--json]` | Read the names of open tasks without a reading, newest first. Skip generated mail names. The default limit is three. An ID selects one task. `--recent` restricts the selection to the last seven days. |
 | `sweep` | `[--dry-run]` | Move idle tasks to Someday, read names for shapes and projects and start at most one task. |
 | `labels` | | Count labels mecha applied, how many you changed or cleared, and the correction rate from the task log. A dash means no labels were applied. |
+| `week` | | Show what finished in the last seven days, what is stuck now and what mecha did. This leaves the next [weekly briefing](/docs/features/automation/triggers#add-open-asks-to-a-briefing) due. |
 | `auto` | `[<KIND> on\|off]` | List automatic starts and when you enabled them, or change one kind. |
 | `lane` | `<ID> yours\|mecha\|shared` | Choose `yours` or the default for this task. |
 | `shape` | `<ID> <SHAPE>` | Correct the reading and reset who takes the task. |
@@ -1693,7 +1694,7 @@ mecha trigger [list|add|show|edit|rm|enable|disable|pause|resume|next|run|tick|d
 | `add` | `--watching <TEXT>` | What the check watches. Requires `--program-file`. |
 | `add` | `--program-file <PATH>` | Read the check program from a file or `-` for stdin. Requires `--watching`. |
 | `add` | `--address <URL>` | One public https address for the check, up to 500 characters. The program receives the decoded body as `page` and extracted text as `page_text`. Requires `--program-file` and at least 15 minutes between checks. |
-| `add` | `--list-asks` | Add the count and up to ten [open asks](/docs/features/automation/triggers#add-open-asks-to-a-briefing) at delivery, even on a quiet day. Off by default. |
+| `add` | `--list-asks` | Add up to ten [open asks and a weekly summary](/docs/features/automation/triggers#add-open-asks-to-a-briefing) at delivery, even on a quiet day. Off by default. |
 | `add` | `--carry-last-answer` | Give each run the previous answer. With browsing on, name the tools to keep with `--tool` and leave out `browse`, or omit this flag. See [Browsing on a schedule](/docs/features/automation/triggers#browsing-on-a-schedule). |
 | `add` | `--disabled` | Create it switched off. |
 | `add` | `--force` | Overwrite an existing trigger of the same name. |

@@ -1,11 +1,14 @@
 //! The board belongs to the graph. The ask projection lives in core.
 use crate::GlobalOpts;
 use anyhow::Result;
+use chrono::{DateTime, Duration, Utc};
 use mecha_core::{
     asks::{self, Board, Listing, Source},
     feature,
     trigger::RunRecord,
+    week::{self, Runs},
 };
+use serde_json::Value;
 
 #[derive(clap::Args, Debug)]
 pub struct Args {
@@ -14,35 +17,84 @@ pub struct Args {
     pub json: bool,
 }
 
-pub(super) async fn read(current: Option<&RunRecord>) -> Result<Listing> {
-    let current = current.cloned();
-    let list =
-        tokio::task::spawn_blocking(move || Listing::read(asks::outbox_root(), current.as_ref()))
-            .await?;
-    if !list.needs_board() {
-        return Ok(list.ordered(Board::Unread));
-    }
+const READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+async fn board() -> Result<Option<Value>> {
     if mecha_core::config::Config::load_global()
         .is_ok_and(|cfg| !feature::switched_on(&cfg, feature::Feature::Tasks))
     {
-        return Ok(list.ordered(Board::Off));
+        return Ok(None);
     }
     let opts = GlobalOpts {
         global_config_only: true,
         ..Default::default()
     };
-    let board = tokio::time::timeout(
-        std::time::Duration::from_secs(15),
-        super::tasks::read_board(&opts),
+    Ok(Some(
+        tokio::time::timeout(READ_LIMIT, super::tasks::read_board(&opts)).await??,
+    ))
+}
+
+fn view(board: &Result<Option<Value>>) -> Board<'_> {
+    match board {
+        Ok(Some(b)) => Board::Read(b),
+        Ok(None) => Board::Off,
+        Err(_) => Board::Unread,
+    }
+}
+
+async fn summary(board: Board<'_>, runs: &Runs, now: DateTime<Utc>) -> Option<String> {
+    let log = if matches!(board, Board::Off) {
+        None
+    } else {
+        // A stalled graph must not hold the briefing or the trigger lock.
+        let mut cmd = tokio::process::Command::new(super::review::graph_bin());
+        cmd.args(["task-log", "--json"]).kill_on_drop(true);
+        tokio::time::timeout(READ_LIMIT, cmd.output())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .filter(|out| out.status.success())
+            .and_then(|out| serde_json::from_slice(&out.stdout).ok())
+    };
+    week::summary(board, log.as_ref(), runs, now - Duration::days(7), now)
+}
+
+pub(super) async fn week() -> Result<Option<String>> {
+    let now = Utc::now();
+    let runs = tokio::task::spawn_blocking(move || Runs::read(now, None)).await?;
+    Ok(summary(
+        view(&board().await),
+        &runs.expect("no receipt requested"),
+        now,
     )
-    .await
-    .ok()
-    .and_then(Result::ok);
-    Ok(list.ordered(board.as_ref().map_or(Board::Unread, Board::Read)))
+    .await)
+}
+
+/// The list and the week use the same board snapshot, including closed rows.
+pub(super) async fn read(
+    current: Option<(&RunRecord, &str)>,
+    now: DateTime<Utc>,
+) -> Result<(Listing, Option<String>)> {
+    let current = current.map(|(row, key)| (row.clone(), key.to_owned()));
+    let (list, runs) = tokio::task::spawn_blocking(move || {
+        let list = Listing::read(asks::outbox_root(), current.as_ref().map(|(row, _)| row));
+        let runs = current.and_then(|(row, week)| Runs::read(now, Some((&row.trigger, &week))));
+        (list, runs)
+    })
+    .await?;
+    if !list.needs_board() && runs.is_none() {
+        return Ok((list.ordered(Board::Unread), None));
+    }
+    let board = board().await;
+    let text = match runs {
+        Some(runs) => summary(view(&board), &runs, now).await,
+        None => None,
+    };
+    Ok((list.ordered(view(&board)), text))
 }
 
 pub async fn run(args: Args) -> Result<()> {
-    let list = read(None).await?;
+    let (list, _) = read(None, Utc::now()).await?;
     if args.json {
         println!("{}", serde_json::to_string_pretty(&list)?);
         return Ok(());
