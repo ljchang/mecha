@@ -1289,12 +1289,16 @@ async fn read_tasks(
         .truncate(false)
         .write(true)
         .open(home.join("capture.lock"))?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => return Ok(()),
+    let _lock = match lock.try_lock() {
+        Ok(()) => mecha_core::flock::Held::new(lock),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            eprintln!("Skipped reading tasks: another reading is under way.");
+            return Ok(());
+        }
         Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
-    }
+    };
     let Ok(_seat) = permits()?.take("tasks read")? else {
+        eprintln!("Skipped reading tasks: other background work holds the model.");
         return Ok(());
     };
     let prepared = match prepared {

@@ -7,7 +7,6 @@ use crate::{
     session::{ChatMemoryMarker, Record, SessionKind},
 };
 use std::{
-    fs::File,
     io::Read,
     os::{fd::AsRawFd, unix::fs::MetadataExt},
 };
@@ -288,7 +287,7 @@ struct ChatSeal {
 pub(super) struct LeaseBusy;
 
 pub(super) struct Lease {
-    file: File,
+    file: crate::flock::Held,
     path: PathBuf,
 }
 impl Lease {
@@ -313,7 +312,10 @@ impl Lease {
             unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
             LeaseBusy
         );
-        let result = Self { file, path };
+        let result = Self {
+            file: crate::flock::Held::new(file),
+            path,
+        };
         result.validate()?;
         Ok(result)
     }

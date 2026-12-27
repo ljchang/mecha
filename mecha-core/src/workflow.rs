@@ -971,7 +971,7 @@ impl WorkflowStore {
     }
     /// A task's interpreter child holds this across setup and execution.
     /// Even a restarted serve cannot overlap a surviving child.
-    pub fn lock_check(&self, id: &str) -> Result<Option<File>> {
+    pub fn lock_check(&self, id: &str) -> Result<Option<crate::flock::Held>> {
         use std::os::unix::fs::OpenOptionsExt;
         let lock = OpenOptions::new()
             .create(true)
@@ -980,7 +980,7 @@ impl WorkflowStore {
             .mode(0o600)
             .open(self.path(id)?.with_extension("check-lock"))?;
         match lock.try_lock() {
-            Ok(()) => Ok(Some(lock)),
+            Ok(()) => Ok(Some(crate::flock::Held::new(lock))),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
         }

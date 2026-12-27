@@ -1023,7 +1023,7 @@ pub struct OutboxStore {
 
 /// Holds the store's writer lock for as long as it lives.
 pub struct OutboxLock {
-    _file: std::fs::File,
+    _file: crate::flock::Held,
 }
 
 impl OutboxStore {
@@ -1891,7 +1891,9 @@ impl OutboxStore {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
             return Err(std::io::Error::last_os_error()).context("locking the outbox");
         }
-        Ok(OutboxLock { _file: file })
+        Ok(OutboxLock {
+            _file: crate::flock::Held::new(file),
+        })
     }
 
     /// The same lock, or `None` at once if another process holds it. For
@@ -1915,7 +1917,9 @@ impl OutboxStore {
                 Err(err).context("locking the outbox")
             };
         }
-        Ok(Some(OutboxLock { _file: file }))
+        Ok(Some(OutboxLock {
+            _file: crate::flock::Held::new(file),
+        }))
     }
 }
 
@@ -3295,6 +3299,8 @@ mod tests {
         let root = scratch("try-lock");
         let store = OutboxStore::open(&root).unwrap();
         let held = store.lock().unwrap();
+        // What a program being started holds until it runs.
+        let _copy = held._file.try_clone().unwrap();
         assert!(
             store.try_lock().unwrap().is_none(),
             "held elsewhere: at once, none"
