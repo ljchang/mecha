@@ -3,9 +3,13 @@
 //! forgetting the earlier session cannot erase the later one's work.
 use super::SessionMemory;
 use crate::memory::{Capture, SourceKey, HIDDEN_FROM_RECALL};
+use crate::memory_home;
 use crate::session::{Marks, Session};
-use crate::work_notes::{Kept, Pass};
+use crate::work_notes::{Kept, Note, Pass};
 use anyhow::{ensure, Result};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 fn connector() -> String {
     format!("{HIDDEN_FROM_RECALL}work-notes-v1")
@@ -92,6 +96,76 @@ impl SessionMemory {
     }
 }
 
+/// What the current notes were read from. Every commit writes the one
+/// database file, whose journal exists only while a write is under way or
+/// was cut short. The owner's marks withdraw notes with no write to it.
+type Stamp = Vec<Option<(u64, u64, u64, i64, i64, i64, i64)>>;
+
+fn stamp(home: &Path) -> Option<Stamp> {
+    let db = memory_home::db(home);
+    let mut journal = db.clone().into_os_string();
+    journal.push("-journal");
+    if Path::new(&journal).try_exists().ok()? {
+        return None;
+    }
+    [
+        db,
+        memory_home::key_file(home),
+        memory_home::authority(home).join("identity"),
+        Marks::ledger(&Session::default_dir().ok()?),
+    ]
+    .iter()
+    .map(|path| match std::fs::symlink_metadata(path) {
+        Ok(m) => Some(Some((
+            m.dev(),
+            m.ino(),
+            m.size(),
+            m.mtime(),
+            m.mtime_nsec(),
+            m.ctime(),
+            m.ctime_nsec(),
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+    })
+    .collect()
+}
+
+/// The current notes for a host that searches many times a turn. Opening
+/// and scanning the store took 0.65 s on the owner's home (2026-12-27) and
+/// one turn can make five searches. A read is used again only while every
+/// file it came from is untouched, so forgetting, a mark and a replacement
+/// still reach the next search. A failed read is never kept.
+pub fn current_notes(home: PathBuf) -> impl Fn() -> Result<Vec<Note>> + Send + Sync {
+    let from = home.clone();
+    while_untouched(home, move || {
+        let memory = SessionMemory::open_for_recovery(&memory_home::request(&from)?)?;
+        Ok(memory.notes_kept()?.current())
+    })
+}
+
+fn while_untouched(
+    home: PathBuf,
+    read: impl Fn() -> Result<Vec<Note>> + Send + Sync,
+) -> impl Fn() -> Result<Vec<Note>> + Send + Sync {
+    let last: Mutex<Option<(Stamp, Vec<Note>)>> = Mutex::new(None);
+    move || {
+        // Taken before the read: a write during it leaves an older stamp
+        // behind, and the next search reads again.
+        let now = stamp(&home);
+        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+        if let (Some(now), Some((then, notes))) = (&now, &*last) {
+            if now == then {
+                return Ok(notes.clone());
+            }
+        }
+        *last = None;
+        let notes = read()?;
+        *last = now.map(|now| (now, notes.clone()));
+        Ok(notes)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +204,66 @@ mod tests {
         assert!(memory.retain_notes(&pass).is_err());
         assert!(memory.notes_kept()?.passes.is_empty());
         Ok(())
+    }
+
+    /// Reuse is counted, or a reader that opened the store every time would
+    /// pass; and each way a note can go must bring the next read.
+    #[test]
+    fn current_notes_are_read_again_only_when_something_changed() -> Result<()> {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let guard = crate::work::tests::HomeGuard::new();
+        let home = guard.dir().to_path_buf();
+        let request = memory_home::initialize(&home)?;
+        let memory = SessionMemory::open_for_recovery(&request)?;
+        memory.retain_notes(&read("early", &Kept::default(), None))?;
+        let reads = std::sync::Arc::new(AtomicUsize::new(0));
+        let (count, fail) = (reads.clone(), std::sync::Arc::new(AtomicUsize::new(0)));
+        let failing = fail.clone();
+        let notes = while_untouched(home.clone(), move || {
+            count.fetch_add(1, SeqCst);
+            ensure!(failing.load(SeqCst) == 0, "unreadable");
+            let memory = SessionMemory::open_for_recovery(&request)?;
+            Ok(memory.notes_kept()?.current())
+        });
+        let ask = |entries: usize, so_far: usize| -> Result<()> {
+            let found: usize = notes()?.iter().map(|n| n.entries.len()).sum();
+            assert_eq!((found, reads.load(SeqCst)), (entries, so_far));
+            Ok(())
+        };
+        ask(1, 1)?;
+        ask(1, 1)?;
+        let sessions = Session::default_dir()?;
+        for (action, entries, so_far) in
+            [(MarkAction::Experiment, 0, 2), (MarkAction::Unmark, 1, 3)]
+        {
+            Marks::append(
+                &sessions,
+                &Mark {
+                    session_id: "early".into(),
+                    action,
+                    at: Utc::now(),
+                    reason: None,
+                },
+            )?;
+            ask(entries, so_far)?;
+            ask(entries, so_far)?;
+        }
+        memory.retain_notes(&read("later", &Kept::default(), None))?;
+        ask(2, 4)?;
+        memory.forget_session("early")?;
+        ask(1, 5)?;
+        ask(1, 5)?;
+        // A write under way, or one cut short, is never answered from memory.
+        let mut journal = memory_home::db(&home).into_os_string();
+        journal.push("-journal");
+        fail.store(1, SeqCst);
+        std::fs::write(&journal, "")?;
+        assert!(notes().is_err());
+        std::fs::remove_file(&journal)?;
+        // And a failed read is not kept, nor the read before it.
+        assert!(notes().is_err());
+        fail.store(0, SeqCst);
+        ask(1, 8)
     }
 
     #[test]
