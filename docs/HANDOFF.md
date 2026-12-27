@@ -42,26 +42,50 @@ start after 03:15 UTC; not checked since). Open work:
 - **No uncensored build of the model is in the catalog.** The owner chose
   to wait for a better one; look again around 2026-12-22.
 
-**Autopilot and the work manager (2026-12-18).** Steps 1 to 5 of
-`AUTOPILOT-DESIGN.md` §8 are merged (#1160, then #1161 and #1164),
-and so are the retry of a scheduled run (#1170) and the removal of
-run ratings (#1171). All of it is
-installed at `d07edb08a` on 2026-12-20, with the graph at schema 33
-(mecha-graph #49; at schema 34, #50, when read on 2026-12-21): the Autopilot page, the
-To do board and card, a task's notes and "now" mark, the bell's
-knowledge of who started a run, and a conclusion read from call rows.
-HISTORY has the entry. `WORK-MANAGER-DESIGN.md` §13 is the one build
-order for both designs from here. Open work:
-- **The writes from the web are unproven on real tasks.** Setting
-  notes, the "now" mark and the working status was exercised on a
-  scratch schema-33 graph only. The bell, the page and the board were
-  seen in a browser on the live server, read-only.
-- **Installed at `f55288728` on 2026-12-23 (17:34 UTC), built with
-  `memory-prototype`; the web bundle is a build of the same commit.**
-  Everything below is in it unless it says otherwise. The Autopilot,
-  Results and question pages have not been walked in a browser against
-  an install, and the second machine still runs an older scheduler,
-  which ignores a pause set here.
+**Autopilot and the work manager (2026-12-27).** Steps 1 to 9 of
+`WORK-MANAGER-DESIGN.md` §13, the one build order for it and
+`AUTOPILOT-DESIGN.md`, are merged and installed, the last of them (#1275,
+#1277) in `9278ca410` on 2026-12-27, built with `memory-prototype`, with
+mecha-graph at schema 37. One part of step 9 is missing: a schedule
+cannot belong to a project. HISTORY has the entry. Everything below is in
+that build unless it says otherwise (*Environment as left* has what is on
+the machine). Since #1267 the
+Autopilot and Review pages are views of one Tasks page (List, Activity,
+Schedules); where this file says Autopilot or the Jobs tab, read Tasks.
+Open work:
+- **The newest parts have met no real use.** Not seen as of 2026-12-27: a
+  scheduled briefing with the weekly summary in it (the first is due at
+  07:00 New York time on 2026-12-28), a label on a real task (the board has
+  no active project), and a start mecha made by itself (all three kinds are
+  off in `tasks auto`). The Someday move did run, on six real tasks.
+- **The "now" mark and the working status set from the web have not been
+  read back on a real task.** They were tried on a scratch graph. Notes have
+  been: #1266 came from a real task whose notes did not reach its run.
+- **Smaller gaps, to be ordered by what real use shows:** offers for the
+  shapes that have none; a mail job that ends in a report or a decision has
+  no completion record; a run card does not show the live turn and tool; a
+  run's question shows no harness-sourced pick or evidence
+  (`AUTOPILOT-DESIGN.md` §5.1).
+- **Later, by ruling:** the dashboard (W28), discovery and the holding reply.
+- **Automatic starts** (#1273, `tasks/auto.rs`): a failed attempt sets the
+  lane to Yours, so the card's Start is gone until the task is shared
+  again; a refused `begin` leaves an interrupted workflow record;
+  `AutoStarts.svelte` names the three kinds itself, so a fourth needs an
+  edit there.
+- **Labels** (#1275, `capture::read_project`, `tasks/labels.rs`): one
+  malformed project from the graph stops all labelling; on a graph without
+  `last_activity_at` the check for an edit made during the reading says
+  nothing; the Tasks page reads the whole task log on each poll (about 5 ms
+  at 84 lines).
+- **Never pruned:** `~/.mecha/task-attempts` and `~/.mecha/task-labels`,
+  one small file a task.
+- **The second machine still ran an older scheduler when last read
+  (2026-12-23)**, which ignores a pause set here.
+- **Tests that fail now and then with "Text file busy"**, in code this work
+  did not touch:
+  `code_interpreter::a_worker_killed_under_a_program_ends_it_as_a_backstop`,
+  `launch_reports_bounded_startup_stderr_before_and_after_hello` in
+  `browser::chrome`, and two in `imagegen`.
 - **A task can wait, and a schedule can run only on a change**
   (#1213, #1214, #1216, #1218, #1223, #1224, #1226, #1230, #1231,
   #1233, #1236, #1238;
@@ -93,24 +117,14 @@ order for both designs from here. Open work:
     recorded step checks did not begin with a command.
   - **Recall handed a waiting task an unrelated record**: a delivery
     has no floor on relevance.
-- **A capture is read, and a look-up is offered** (#1178,
-  `capture::read_shape`, `lane_of`, `offer`). `mecha tasks read` reads the
-  name of an open, unread task into a closed shape, and the
-  scheduler's sweep every fifth minute (`CAPTURE_SWEEP_MINUTES`) does
-  the same for tasks made in the last seven days (`--recent`); the
-  graph keeps the shape and the lane and logs each
-  change. Checked on the install: one real reading on the local model
-  saved `reach-someone` and `yours`, and the board showed the lane on
-  that card. Not checked: a look-up's offer and Start in a browser,
-  and the sweep itself, because no open task on the live board is
-  under seven days old. The capture markers for mine and yours are
-  buttons on the card only, by the owner's ruling of 2026-12-20. Open
-  in it: a shape or lane cannot go back to unread; a graph that takes
+- **A capture is read, and a look-up is offered** (#1178, #1271,
+  `capture::read_shape`, `lane_of`, `offer`). `mecha tasks sweep`, every
+  fifth minute (`CAPTURE_SWEEP_MINUTES`), reads unread names of any age, or
+  only the last week's when the Someday move failed. Still not seen in a
+  browser: a look-up's offer and its Start.
+  Open in it: a shape or lane cannot go back to unread; a graph that takes
   the fields and drops them fails every sweep with no trace, and the
-  doctor does not say so (it has no local record to compare, so it
-  would take a call to the graph server or a saved marker). `mecha
-  tasks read` with an id it cannot find now names the id and exits
-  non-zero (#1192).
+  doctor does not say so.
 - **A task made from mail is named from typed fields** (#1181,
   `capture::mail_task_name`, `is_harness_mail_name`, `mail_shape`).
   `mecha mail task` names the task from the sender's address, the day
@@ -154,9 +168,10 @@ order for both designs from here. Open work:
   refuses to stage it. A task to gather and draft is shared and
   carries an offer, and its run is told to propose a plan first and
   to send nothing. A run's `todo` steps are also stored in memory
-  since #1201 (the shared step list, below). Not
-  checked: any real run proposing a plan, and the plan on the card in
-  a browser, because no such task is on the live board. Open in it:
+  since #1201 (the shared step list, below). One
+  real run had proposed a plan by 2026-12-27; its cut-off question is what
+  #1243 fixed, and #1266 has each question answered beside the approval.
+  Open in it:
   no task-log event for a plan proposed, approved or edited, or for a
   step's change; a plan row under Needs you shows the count sentence
   and a button only, and its words are on the card alone.
@@ -174,9 +189,10 @@ order for both designs from here. Open work:
   approved). A task does not recall its own session
   (`exclude_session` on the source guard). The transcript is written
   as before: the owner's ruling of 2026-12-21 is that chat and task
-  transcripts stay, and memory is an addition. **Not checked: any
-  real task run against the live store**; test sessions are not
-  recorded, so the first proof is the owner's next task. Open in it:
+  transcripts stay, and memory is an addition. **Not
+  read back from the live store**: six real task sessions have run since
+  (2026-12-27, counted from the workflow records), and nobody has checked
+  what was recorded of them. Open in it:
   a task session that ran before the install prints one line on each
   later run and is never recorded; an answer over the passage limit
   reaches the run and is not recorded; a run that errors with no
@@ -225,9 +241,9 @@ order for both designs from here. Open work:
   behind the same warning and button as before, on the list's own
   taint (`planGate`). The transcript is written as before. Open in
   it:
-  - **It has not been checked against the live store.** It is
-    installed, and storing, pick-up and the card are still to be
-    exercised on a real task and read back.
+  - **It has not been checked against the live store.** Four
+    real task transcripts hold a `todo` call since (2026-12-27), and
+    nobody has read back what was stored, picked up or drawn.
     Once a real chat turn has recorded cleanly, delete the copy at
     `~/.mecha/memory-backup-before-planning-20261221`.
   - **The 500 ms bound on a stored read is untested on real
@@ -257,16 +273,6 @@ order for both designs from here. Open work:
   name). Open in it: "All runs", paging back through the whole
   run log. The page reads one bounded feed (`TASK_ROWS` in
   `serve/background.rs`), so it needs a server addition.
-- **The Jobs sub-tab is in Autopilot** (#1199, installed).
-  Autopilot has Runs, Schedules (with the system timers,
-  `SystemTimers.svelte`) and Follow-ups (`Workflows.svelte`), and the
-  old hashes land there (`movedRoute` in `web/src/lib/work-tabs.js`).
-  Where this file says the Jobs tab or Tasks → Jobs, read Autopilot →
-  Schedules. Not seen in a browser.
-- **Unbuilt in §8 and §13:** the live turn and tool on a
-  run card; a
-  harness-sourced pick for a run's question and offers for the
-  remaining shapes. See the build order in `WORK-MANAGER-DESIGN.md` §13.
 - **D2 and D3 of `AUTOPILOT-DESIGN.md` §9 are settled and installed.**
   D2 ended as no rating at all: the owner changed the ruling on
   2026-12-19, so no surface asks for a verdict and reading a result is
@@ -276,7 +282,7 @@ order for both designs from here. Open work:
   a scratch home against an unreachable model, and no real schedule has
   failed that way yet. In `WORK-MANAGER-DESIGN.md` §12, W7 asks
   for nothing to be built, and W6 puts the holding reply after the
-  Reply owed lane (§13) has been used, so it is owed then. D10 to D12
+  Reply owed lane has been used; the lane is installed (#1245). D10 to D12
   were ruled on 2026-12-20 and are built (a failed manual run rings, a
   parked question can be dismissed, a run that read outside content
   never goes quiet). No decision in `AUTOPILOT-DESIGN.md` is open. W16
@@ -3228,7 +3234,16 @@ binary is absent |
 
 ## Environment as left
 
-**2026-12-23, what is installed:** `mecha --version` reads `mecha 0.1.25
+**2026-12-27, what is installed:** `mecha --version` reads `mecha 0.1.25
+(git e6ef87d9a)`, installed that afternoon (UTC) with `--features
+memory-prototype`, minutes after `9278ca410`. The web bundle was built at
+`9278ca410` and no web file differs between the two; it was read through
+the 8443 door. `mecha-slack`, `mecha-triggers`, `mecha-drain` and
+`mecha-serve` were restarted. `deployed-local` is stale and names an
+older commit. The mail programs were not reinstalled or checked. This
+replaces the `mecha`, web and service lines below.
+
+**2026-12-23, what was installed then:** `mecha --version` read `mecha 0.1.25
 (git f55288728)`, installed at 17:34Z with `--features memory-prototype`;
 `mecha-mail` and its siblings were installed with it, `deployed-local`
 names the same commit, and the web bundle is a build of it, read through

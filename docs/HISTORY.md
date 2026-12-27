@@ -40,12 +40,57 @@ own task notes to a run, which is a different store.
 - The earlier question of whether passage recall ever reached a real chat
   was settled by the measurements in `WORK-NOTES-DESIGN.md` §1.
 
-### Automatic task starts (2026-12-27)
+### The work manager, steps 7 to 9: asks, replies that wait on work, and projects (2026-12-23 to 12-27)
 
-The owner's per-kind choices in Schedules and `tasks auto` now feed
-`auto::start_one` at the end of the sweep. The task card and Activity name
-the starter. `StartedBy::puts_back` returns an unsuccessful manager attempt
-to Yours unless the owner edited the task. Only NeedsYou rings.
+Nineteen changes, all installed by `9278ca410` on 2026-12-27, with
+mecha-graph going from schema 34 to 37. `WORK-MANAGER-DESIGN.md` §8, §9 and
+§13 have the design and what each step built.
+
+**One list of what waits on the owner** (#1246, #1247; `mecha_core::asks`).
+It is read from the stores that can settle each thing and keeps no ledger.
+A quiet answer from a schedule does not hide it, and two pages polling at
+once share one board read.
+A schedule with `list_asks` ends its delivery with it.
+
+**A reply that waits on work** (#1245, #1251). A thread moves to
+`reply_owed` with one task, and comes back when a reply is staged, the work
+is marked done or its date passes. **Plan this** (#1248, #1252) opens the
+mail to be sent, with its blanks marked, beside a conversation. **Start**
+(#1253, #1255) runs the agreed brief and sends up to twelve reviewed
+requests, each with its own answer; release of the reply stays the owner's.
+
+**Projects and one page** (#1260, #1267). Tasks groups work by the owner's
+projects, and holds List, Activity and Schedules. Autopilot and Review left
+the bar.
+
+**What real tasks showed** (#1243, #1265, #1266, #1268, #1270). A plan's
+question was cut mid-word by a length limit in the tool's schema, which
+llama.cpp compiles into its grammar; the call parsed, so nothing knew. No
+tool's input schema has `maxLength` now; a code-mode pass that asks for
+`str[n]` still does (`code_shape.rs`), since the program names the length. A task's notes never reached its run. A
+wait was set five hours late from a clock with no zone. A 15-second refresh
+threw away a reason being typed. A reject no longer needs a reason. mecha can now
+fix a document it made itself and has not shared (`docs_revise`, #1265).
+
+**What mecha now does without being asked** (`tasks sweep`, every fifth
+minute). Tasks idle for sixty days go to Someday, before any name is read,
+because saving a reading counts as activity and would start the sixty days
+again (#1271). One task of a kind the owner turned on is started
+(`auto::start_one`, #1273); `StartedBy::puts_back` returns an unsuccessful
+attempt to Yours unless the owner edited the task, and only NeedsYou rings.
+A task that clearly belongs to one project is filed there, never asked
+about, and a label the owner removed does not come back (#1275). Once a
+week the briefing says what finished, what is stuck and what mecha did,
+from logs and with no model (#1277, `week.rs`).
+
+- **With one project to choose from, the model answered "none" about one
+  time in five.** Temperature 0 settled it, and is sent only to a local
+  provider whose reply a schema holds: free-form text at 0 can repeat. On
+  made-up names afterwards, 42 of 42 clear ones were filed, 7 of 90 vague
+  ones, and none in the wrong project.
+- **The first weekly summary could have repeated daily.** A list cut short,
+  a pruned transcript or a graph that never answers each read as "not whole
+  yet". The receipt now allows one more try and then spends the week.
 
 ### Waits: a task that stops until something happens, and a schedule that runs only on a change (2026-12-22 to 12-23)
 
@@ -16724,6 +16769,15 @@ clear. Resolve a foreign store through a helper that copies the owner's rule
 owner's variable. Test harnesses must isolate `HOME` too, not only
 `MECHA_HOME`, or the fallback lands on the developer's real store (#428,
 #432).
+
+### A test guard that cleans up after its lock is released breaks somebody else's test
+
+A stand-in graph program cleared `MECHA_GRAPH_BIN` when it was dropped, and
+in one test it outlived the guard that held the environment lock. Another
+test had set the variable by then and failed with "mecha-graph not found",
+in the slow suite only, on a branch that had not touched it (#1275). Restore
+shared state from the guard that owns the lock (`STORE_OVERRIDES` in
+`testenv.rs`), never from a value that can live longer.
 
 ### A lock that is only closed is still held by whatever is being started
 
