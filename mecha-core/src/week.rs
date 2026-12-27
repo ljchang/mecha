@@ -214,6 +214,13 @@ fn activity(log: &Value, since: Time, now: Time) -> Option<Activity<'_>> {
     Some(a)
 }
 
+pub struct Summary {
+    pub text: String,
+    /// The board and its log were both read. Otherwise it is worth sending
+    /// and the week is still owed.
+    pub whole: bool,
+}
+
 /// What finished in the window, what is stuck now and what mecha did.
 pub fn summary(
     board: Board,
@@ -221,7 +228,7 @@ pub fn summary(
     runs: &Runs,
     since: Time,
     now: Time,
-) -> Option<String> {
+) -> Option<Summary> {
     let mut gaps = runs.gaps.clone();
     let window = since..=now;
     let Activity {
@@ -368,6 +375,7 @@ pub fn summary(
         };
         lines.push(format!("{heading}{}", acts.join(" · ")));
     }
+    let whole = !gaps.contains("task board") && !gaps.contains("task log");
     for gap in gaps {
         lines.push(format!(
             "The {gap} could not be read, so this may be incomplete."
@@ -386,7 +394,10 @@ pub fn summary(
     if lines.is_empty() {
         return None;
     }
-    Some(format!("Past 7 days\n{}", lines.join("\n")))
+    Some(Summary {
+        text: format!("Past 7 days\n{}", lines.join("\n")),
+        whole,
+    })
 }
 
 #[cfg(test)]
@@ -406,6 +417,7 @@ mod tests {
             at(1),
             at(8),
         )
+        .map(|s| s.text)
     }
 
     #[test]
@@ -415,6 +427,31 @@ mod tests {
             assert_eq!(
                 show(json!([]), bad, Runs::default()).unwrap(),
                 "Past 7 days\nThe task log could not be read, so this may be incomplete."
+            );
+        }
+    }
+
+    #[test]
+    fn a_board_or_log_left_unread_leaves_the_week_owed() {
+        let runs = || Runs {
+            rows: vec![Run {
+                task: None,
+                by: StartedBy::Schedule,
+                at: at(2),
+                end: Conclusion::Done,
+            }],
+            gaps: BTreeSet::from(["run record"]),
+        };
+        let (board, log) = (json!({"items":[]}), json!([]));
+        for (board, log, whole) in [
+            (Board::Read(&board), Some(&log), true),
+            (Board::Read(&board), None, false),
+            (Board::Unread, Some(&log), false),
+            (Board::Off, None, true),
+        ] {
+            assert_eq!(
+                summary(board, log, &runs(), at(1), at(8)).unwrap().whole,
+                whole
             );
         }
     }

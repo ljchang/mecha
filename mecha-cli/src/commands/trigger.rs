@@ -1573,8 +1573,8 @@ async fn delivery(
                         record.summary = "Weekly summary".into();
                     }
                 }
-                carried = week.as_ref().map(|_| key);
-                let footer = [asks, week]
+                carried = week.as_ref().filter(|w| w.whole).map(|_| key);
+                let footer = [asks, week.map(|w| w.text)]
                     .into_iter()
                     .flatten()
                     .collect::<Vec<_>>()
@@ -3223,6 +3223,12 @@ cat "$MECHA_HOME/events""#,
             .await?
             .unwrap()
             .contains("task log could not be read"));
+        let mut partial = morning();
+        partial.list_asks = true;
+        let mut row = RunRecord::started("morning", Some(now), false);
+        let text = delivery(&partial, &mut row, Some("Rain".into()), now).await;
+        assert!(text.unwrap().contains("task log could not be read"));
+        assert!(row.week_of.is_none(), "still owed");
         fs::write(
             home.dir.join("events"),
             serde_json::json!([

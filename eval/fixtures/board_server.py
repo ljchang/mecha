@@ -236,6 +236,7 @@ def _task_json(t, today_str):
         "unreadable_when": t.get("unreadable_when"),
         "session": t.get("session"),
         "completed_at": t.get("completed_at"),
+        "last_activity_at": t.get("last_activity_at"),
         "captured_from": t.get("captured_from"),
         "overdue": overdue,
     }

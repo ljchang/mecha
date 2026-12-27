@@ -570,8 +570,8 @@ any more. For example, a reminder might read
 Once a week the same switch adds a short summary after the asks.
 Each schedule uses its own time zone. The week starts on Monday.
 If the first delivery is on Wednesday, you get the seven days up to
-Wednesday. A manual delivery counts too. A failed delivery leaves
-the summary due. Run `mecha tasks week` to see it now without changing
+Wednesday. A manual delivery counts too. A failed delivery, or
+one that could not read your tasks, leaves the summary due. Run `mecha tasks week` to see it now without changing
 the schedule.
 
 - **Finished** counts tasks moved to done in that time that are still done.

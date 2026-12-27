@@ -6,7 +6,7 @@ use mecha_core::{
     asks::{self, Board, Listing, Source},
     feature,
     trigger::RunRecord,
-    week::{self, Runs},
+    week::{self, Runs, Summary},
 };
 use serde_json::Value;
 
@@ -42,7 +42,7 @@ fn view(board: &Result<Option<Value>>) -> Board<'_> {
     }
 }
 
-async fn summary(board: Board<'_>, runs: &Runs, now: DateTime<Utc>) -> Option<String> {
+async fn summary(board: Board<'_>, runs: &Runs, now: DateTime<Utc>) -> Option<Summary> {
     let log = if matches!(board, Board::Off) {
         None
     } else {
@@ -62,19 +62,18 @@ async fn summary(board: Board<'_>, runs: &Runs, now: DateTime<Utc>) -> Option<St
 pub(super) async fn week() -> Result<Option<String>> {
     let now = Utc::now();
     let runs = tokio::task::spawn_blocking(move || Runs::read(now, None)).await?;
-    Ok(summary(
-        view(&board().await),
-        &runs.expect("no receipt requested"),
-        now,
+    Ok(
+        summary(view(&board().await), &runs.unwrap_or_default(), now)
+            .await
+            .map(|s| s.text),
     )
-    .await)
 }
 
 /// The list and the week use the same board snapshot, including closed rows.
 pub(super) async fn read(
     current: Option<(&RunRecord, &str)>,
     now: DateTime<Utc>,
-) -> Result<(Listing, Option<String>)> {
+) -> Result<(Listing, Option<Summary>)> {
     let current = current.map(|(row, key)| (row.clone(), key.to_owned()));
     let (list, runs) = tokio::task::spawn_blocking(move || {
         let list = Listing::read(asks::outbox_root(), current.as_ref().map(|(row, _)| row));

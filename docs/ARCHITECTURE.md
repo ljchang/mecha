@@ -11239,7 +11239,8 @@ conclusion still governs the bell.
 `list_asks` also checks `RunRecord::week_of` against the ISO week year
 and week in the schedule's zone at delivery. A catch-up slot can belong
 to last week. Only a successful delivery carrying the section gets the
-mark. With no notify command, Results is the delivery. A crash after
+mark, and only when the board and its log were both read: a graph slow to
+start on Monday leaves the week owed. With no notify command, Results is the delivery. A crash after
 notify but before the ledger append can repeat it. Keep the text after
 the asks in `ask_briefing`. On a quiet day only a fixed heading or the
 ask count enters `summary`. Carry and distillation read the transcript.
