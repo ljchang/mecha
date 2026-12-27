@@ -219,11 +219,11 @@ mod tests {
     #[test]
     fn a_finished_writer_lets_the_next_start_while_a_copy_of_its_descriptor_lives() -> Result<()> {
         let home = crate::work::tests::HomeGuard::new();
-        let first = WriterLock::take(&home.dir())?;
+        let first = WriterLock::take(home.dir())?;
         let _copy = first.0.try_clone()?;
-        assert!(WriterLock::take(&home.dir()).is_err());
+        assert!(WriterLock::take(home.dir()).is_err());
         drop(first);
-        WriterLock::take(&home.dir())?;
+        WriterLock::take(home.dir())?;
         Ok(())
     }
 
