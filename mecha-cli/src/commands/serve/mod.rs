@@ -567,10 +567,23 @@ pub(crate) fn child_cwd() -> Option<std::path::PathBuf> {
     Some(dir)
 }
 
-/// Both the web capture and the clock start a short-lived, best-effort
-/// reader. Keep the clock out of a possibly project-configured directory.
+/// The web capture starts a short-lived, best-effort reader, and the clock
+/// the sweep that includes one. Keep the clock out of a possibly project-configured directory.
 pub(super) fn read_capture(target: &str) {
-    let argv = ["tasks".into(), "read".into(), target.into()];
+    start_tasks("read", target.into());
+}
+
+/// The clock's half: idle tasks to Someday, then the reader.
+pub(super) fn sweep_tasks() {
+    start_tasks("sweep", None);
+}
+
+fn start_tasks(verb: &str, target: Option<&str>) {
+    let argv: Vec<String> = ["tasks", verb]
+        .into_iter()
+        .chain(target)
+        .map(Into::into)
+        .collect();
     if let Err(error) = mail::spawn_detached_child(&argv) {
         tracing::warn!(%error, "Could not start the task reader.");
     }

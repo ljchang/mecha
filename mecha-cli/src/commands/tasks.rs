@@ -88,11 +88,20 @@ pub enum Cmd {
         /// Only read tasks created in the last seven days.
         #[arg(long)]
         recent: bool,
-        /// Read at most this many tasks, oldest first.
+        /// Read at most this many tasks, newest first.
         #[arg(long, default_value_t = 3)]
         limit: usize,
         #[arg(long)]
         json: bool,
+    },
+    /// Move idle tasks to Someday, then read a few unread names.
+    ///
+    /// The scheduler does this every five minutes. A task is idle after 60
+    /// days with no activity and no date ahead.
+    Sweep {
+        /// Show which tasks would move. Change nothing and read nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Choose who should take this task.
     Lane {
@@ -321,7 +330,8 @@ pub async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
             recent,
             limit,
             json,
-        } => read(global, task.as_deref(), recent, limit, json).await,
+        } => read(global, None, task.as_deref(), recent, limit, json).await,
+        Cmd::Sweep { dry_run } => sweep(global, dry_run).await,
         Cmd::Lane {
             task,
             lane,
@@ -1070,8 +1080,48 @@ pub(super) fn open_task(row: &Value) -> bool {
     })
 }
 
+/// How many names one sweep reads.
+const SWEEP_READS: usize = 3;
+
+async fn sweep(global: &GlobalOpts, dry_run: bool) -> Result<()> {
+    // One startup of the graph's server for both halves. The board itself is
+    // read again after parking, which changes it.
+    let mut prepared = None;
+    let parked = super::someday::sweep(dry_run, async || {
+        let tools = prepared.insert(setup::prepare_tools(global, false).await?);
+        call_with(tools, "kg_task_list", json!({"include_closed": false})).await
+    })
+    .await;
+    if dry_run {
+        if parked? == 0 {
+            println!("No task would move to Someday.");
+        }
+        return Ok(());
+    }
+    if let Err(e) = super::someday::note(&parked) {
+        eprintln!("mecha: could not note how the move to Someday went: {e:#}");
+    }
+    then_read(parked, async |recent| {
+        read(global, prepared, None, recent, SWEEP_READS, false).await
+    })
+    .await
+}
+
+/// Parking comes first: saving a reading is activity to the graph, so an
+/// idle task read first would start its sixty days again. When parking
+/// fails, only new captures are read, for the same reason.
+async fn then_read(
+    parked: Result<usize>,
+    read: impl AsyncFnOnce(bool) -> Result<()>,
+) -> Result<()> {
+    let read = read(parked.is_err()).await;
+    parked.context("Could not move idle tasks to Someday.")?;
+    read
+}
+
 async fn read(
     global: &GlobalOpts,
+    prepared: Option<setup::PreparedTools>,
     task: Option<&str>,
     recent: bool,
     limit: usize,
@@ -1090,6 +1140,7 @@ async fn read(
     };
     let result = read_tasks(
         global,
+        prepared,
         task,
         recent,
         limit,
@@ -1126,6 +1177,7 @@ async fn read(
 
 async fn read_tasks(
     global: &GlobalOpts,
+    prepared: Option<setup::PreparedTools>,
     task: Option<&str>,
     recent: bool,
     limit: usize,
@@ -1151,7 +1203,10 @@ async fn read_tasks(
     let Ok(_seat) = permits()?.take("tasks read")? else {
         return Ok(());
     };
-    let prepared = setup::prepare_tools(global, false).await?;
+    let prepared = match prepared {
+        Some(prepared) => prepared,
+        None => setup::prepare_tools(global, false).await?,
+    };
     let board = call_with(&prepared, "kg_task_list", json!({"include_closed": false})).await?;
     let now = chrono::Utc::now();
     let week = (now - chrono::Duration::days(7))..=now;
@@ -1178,7 +1233,8 @@ async fn read_tasks(
                 && (!recent || created(row).is_some_and(|at| week.contains(&at)))
         })
         .collect();
-    pending.sort_by_key(|row| created(row));
+    // Newest first: a new capture must not wait behind a backlog.
+    pending.sort_by_key(|row| std::cmp::Reverse(created(row)));
     pending.truncate(limit);
     let Some(first) = pending.first() else {
         return Ok(());
@@ -6990,6 +7046,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_move_to_someday_still_reads_new_captures_and_only_those() {
+        for (parked, recent) in [(Ok(0), false), (Err(anyhow::anyhow!("offline")), true)] {
+            let failed = parked.is_err();
+            let mut asked = None;
+            let out = then_read(parked, async |r| {
+                asked = Some(r);
+                Ok(())
+            })
+            .await;
+            assert_eq!(asked, Some(recent));
+            assert_eq!(out.is_err(), failed);
+        }
+    }
+
+    #[tokio::test]
     async fn capture_writes_only_verified_readings_and_stops_at_the_first_failure() {
         use mecha_core::message::{
             Block, CompletionRequest, CompletionResponse, Message, StopReason,
@@ -7017,6 +7088,7 @@ mod tests {
                     "crates" => bail!("offline"),
                     "which form does the lamp order need" => "look-up",
                     "Contact the lamp supplier" => "reach-someone",
+                    "too old" => "decide",
                     _ => panic!("unexpected task name"),
                 };
                 Ok(CompletionResponse {
@@ -7047,14 +7119,14 @@ mod tests {
         let now = chrono::Utc::now();
         let lamp = "which form does the lamp order need";
         let board = json!({"v":1,"next":10,"tasks":[
-            {"id":"task-1","name":"crates","status":"next","created_at":now-chrono::Duration::hours(1)},
-            {"id":"task-2","name":lamp,"status":"working","lane":"shared","created_at":now-chrono::Duration::days(2)},
+            {"id":"task-1","name":"crates","status":"next","created_at":now-chrono::Duration::days(2)},
+            {"id":"task-2","name":lamp,"status":"working","lane":"shared","created_at":now-chrono::Duration::hours(2)},
             {"id":"task-3","name":"too old","status":"next","created_at":now-chrono::Duration::days(9)},
             {"id":"task-4","name":"closed","status":"done","created_at":now-chrono::Duration::days(3)},
             {"id":"task-5","name":lamp,"status":"next","created_at":now-chrono::Duration::days(1),"captured_from":{"kind":"mail","id":"lamp"}},
-            {"id":"task-6","name":"after error","status":"inbox","created_at":now},
+            {"id":"task-6","name":"after error","status":"inbox","created_at":now-chrono::Duration::days(5)},
             {"id":"task-7","name":"Mail on 2026-12-18","status":"next","created_at":now-chrono::Duration::days(4),"captured_from":{"kind":"mail","id":"gaskets"}},
-            {"id":"task-8","name":"Contact the lamp supplier","status":"next","created_at":now-chrono::Duration::days(5)},
+            {"id":"task-8","name":"Contact the lamp supplier","status":"next","created_at":now-chrono::Duration::hours(1)},
             {"id":"task-9","name":"Contact the lamp supplier","status":"next","created_at":now-chrono::Duration::days(6),"shape":"reach-someone","lane":"yours"},
             {"id":"task-10","name":"skip this item","status":"inbox","created_at":now-chrono::Duration::days(6),"project_layout":"checklist"}
         ]});
@@ -7066,6 +7138,7 @@ mod tests {
             let mut saved = vec![];
             let result = read_tasks(
                 &global,
+                None,
                 None,
                 true,
                 3,
@@ -7094,6 +7167,7 @@ mod tests {
             );
             read_tasks(
                 &global,
+                None,
                 Some("task-2"),
                 false,
                 1,
@@ -7105,6 +7179,7 @@ mod tests {
             let err = read_tasks(
                 &global,
                 None,
+                None,
                 true,
                 3,
                 |_| Ok((Box::new(Lamps), "lamp".into())),
@@ -7113,7 +7188,7 @@ mod tests {
             .await
             .unwrap_err();
             assert!(err.to_string().contains("task-1"), "{err:#}");
-            let board: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let mut board: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             assert!(board["tasks"][0]["shape"].is_null());
             assert_eq!(board["tasks"][8]["lane"], "yours");
             let events = board["events"].as_array().unwrap();
@@ -7122,6 +7197,27 @@ mod tests {
             assert!(events
                 .iter()
                 .all(|e| e["actor"] == "harness" && e["surface"] == "capture"));
+            // With the week's captures dealt with, only the sweep's wider
+            // read reaches the older task.
+            for i in [0, 5] {
+                board["tasks"][i]["status"] = json!("done");
+            }
+            std::fs::write(&path, board.to_string()).unwrap();
+            for (recent, expected) in [(true, vec![]), (false, vec!["task-3"])] {
+                let mut saved = vec![];
+                read_tasks(
+                    &global,
+                    None,
+                    None,
+                    recent,
+                    3,
+                    |_| Ok((Box::new(Lamps), "lamp".into())),
+                    |id, _, _| saved.push(id.to_owned()),
+                )
+                .await
+                .unwrap();
+                assert_eq!(saved, expected);
+            }
         }
     }
 

@@ -140,6 +140,40 @@ fn check_notifications(home: &Path) -> Vec<Finding> {
     out
 }
 
+/// Where a failed Someday sweep leaves why, until one works.
+pub fn someday_failure(home: &Path) -> PathBuf {
+    home.join("someday-failed.json")
+}
+
+/// The scheduler starts the sweep detached, so a store it cannot read would
+/// stop it for good with nobody told.
+pub fn check_someday(home: &Path) -> Vec<Finding> {
+    let path = someday_failure(home);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],
+        Err(e) => format!("{}: {e}", path.display()),
+    };
+    let said = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+    vec![Finding {
+        component: "tasks".into(),
+        severity: Severity::Attention,
+        summary: format!(
+            "idle tasks have not moved to Someday since {}, and older tasks are not being read",
+            said["since"].as_str().unwrap_or("an unknown time")
+        ),
+        detail: said["why"].as_str().unwrap_or(&text).to_string(),
+        remedy: Some(Remedy {
+            description: "try the move again without changing anything, and see what stops it"
+                .into(),
+            argv: ["mecha", "tasks", "sweep", "--dry-run"]
+                .map(Into::into)
+                .into(),
+            needs_terminal: false,
+        }),
+    }]
+}
+
 /// The corrections file (`attempts`): one that cannot be read hands nothing
 /// to any run and says so nowhere else, and a line that cannot be read is a
 /// verdict or an attempt silently missing. A file that is not there is the
@@ -1014,6 +1048,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
     findings.extend(check_corrections(home));
     findings.extend(check_mail_events(home));
     findings.extend(check_work_briefs(home));
+    findings.extend(check_someday(home));
     findings.extend(check_image_learning(home));
     findings.extend(check_runs(&home.join("sessions"), charter));
     findings.extend(check_unfinished_forgets(&home.join("sessions")));

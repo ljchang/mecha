@@ -191,6 +191,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Records last seven days and go when you delete the conversation. An
   incognito chat's browse is not recorded and cannot be watched.
 
+- **Tasks nobody has touched for 60 days move to Someday.** The scheduler
+  moves a task that has no date ahead, nothing waiting on it and no
+  unfinished work. It stays open, and Bring back returns it. The scheduler
+  also reads tasks of any age now, a few at a time, so older ones get a
+  kind and an offer. `mecha tasks sweep --dry-run` shows what would move.
+
 ### Changed
 
 - You can reject proposals and discard drafts without giving a reason.
