@@ -227,8 +227,8 @@ have it and as V3 rules.
 | 1 | The wall: the vault's service starts a browser for a site and ends it, through the host-list proxy, and updates that browser itself. The service gains no web page and mecha no tool. | Nothing visible | §3.1's *not measured* list; a host off the list, and loopback, private and tailnet addresses, are refused by name and number; a killed service leaves no browser; the owner's user cannot read a site's disk; one site's browser cannot read another site's profile, with both running; an update lands with no `sudo`, and one from another host, one whose host resolves to an internal address, one that fails the checks, or an older one is refused |
 | 2 | The vault's own web page: its port, passkey enrolment, adding a password, enrolling a site, and the live view as the fallback. | Sites set up from any device | An unsigned request, and a signature from another origin, open nothing; no cookie is set; a session survives a restart |
 | 3 | Password fill, and codes from a stored seed. | Signing in needs nobody, on password sites | `VAULT-DESIGN.md` §9 step 2's fill lines; the account shown is checked against the enrolled one |
-| 4 | Emailed links and codes. | The same, for sites that email you | `VAULT-DESIGN.md` §9 step 3's |
 | 5 | `browse_site`, read-only: the driver, the request rule, the interlock's exemption, the owner allowing a kind of read. | mecha reads your sites, in a chat and on a schedule | `BROWSER-DESIGN.md` §10 step 4's, and step 5's line that an allowed kind added without the passkey is refused |
+| 4 | Emailed links and codes. Built after step 5 (SS5). | The same, for sites that email you | `VAULT-DESIGN.md` §9 step 3's |
 | 6 | Held writes. | mecha can act on a site, each write approved | `BROWSER-DESIGN.md` §10 step 5's |
 
 **Where the owner is still needed**, so that it is said once: setting up a

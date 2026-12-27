@@ -555,9 +555,7 @@ async fn answer(driver: &dyn Tool, input: Value, ctx: &ToolCtx) -> Result<ToolOu
         look_again(driver, &input, ctx, control, &mut out),
     );
     // Out of time, the last answer there was stands.
-    if let Ok(done) = after.await {
-        done?;
-    }
+    let _ = after.await;
     Ok(out)
 }
 
@@ -568,7 +566,7 @@ async fn look_again(
     ctx: &ToolCtx,
     control: &Control,
     out: &mut ToolOutput,
-) -> Result<()> {
+) {
     for round in 0.. {
         // An error is a stopped run, or an owner who never came back: the
         // answer there is stands.
@@ -591,7 +589,6 @@ async fn look_again(
         }
         *out = next;
     }
-    Ok(())
 }
 
 #[async_trait]
