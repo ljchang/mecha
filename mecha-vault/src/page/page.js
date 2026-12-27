@@ -345,7 +345,7 @@ async function watchLive(mine) {
         liveSays("Checking whether the vault is signed in now…");
         rest = 250;
       } else if (said.window) {
-        liveSays("A Chrome window of your own. Its address bar says where you are.");
+        liveSays("Check the address, then sign in.");
         if (said.picture) await draw(said.picture, said.dots);
       } else if (said.picture) {
         liveSays(place(said.address));

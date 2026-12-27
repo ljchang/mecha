@@ -1102,6 +1102,9 @@ async fn window_site() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
                          <a href='http://files.example:{port}/page' \
                          style='position:fixed;inset:0;font-size:60px'>away</a>"
                     )
+                } else if line.starts_with("GET /many") {
+                    // Which only a page that was clicked may ask.
+                    "<h1>Many</h1><script>onbeforeunload = e => e.preventDefault()</script>".into()
                 } else if line.starts_with("GET /in") {
                     "<h1>Signed in</h1>".into()
                 } else {
@@ -1109,10 +1112,16 @@ async fn window_site() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
                      <button>Sign in</button></form>"
                         .into()
                 };
-                let cookies = match line.starts_with("GET /in") {
-                    true => "Set-Cookie: session=yes\r\nSet-Cookie: lasting=yes; Max-Age=9999\r\n",
-                    false => "",
-                };
+                let mut cookies = String::new();
+                if line.starts_with("GET /in") {
+                    cookies += "Set-Cookie: session=yes\r\n\
+                                Set-Cookie: lasting=yes; Max-Age=9999\r\n";
+                } else if line.starts_with("GET /many") {
+                    cookies += "Set-Cookie: session=yes\r\n";
+                    for n in 0..MANY {
+                        cookies += &format!("Set-Cookie: many{n}=yes; Max-Age=9999\r\n");
+                    }
+                }
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n{cookies}\
                      Content-Length: {}\r\nConnection: close\r\n\r\n{page}",
@@ -1124,6 +1133,9 @@ async fn window_site() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
     });
     (at, asked)
 }
+
+/// Enough cookies that writing them out takes a moment.
+const MANY: usize = 150;
 
 /// Waits for a request that has all of `parts`, and gives it.
 async fn came(asked: &Mutex<Vec<String>>, parts: &[&str]) -> Option<String> {
@@ -1171,6 +1183,7 @@ async fn what_the_owner_signs_in_to_in_a_window_the_vault_is_signed_in_to() {
     let shown = window(&walls, "window-one", at, "/", &["bank.example"]).await;
     came(&asked, &["bank.example", "GET / "]).await.unwrap();
     tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(shown.unlisted(), Vec::<String>::new());
     let first = shown.look(None).await.unwrap();
     let jpeg = first.jpeg.expect("a first look has a picture");
     assert!(jpeg.starts_with(&[0xff, 0xd8]) && jpeg.ends_with(&[0xff, 0xd9]));
@@ -1203,6 +1216,9 @@ async fn what_the_owner_signs_in_to_in_a_window_the_vault_is_signed_in_to() {
     let url = reqwest::Url::parse(&format!("http://x{query}")).unwrap();
     let typed: Vec<_> = url.query_pairs().map(|(_, v)| v.into_owned()).collect();
     assert_eq!(typed, words);
+    // Nor has Chrome asked its maker about the password.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(shown.unlisted(), Vec::<String>::new());
     shown.end().await.unwrap();
     assert!(shown.look(None).await.is_err(), "it goes on after its end");
 
@@ -1221,6 +1237,50 @@ async fn what_the_owner_signs_in_to_in_a_window_the_vault_is_signed_in_to() {
         }
         browser.end().await.unwrap();
     }
+}
+
+/// Closing a window by a signal lost the owner's sign-in in three of four
+/// tries. Every other page asks whether to leave it, which holds a window open.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_site_set_last_is_there_the_next_time() {
+    use super::view::Hand;
+    let walls = Walls::new();
+    let round = async |kind: &str, n: usize| {
+        let id = format!("last-{kind}-{n}");
+        let (at, asked) = window_site().await;
+        let url = |path: &str| format!("http://bank.example:{}{path}", at.port());
+        if kind == "window" {
+            let shown = window(&walls, &id, at, "/many", &["bank.example"]).await;
+            came(&asked, &["GET /many"]).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if n % 2 == 1 {
+                shown.act(Hand::Click { x: 0.5, y: 0.6 }).await.unwrap();
+            }
+            shown.end().await.unwrap();
+        } else {
+            let browser = walls.open(&id, at).await.unwrap();
+            browser.text_of(&url("/many")).await.unwrap();
+            browser.end().await.unwrap();
+        }
+        let browser = walls.open(&id, at).await.unwrap();
+        browser.text_of(&url("/in")).await.unwrap();
+        browser.end().await.unwrap();
+        let sent = came(&asked, &["GET /in "]).await.unwrap();
+        (
+            id,
+            sent.contains("session=yes"),
+            sent.matches("many").count(),
+        )
+    };
+    let mut kept = Vec::new();
+    for n in 0..4 {
+        let (one, two) = tokio::join!(round("window", n), round("usual", n));
+        kept.extend([one, two]);
+    }
+    assert!(
+        kept.iter().all(|(_, session, n)| *session && *n == MANY),
+        "{kept:?}"
+    );
 }
 
 /// A host the site's pages only fetch from is fetched from and never opened,

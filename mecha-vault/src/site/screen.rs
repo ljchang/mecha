@@ -141,6 +141,9 @@ mod imp {
     /// site is open. Under the vault's own limit on a start.
     const SCREEN_UP: Duration = Duration::from_secs(8);
     const READY: Duration = Duration::from_secs(15);
+    /// Between one way of asking it to and the next. Most have closed in a
+    /// tenth of a second.
+    const ASKS: Duration = Duration::from_secs(1);
     /// How long a browser that was asked to close has.
     const CLOSES: Duration = Duration::from_secs(8);
     /// How far a page goes for one turn of a mouse's wheel, in its own pixels.
@@ -170,6 +173,12 @@ mod imp {
         let inside: Inside =
             serde_json::from_str(&told).context("reading the wall's instructions")?;
         install_filter().context("installing the browser's filter")?;
+        // What outlives the browser's first process is ours to wait for.
+        // SAFETY: takes no pointer.
+        if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
+            return Err(std::io::Error::last_os_error())
+                .context("adopting what the browser leaves");
+        }
         if inside.probe {
             probe_vm()?;
         }
@@ -226,7 +235,7 @@ mod imp {
                 ended = open.screen.wait() => bail!("the screen ended by itself ({})", ended?),
                 asked = answer(&mut open.hands, &mut asks, &mut says) => asked?,
             }
-            close(&mut open.browser).await
+            close(&mut open).await
         };
         tokio::select! {
             done = work => done,
@@ -428,13 +437,68 @@ mod imp {
         }
     }
 
-    async fn close(browser: &mut Child) -> Result<i32> {
-        let pid = browser.id().context("the browser had already ended")?;
-        // SAFETY: our own child, not yet waited for.
-        unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-        match tokio::time::timeout(CLOSES, browser.wait()).await {
-            Ok(ended) => Ok(ended?.code().unwrap_or(1)),
-            Err(_) => bail!("the browser did not close when it was asked to"),
+    /// Closed as a person closes it. Told by a signal, Chrome takes it that
+    /// the machine is going down: its first process leaves at once, and the
+    /// one writing the cookies ends in the middle of them, with the owner's
+    /// sign-in.
+    async fn close(open: &mut Open) -> Result<i32> {
+        let until = Instant::now() + CLOSES;
+        let asked = async {
+            loop {
+                // Off a menu or a list that has the keys, and then to a key
+                // no page can take. A second window is closed the next time.
+                open.hands.act(Ask::Key {
+                    key: "Escape".into(),
+                })?;
+                open.hands.close_window()?;
+                tokio::time::sleep(ASKS).await;
+                // Yes, to a page that asks whether to leave it.
+                open.hands.act(Ask::Key {
+                    key: "Enter".into(),
+                })?;
+                tokio::time::sleep(ASKS).await;
+            }
+            #[allow(unreachable_code)]
+            anyhow::Ok(())
+        };
+        let ended = tokio::select! {
+            ended = open.browser.wait() => Some(ended?),
+            // Only when the screen is gone, or the time.
+            _ = asked => None,
+            _ = tokio::time::sleep_until(until.into()) => None,
+        };
+        let Some(ended) = ended else {
+            bail!("the browser did not close when it was asked to");
+        };
+        // The one child that is not the browser's, so that none is left once
+        // the browser's are gone.
+        open.screen.kill().await?;
+        while any_left()? {
+            if Instant::now() > until {
+                bail!("the browser closed, and something of it did not end");
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok(ended.code().unwrap_or(1))
+    }
+
+    /// Whether anything of the browser's still runs. What has ended is let go.
+    fn any_left() -> std::io::Result<bool> {
+        loop {
+            // SAFETY: no status is asked for, and nothing else here waits for
+            // a child any more.
+            match unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } {
+                0 => return Ok(true),
+                -1 => {
+                    let e = std::io::Error::last_os_error();
+                    return match e.raw_os_error() {
+                        Some(libc::ECHILD) => Ok(false),
+                        Some(libc::EINTR) => continue,
+                        _ => Err(e),
+                    };
+                }
+                _ => {}
+            }
         }
     }
 
@@ -595,6 +659,14 @@ mod imp {
                 self.fake(KEY_RELEASE_EVENT, *held, (0, 0))?;
             }
             Ok(())
+        }
+
+        fn close_window(&self) -> Result<()> {
+            let (w, _) = self
+                .found('w' as u32)
+                .context("the screen has no such key")?;
+            self.press(w, &[self.control, self.shift])?;
+            self.settle()
         }
 
         fn found(&self, symbol: u32) -> Option<(u8, bool)> {

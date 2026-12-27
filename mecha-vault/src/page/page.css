@@ -50,6 +50,7 @@ input, textarea { display: block; width: 100%; min-height: 44px; margin-top: 6px
 #live-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 #live-bar button { margin: 0; }
 #live-says { flex: 1 1 12rem; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.6 var(--mono); }
+@media (max-width: 600px) { #live-says { flex-basis: 100%; } }
 #live-note { margin: 0; color: var(--hazard); }
 #live-note:empty { display: none; }
 #live-unlisted { font-size: 13px; }

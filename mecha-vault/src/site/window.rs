@@ -61,6 +61,8 @@ pub fn policy() -> Value {
         "IncognitoModeAvailability": 1,
         "BrowserGuestModeEnabled": false,
         "BrowserAddPersonEnabled": false,
+        // Asks Google about each password that is typed.
+        "PasswordLeakDetectionEnabled": false,
         "DeveloperToolsAvailability": 2,
         "DefaultPopupsSetting": 2,
         // The address bar stays in sight.
@@ -71,6 +73,9 @@ pub fn policy() -> Value {
         "EditBookmarksEnabled": false,
         "BookmarkBarEnabled": false,
         "CommandLineFlagSecurityWarningsEnabled": false,
+        // Where it left off. The flag alone brings the pages back and lets a
+        // cookie that is only for the session go when the window closes.
+        "RestoreOnStartup": 1,
     });
     for (name, value) in more.as_object().expect("an object") {
         policy[name] = value.clone();
@@ -123,6 +128,10 @@ const NOT_A_WINDOWS: &[&str] = &[
     // With it Chrome never installs the extension, and says nothing.
     "--disable-background-networking",
 ];
+
+/// Asked for as every window starts, by Chrome and not by a page, and refused.
+/// Shown to the owner, it would read as something the site is missing.
+const CHROMES_OWN: &str = "redirector.gvt1.com";
 
 /// The addresses a main page may have, as the extension is given them.
 fn own(hosts: &[HostPattern]) -> Vec<String> {
@@ -283,7 +292,8 @@ impl Window {
     pub fn unlisted(&self) -> Vec<String> {
         let refused = self.proxy.refusals().into_iter();
         let unlisted = refused.filter(|r| r.reason == super::proxy::Reason::NotAllowed);
-        unlisted.map(|r| r.host).collect()
+        let hosts = unlisted.map(|r| r.host);
+        hosts.filter(|host| host != CHROMES_OWN).collect()
     }
 
     /// Closes the browser and waits for its profile, which is where being
