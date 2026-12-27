@@ -66,6 +66,26 @@ fn idle(path: &Path) -> Result<Option<u64>> {
 // calls even when one of those sessions takes several nights to read.
 const WINDOWS: usize = 40;
 
+/// One notes writer at a time over a store.
+struct WriterLock(fs::File);
+
+impl WriterLock {
+    fn take(store: &Path) -> Result<Self> {
+        let file = fs::File::open(store)?;
+        file.try_lock().context("another notes writer is running")?;
+        Ok(Self(file))
+    }
+}
+
+/// Unlocked in words and not only closed (`trigger::RunLock` has the same
+/// rule): a program being started at that moment holds a copy of the
+/// descriptor until it runs, and the next writer would be refused.
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// A preview lists the count without taking a seat or recording a read.
 pub async fn write<F, S>(
     memory: &SessionMemory,
@@ -82,9 +102,7 @@ where
     let dir = Session::default_dir()?;
     let _lock = if let Some((p, _)) = provider {
         ensure!(p.local(), "work notes require a local provider");
-        let lock = fs::File::open(crate::memory_home::dir(&home))?;
-        lock.try_lock().context("another notes writer is running")?;
-        Some(lock)
+        Some(WriterLock::take(&crate::memory_home::dir(&home))?)
     } else {
         None
     };
@@ -193,6 +211,19 @@ mod tests {
         std::os::unix::fs::symlink(&path, &link)?;
         assert_eq!(idle(&link)?, None);
         assert_eq!(idle(&home.dir().join("gone"))?, None);
+        Ok(())
+    }
+
+    /// The copy is made without starting a program, which would lend every
+    /// other test's locks out too.
+    #[test]
+    fn a_finished_writer_lets_the_next_start_while_a_copy_of_its_descriptor_lives() -> Result<()> {
+        let home = crate::work::tests::HomeGuard::new();
+        let first = WriterLock::take(home.dir())?;
+        let _copy = first.0.try_clone()?;
+        assert!(WriterLock::take(home.dir()).is_err());
+        drop(first);
+        WriterLock::take(home.dir())?;
         Ok(())
     }
 
