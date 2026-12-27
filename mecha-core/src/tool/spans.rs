@@ -192,7 +192,7 @@ pub fn result_input(tool: &str, _input: &Value, result: &str) -> Option<Value> {
     // The whole result beside the cut one the search is made with: what a
     // passage holds that the record does not is said of the record, and a
     // word past the search's cut is in the record (review of #888).
-    let mut asked = json!({ "query": cut(record, QUERY_BYTES) });
+    let mut asked = json!({ "query": cut(record, QUERY_BYTES), "after_call": true });
     // Only a record that is here whole: of a longer one the harness could
     // say only what the part it kept does not show, and the line it writes
     // makes no such allowance. It says nothing instead.
@@ -1263,6 +1263,10 @@ struct Search<'a> {
     clean: bool,
     unasked: bool,
     quarantined_notes: bool,
+    /// The least likeness of a note that also shares words with the owner's
+    /// message, when that message is the query. `None` holds notes to the
+    /// passages' rule.
+    note_floor: Option<f32>,
 }
 
 fn choose_for(
@@ -1278,7 +1282,9 @@ fn choose_for(
         clean,
         unasked,
         quarantined_notes,
+        note_floor,
     } = search;
+    let note_floor = note_floor.filter(|_| unasked);
     let asked = squeezed(query);
     let asked_words: BTreeSet<String> = words(&asked).into_iter().collect();
     let restates = |text: &str| {
@@ -1306,8 +1312,35 @@ fn choose_for(
             .zip(&held)
             .map(|(c, words)| (c.span.session.as_str(), words)),
     );
-    let bears =
-        |at: usize| !unasked || telling.intersection(&held[at]).count() >= crate::relevance::SHARED;
+    // A note is a line under a topic's name: it has few words to share, and
+    // the transcripts hold most of them often. Held to the passages' rule,
+    // one of 197 of the owner's past messages was handed a note. So a note's
+    // words are counted among notes, a word of its topic's name is enough
+    // beside likeness, and so is likeness at the passages' own floor.
+    let telling_notes = match note_floor {
+        Some(_) => crate::relevance::uncommon_words(
+            &asked_words,
+            spans
+                .iter()
+                .zip(&held)
+                .filter(|(c, _)| c.work.is_some())
+                .map(|(c, words)| (c.span.session.as_str(), words)),
+        ),
+        None => BTreeSet::new(),
+    };
+    let bears = |at: usize, likeness: f32| {
+        if !unasked {
+            return likeness >= floor;
+        }
+        if let (Some(work), Some(least)) = (&spans[at].work, note_floor) {
+            return likeness >= floor
+                || (likeness >= least
+                    && (words(&work.topic).iter().any(|w| telling_notes.contains(w))
+                        || telling_notes.intersection(&held[at]).count()
+                            >= crate::relevance::SHARED));
+        }
+        likeness >= floor && telling.intersection(&held[at]).count() >= crate::relevance::SHARED
+    };
     let handed_texts: BTreeSet<String> = spans
         .iter()
         .filter(|c| handed.contains(&c.key))
@@ -1320,12 +1353,11 @@ fn choose_for(
         if c.vector.len() != qvec.len()
             || Some(c.span.session.as_str()) == conversation
             || handed.contains(&c.key)
-            || !bears(at)
         {
             continue;
         }
         let likeness = embed::cosine(qvec, &c.vector);
-        if !likeness.is_finite() || likeness < floor || restates(c.body()) {
+        if !likeness.is_finite() || !bears(at, likeness) || restates(c.body()) {
             continue;
         }
         let text = squeezed(c.body());
@@ -1706,6 +1738,10 @@ impl Tool for Spans {
         // harness's to say, as `clean` below is.
         let unasked = input.get("unasked").and_then(Value::as_bool) == Some(true);
         let cut_offs = self.embedder.thresholds(qvec.len());
+        // Only the owner's own message is read by the notes' rule: a call's
+        // result is long enough to share a word with nearly any topic.
+        let after_call = input.get("after_call").and_then(Value::as_bool) == Some(true);
+        let note_floor = (unasked && !after_call).then_some(cut_offs.recall_floor);
         let floor = if unasked {
             cut_offs.handover_floor
         } else {
@@ -1802,6 +1838,7 @@ impl Tool for Spans {
                     clean,
                     unasked,
                     quarantined_notes,
+                    note_floor,
                 },
             );
             let counts = counted.then(|| {
@@ -3065,6 +3102,7 @@ mod tests {
                     clean: false,
                     unasked,
                     quarantined_notes: false,
+                    note_floor: None,
                 },
             )
             .hits
@@ -3348,6 +3386,8 @@ mod tests {
         // nothing.
         assert!(absent_from(WITH_NOTICE, r#"{"berth": "C", "length": 150}"#).is_empty());
         assert_eq!(result_input("yard_assign", &json!({}), "ok"), None);
+        // What holds a call's result to the passages' rule for notes.
+        assert_eq!(asked["after_call"], true);
         // As the loop hands it over, an outside result is in an envelope:
         // the acknowledgement inside is as short, and the search is made
         // with the result and none of the warning.
@@ -3435,8 +3475,68 @@ mod tests {
         index.call(input, &ToolCtx::default()).await.unwrap()
     }
 
+    /// The owner's message is handed a note that is near enough by meaning
+    /// alone, or a little less near and sharing a word of the topic's name
+    /// or two of the note's own. How often the passages say a word is no
+    /// part of it.
+    #[test]
+    fn a_note_bears_on_the_owners_message_by_its_topic_or_its_likeness() {
+        let mut spans: Vec<_> = (0..30)
+            .map(|n| {
+                let span = Span {
+                    session: format!("p{n}"),
+                    label: "owner",
+                    text: "crane permit renewal".into(),
+                    outside: false,
+                };
+                Candidate::passage(n, span, vec![0.0f32, 1.0])
+            })
+            .collect();
+        let at = spans.len();
+        let pass = note_passage("earlier", false, "Permit renewal papers are in the shed");
+        let entry = crate::work_notes::Kept { passes: vec![pass] }.current()[0].entries[0].clone();
+        let work = Work {
+            entry,
+            topic: "Crane inspection".into(),
+        };
+        spans.push(Candidate {
+            key: Key::Entry("note".into()),
+            span: Span {
+                session: "earlier".into(),
+                label: "note",
+                text: work.text(),
+                outside: false,
+            },
+            vector: vec![1.0, 0.0],
+            work: Some(work),
+        });
+        let handed = |query: &str, likeness: f32, note_floor, unasked| {
+            let asking = [likeness, (1.0 - likeness * likeness).sqrt()];
+            let search = Search {
+                conversation: None,
+                clean: true,
+                unasked,
+                quarantined_notes: false,
+                note_floor,
+            };
+            choose_for(&spans, query, &asking, 0.75, &BTreeSet::new(), search)
+                .hits
+                .contains(&at)
+        };
+        let low = Some(0.72);
+        assert!(handed("where do things stand", 0.76, low, true));
+        assert!(!handed("where do things stand", 0.73, low, true));
+        assert!(handed("when is the crane due", 0.73, low, true));
+        assert!(!handed("when is the crane due", 0.71, low, true));
+        assert!(!handed("which permit was it", 0.73, low, true));
+        assert!(handed("which permit renewal was it", 0.73, low, true));
+        // After a call, and in a search the model made, nothing is loosened.
+        assert!(!handed("when is the crane due", 0.76, None, true));
+        assert!(!handed("when is the crane due", 0.73, low, false));
+    }
+
     #[tokio::test]
-    async fn work_notes_use_the_same_relevance_and_restatement_rules_as_passages() {
+    async fn work_notes_keep_the_passages_rules_after_a_call_and_restate_nothing() {
         let home = home();
         let sessions = home.join("sessions");
         for i in 0..3 {
@@ -3455,8 +3555,16 @@ mod tests {
             )],
         )
         .await;
-        // The fourth conversation makes berth common, leaving only notice.
-        assert_eq!(door(&index, "first", false).await.content, NOTHING);
+        // The fourth conversation makes berth common, leaving only notice:
+        // too little for a call's result, enough for the owner's message.
+        let mut after = from_the_door(delivery_input(ASK), "after", Default::default());
+        after["after_call"] = json!(true);
+        let after = index.call(after, &ToolCtx::default()).await.unwrap();
+        assert_eq!(after.content, NOTHING);
+        assert!(door(&index, "first", false)
+            .await
+            .content
+            .contains("copper latch"));
         assert!(ask(&index, ASK).await.content.contains("copper latch"));
         let input = from_the_door(
             delivery_input("berth notice finish installing the copper latch"),

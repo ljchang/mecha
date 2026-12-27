@@ -15480,11 +15480,20 @@ for the whole door (`serve::chat::Recall`).
   terminal chats and board tasks. A chat can so be handed a note from a
   session whose passages it would not be. The entry's origin still governs it.
 - **Notes and passages share two places.** Rank notes first, omit passages
-  from their sessions and show each body once. Count uncommon words over
-  the union of conversations. A note's label helps match it but cannot
+  from their sessions and show each body once. For passages, count uncommon
+  words over the union of conversations. A note's label helps match it but cannot
   turn an echo of the query into news. Use the entry id to suppress
   repeats. The `work_notes` row counts entries handed over and the
   quarantined entries that would have taken a place in a clean chat.
+- **A note has its own rule for the owner's message.** It is handed over at
+  `handover_floor` by likeness alone, or from `recall_floor` when it shares
+  one uncommon word of its topic's name or two of its own, uncommon among
+  notes. Held to the passages' rule, 1 of 197 of the owner's past messages
+  was handed a note; with this, 34 were, and 15 when only clean notes are
+  allowed (2026-12-27, notes from an earlier writer; a reading of the
+  matches found somewhat over half of use). The search after a call keeps
+  the passages' rule (`after_call`): a long result shares a word with
+  nearly any topic, and that case is not measured.
 - **The web chat is handed clean passages only.** The door asks with
   `clean: true`; what that leaves out is counted in the index itself and
   never said to the run. **The index's readout is its own file, not a
