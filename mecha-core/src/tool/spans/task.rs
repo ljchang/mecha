@@ -82,11 +82,13 @@ impl TaskRecall {
     pub async fn new(
         mut index: Spans,
         session: &Session,
-        board: &str,
+        task: &str,
         cx: &RunContext,
     ) -> Result<Self> {
         let saved = session.clone();
-        let board = board.to_owned();
+        // The board's bare id in, the writer's spelling out.
+        let board = crate::work_notes::board_key(&crate::goal::GoalRef::Task(task.to_owned()))
+            .context("a task has a board key")?;
         index.task = Some(Arc::new(
             tokio::task::spawn_blocking(move || History::load(&saved, board)).await??,
         ));

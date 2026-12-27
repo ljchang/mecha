@@ -184,11 +184,7 @@ impl Snapshot {
                 _ => None,
             })
             .flatten()
-            .and_then(|goal| match goal {
-                crate::goal::GoalRef::Task(task) => Some(format!("task:{task}")),
-                crate::goal::GoalRef::Project(project) => Some(format!("project:{project}")),
-                _ => None,
-            });
+            .and_then(|goal| super::board_key(&goal));
         Self {
             messages: messages.into(),
             starts,

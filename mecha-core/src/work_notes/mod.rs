@@ -290,6 +290,14 @@ impl Kept {
 
 const UNLABELLED: &str = "Quarantined work";
 
+/// What [`Topic::board`] holds for a goal on the board. The writer files by
+/// it and a task's run looks its own notes up by it. They spelled it apart
+/// once, and no task could find a note while every test passed.
+pub fn board_key(goal: &crate::goal::GoalRef) -> Option<String> {
+    use crate::goal::GoalRef;
+    matches!(goal, GoalRef::Task(_) | GoalRef::Project(_)).then(|| goal.to_string())
+}
+
 impl Topic {
     fn unlabelled(id: String, board: Option<String>) -> Self {
         Self {

@@ -716,13 +716,16 @@ impl Board {
                 private: false,
                 untrusted,
             }),
+            // The writer labels the note from the run's own anchor.
+            Record::GoalAnchor {
+                goal: Some(mecha_core::goal::GoalRef::Task(board.into())),
+            },
         ]
         .map(|r| serde_json::to_string(&r).unwrap())
         .join("\n");
-        let mut pass = Writer::new(session, &transcript, &Kept::default()).unwrap().finish(
+        let pass = Writer::new(session, &transcript, &Kept::default()).unwrap().finish(
             &json!({"operations":[{"op":"add","name":session,"kind":"open","text":text,"source":{"message":0}}]}).to_string(),
             chrono::Utc::now());
-        pass.records[0].topic.board = Some(board.into());
         memory.retain_notes(&pass).unwrap();
     }
 

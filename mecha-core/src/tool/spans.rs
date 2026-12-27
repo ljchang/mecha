@@ -3625,7 +3625,7 @@ pub(crate) mod tests {
         let r = &mut pass.records[0];
         r.topic.id = format!("topic-{board}");
         r.entry.topic_id.clone_from(&r.topic.id);
-        r.topic.board = Some(board.into());
+        r.topic.board = Some(format!("task:{board}"));
         pass
     }
 
