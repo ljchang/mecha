@@ -865,7 +865,7 @@
   {@const list = canOrder ? siblings(t) : []}
   {@const index = list.indexOf(t)}
   <div class="cardwrap" class:cursor={i === cursorAt} onfocusin={() => { if (grouped) pointAt(i); }} role="group" aria-label={taskTitle(t).title}>
-    <TaskCard {t} {board} {drag} {grouped} {bringBack}
+    <TaskCard {t} {board} {drag} {grouped} {bringBack} projects={listings} {file} {created}
       edit={grouped ? (row) => form = { ...row } : null} open={selected === t.id} toggle={() => toggle(t, i)}
       move={(task, status) => { pointAt(i); holdStatus(task, status); }}
       up={index > 0 ? () => reorder(t.id, index - 1) : undefined}

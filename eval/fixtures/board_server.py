@@ -134,6 +134,11 @@ class Store:
                 changed = True
         return changed
 
+    def reload_board(self):
+        """The real store is a database, so a list sees another door's edit."""
+        if not self.ephemeral:
+            self.board = self._load(self.board_path, self.board)
+
     def save_board(self):
         if self.ephemeral:
             return
@@ -236,6 +241,8 @@ def _task_json(t, today_str):
         "unreadable_when": t.get("unreadable_when"),
         "session": t.get("session"),
         "completed_at": t.get("completed_at"),
+        "last_activity_at": t.get("last_activity_at"),
+        "parked_at": t.get("parked_at"),
         "captured_from": t.get("captured_from"),
         "overdue": overdue,
     }
@@ -249,6 +256,7 @@ def order_key(t):
 
 
 def kg_task_list(store, args):
+    store.reload_board()
     include_closed = bool(args.get("include_closed", False))
     entity = args.get("entity")
     node = None
@@ -445,6 +453,11 @@ def kg_task_update(store, args):
     if isinstance(args.get("session"), str):
         t["session"] = args["session"] or None
     if parent != "untouched":
+        old, new = t.get("project_id"), parent["id"] if parent else None
+        if old != new:
+            action = "applied" if not old else "changed" if new else "cleared"
+            log_event(store, task_id, "project", None, action, args)
+            store.board["events"][-1].update(from_project_id=old, to_project_id=new)
         t["project"] = parent["name"] if parent else None
         t["project_id"] = parent["id"] if parent else None
     for a in to_add:

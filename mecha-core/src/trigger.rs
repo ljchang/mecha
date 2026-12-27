@@ -344,7 +344,7 @@ pub struct Trigger {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub carry_last_answer: bool,
 
-    /// Append the harness's open asks at delivery only.
+    /// Append open asks and the weekly summary at delivery only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub list_asks: bool,
 
@@ -888,6 +888,14 @@ pub struct RunRecord {
     /// records, answers or pointers. Never part of the transcript or carry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask_briefing: Option<String>,
+    /// Local ISO week of a delivered weekly summary, under the run lock
+    /// (`week::receipt`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "retry::optional"
+    )]
+    pub week_of: Option<String>,
     /// The original fire is attempt one, implicit on old and ordinary rows.
     #[serde(
         default,
@@ -934,6 +942,7 @@ impl RunRecord {
             question_id: None,
             quiet_token: None,
             ask_briefing: None,
+            week_of: None,
             attempt: None,
             retry: None,
         }

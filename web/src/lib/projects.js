@@ -24,6 +24,16 @@ export function projectChoices(projects, find) {
   return projects.filter(p => p.status !== 'archived' && p.name.toLowerCase().includes(part));
 }
 
+// Recheck against the visible listing, including a pending archive.
+export function offeredList(t, projects) {
+  if (!t.list_offer || t.shape !== 'list-item' || t.project_id || t.project || t.parked_at || closed(t)) return null;
+  return projects?.find(p => p.node_id === t.list_offer && p.status === 'active' && p.layout === 'checklist') ?? null;
+}
+
+export function projectChip(t) {
+  return t.project_by_mecha && t.project ? 'mecha chose ' + t.project : null;
+}
+
 export function taskForm(t = {}) {
   return {
     name: t.name ?? '', lane: t.lane ?? 'yours', due: t.due_at?.slice(0, 10) ?? '',
@@ -148,7 +158,7 @@ export function pendingRows(items, hold, projects) {
   if (hold.path !== 'project') return items.filter(t => t.id !== hold.id);
   const parent = projects.find(p => p.node_id === hold.body.project);
   return items.map(t => t.id === hold.id ? { ...t, parked_at: hold.bringBack ? null : t.parked_at, project: parent?.name, project_id: parent?.node_id,
-    project_listed: !!parent, project_layout: parent?.layout } : t);
+    project_listed: !!parent, project_layout: parent?.layout, project_by_mecha: false, list_offer: null } : t);
 }
 
 // The keyboard can pan the visual viewport as well as shrink it.
@@ -173,7 +183,7 @@ export function taskSummary(t, state, due, board) {
   return [
     t.parked_at ? 'Someday' : state || (closed(t) ? t.status : !checklist(t) && lane),
     t.now && 'Now', due, t.context,
-    (board || !t.project_listed || closed(t) || t.parked_at) && t.project,
+    !projectChip(t) && (board || !t.project_listed || closed(t) || t.parked_at) && t.project,
   ].filter(Boolean).join(' · ');
 }
 

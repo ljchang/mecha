@@ -889,7 +889,9 @@ pub async fn execute(
         use mecha_core::tool::spans;
         cx.recall_on_result = Some(mecha_core::agent::ResultRecall {
             tool: spans::NAME.into(),
-            input: std::sync::Arc::new(spans::result_input),
+            input: std::sync::Arc::new(|tool, input, result, _| {
+                spans::result_input(tool, input, result)
+            }),
             stem: if args.spans_own_voice {
                 spans::OWN_CUE_STEM.into()
             } else {
@@ -902,6 +904,7 @@ pub async fn execute(
             // Nobody is waiting on a one-shot run's turn.
             deadline: None,
             own_voice: args.spans_own_voice,
+            outside_stem: None,
         });
     }
     #[cfg(feature = "memory-prototype")]

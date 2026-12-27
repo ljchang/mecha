@@ -329,7 +329,7 @@ export const ROUTES = [
   ['POST', /^\/api\/tasks\/(project|bring-back|rename)$/, (_, [verb], init) => {
     const { id, task, name, project } = JSON.parse(init.body);
     const t = fx.tasks.items.find(t => t.id === (task || id));
-    if (verb === 'project') Object.assign(t, fx.projectFields(project));
+    if (verb === 'project') Object.assign(t, fx.projectFields(project), { project_by_mecha: false, list_offer: null });
     if (verb === 'rename') t.name = name;
     if (verb === 'bring-back') t.parked_at = null;
     return { ok: true };

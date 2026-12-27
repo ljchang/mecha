@@ -46,6 +46,18 @@ project. **Options** lets you rename a project, keep it at the top, return
 it to recent activity order, change its layout or archive it. Archiving
 keeps its tasks. Open **Show archived projects** to restore it.
 
+When one active project clearly matches an open task's name, mecha
+files it there. It never files a task on a checklist by itself. Tap **mecha chose … · Change** on the card to pick
+another project or **No project**. Once you remove a label, mecha
+leaves the task unfiled. If the match is unclear, the task stays where
+it is. Adding a project gives mecha a reason to check again.
+
+For a list item, mecha checks your active checklists first, then your
+other projects. Tap **Add to
+Groceries?** to accept a match for a list called Groceries. Ignoring the
+offer changes nothing. Run `mecha tasks labels` to see how often you
+changed or cleared a label mecha applied.
+
 Project headings fold. This browser remembers which ones you folded.
 Unpinned projects with no activity in 30 days appear under **Show quieter
 projects**. A task under a group you haven't adopted appears in **No
@@ -150,7 +162,9 @@ in those 60 days, moves to
 **Someday**, out of the main view. It stays open, and **Bring back**
 returns it. A task stays on the board while it waits on someone, is marked
 now, has a place you dragged it to, or has unfinished work or a question
-for you. The scheduler checks every five minutes. Pausing schedules pauses
+for you. Filing a task, including when mecha applies a label, restarts
+the 60 days. An unanswered list offer leaves the clock alone.
+The scheduler checks every five minutes. Pausing schedules pauses
 this too. To see what would move, run `mecha tasks sweep --dry-run`.
 
 ### Only you close a task

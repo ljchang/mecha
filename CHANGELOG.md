@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A mail thread no longer says it is busy when nothing is using it.**
+  *Plan this* and *Reply after* could be refused for a moment if mecha was
+  starting another program as the thread was let go.
 - **Outbox actions from Claude Code and Codex shells now count as
   `owner-approved`.** This includes taps on a surface started from that
   shell. You can still have an agent send a draft, but not one whose
@@ -104,6 +107,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that need a passkey or "Sign in with Google" do not work yet. Run the
   vault's installer again to get it; Linux also needs the package `xvfb`.
 
+- **Get a weekly summary with your briefing.** Schedules that list open
+  asks now show what was finished, what is stuck and what mecha did in
+  the past seven days. Run `mecha tasks week` to see it now.
+
+- **mecha files a task when one active project clearly matches.**
+  Tap the label to change or clear it. List items get a checklist
+  offer on the card. `mecha tasks labels` shows how often you corrected
+  a label.
+
 - **Choose which tasks mecha starts on its own.** Turn on look-ups,
   contact tasks or drafts in Tasks → Schedules or with `mecha tasks auto`.
   All start off. Each sweep can start one task. Only a request for
@@ -111,8 +123,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Inspect work notes with `mecha notes`.** A local model can record
   decisions, findings, finished work and open questions from idle sessions.
-  Notes stay out of chat and recall. The writer ships off and requires a
-  `memory-prototype` build with `memory` and `work_notes` enabled.
+  The writer ships off and requires a `memory-prototype` build with
+  `memory` and `work_notes` enabled. With `recall` also on, web chats
+  receive matching notes before passages. A chat receives quarantined
+  notes automatically only after it has read outside content. The
+  `work_notes` row in `mecha features` reports deliveries and holds.
 - **Tasks can be grouped by project.** Create or adopt a project, pin
   it, turn it into a checklist, or archive it with its tasks. Drag tasks
   between sections or choose a project in Edit. New task also takes a

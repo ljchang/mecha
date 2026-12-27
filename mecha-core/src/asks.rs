@@ -705,38 +705,39 @@ impl Listing {
             if n == 1 { "" } else { "s" }
         )];
         for a in self.items.iter().take(10) {
-            let label: String = a
-                .label()
-                .chars()
-                .take(72)
-                .map(|c| {
-                    if c.is_control()
-                        || crate::title::is_format_char(c)
-                        || matches!(c, '\u{2028}' | '\u{2029}')
-                    {
-                        ' '
-                    } else {
-                        c
-                    }
-                })
-                .collect();
+            let label = briefing_name(a.label());
             let age = match a.since.map(|start| (now - start).num_minutes()) {
                 Some(m) if m >= 1440 => format!("{}d", m / 1440),
                 Some(m) if m >= 60 => format!("{}h", m / 60),
                 Some(m) if m >= 0 => format!("{m}m"),
                 _ => "unknown".into(),
             };
-            lines.push(format!(
-                "{} · {} · waiting {age}",
-                a.kind.word(),
-                label.trim()
-            ));
+            lines.push(format!("{} · {} · waiting {age}", a.kind.word(), label));
         }
         if n > 10 {
             lines.push(format!("and {} more", n - 10));
         }
         Some(lines.join("\n"))
     }
+}
+
+/// One short line for an owner delivery, even for a name copied from mail.
+pub(crate) fn briefing_name(name: &str) -> String {
+    let label: String = name
+        .chars()
+        .take(72)
+        .map(|c| {
+            if c.is_control()
+                || crate::title::is_format_char(c)
+                || matches!(c, '\u{2028}' | '\u{2029}')
+            {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    label.trim().to_owned()
 }
 
 #[cfg(test)]
