@@ -57,6 +57,10 @@ tokio-util.workspace = true
 # are the same user's (`src/site/linux.rs`). mecha-core's own version.
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4.7"
+# The owner's sign-in window (`src/site/screen.rs`): the screen it is drawn
+# on, read and driven over X11's own protocol, and a picture of it.
+x11rb = { version = "0.13", features = ["xtest"] }
+jpeg-encoder = "0.6"
 
 # The Mac's wall (docs/SITE-SESSIONS-DESIGN.md §3): Apple's own framework,
 # called by the helper program and by nothing else here.

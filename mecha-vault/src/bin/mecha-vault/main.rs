@@ -136,6 +136,10 @@ enum Command {
     /// its disk.
     #[command(hide = true)]
     BrowserPolicy,
+    /// What only a sign-in window has, written into a directory for the
+    /// same script.
+    #[command(hide = true)]
+    WindowFiles { directory: PathBuf },
     /// Where the vault's own page is
     Page {
         /// As JSON, for mecha's settings: `{"page": "https://…"}` or null
@@ -276,6 +280,21 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             Err("there is no site browser on this system".into())
+        }
+        Command::WindowFiles { directory } => {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            {
+                std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+                for (name, held) in mecha_vault::site::window::files() {
+                    std::fs::write(directory.join(name), held).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            Err(format!(
+                "there is no site browser on this system for {}",
+                directory.display()
+            ))
         }
         Command::List => {
             let listing = connect(&socket)?.list().map_err(|e| e.to_string())?;
