@@ -62,7 +62,9 @@ still wait in Drafts for review.
 **Mine** and **mecha’s** both include shared tasks.
 
 Tap a task to see its card, then **Edit** to change its details. Changing
-who does an existing task starts no work. Choose a project there, or
+who does an existing task starts no work by itself. If you have turned that
+kind on under **Starts on its own**, mecha may start it at the next check.
+Choose a project there, or
 drag the grip onto a project, even a folded one. Choose **No project** to
 remove the label. In **All**, reorder tasks within a section by dragging,
 using the card's move buttons or pressing **Alt+↑** or **Alt+↓**.
@@ -104,7 +106,7 @@ Use **Kind of task** to correct a reading. Each correction resets who
 takes the task. Choose **Keep it mine** to take it back. To see the offer
 again, choose **Hand to mecha** for a look-up or **Share with mecha** for
 a contact or drafting task, including one that still says **Yours**.
-Changing who takes a task starts no work.
+Choosing **Keep it mine** also prevents an automatic start.
 
 When you make a task from mail, the card shows the summary or subject
 above the name mecha will give the run. By default mecha sets the kind
@@ -116,9 +118,40 @@ Older tasks named from the subject or summary stay yours, as do mail
 look-ups. If you supply `--name`, the card shows your words instead.
 
 For other captures, including tasks you name yourself, the scheduler
-checks every five minutes for unread tasks from the last seven days while
-schedules are running. For older tasks, use `mecha tasks read`.
-If readings will not save, update mecha-graph.
+reads up to three unread tasks every five minutes, newest first, while
+schedules are running. If readings will not save, update mecha-graph.
+
+### Starts on its own
+
+In **Tasks → Schedules**, turn on **Look something up**, **Contact
+someone** or **Gather and draft**. All three start off. You can also use
+`mecha tasks auto look-up on` and `mecha tasks auto look-up off`.
+
+Every five minutes mecha can start one task, oldest first, including
+tasks already on your board. The card must have an offer, and you must
+have made the task yourself. A task mecha added in a chat, or whose notes
+mecha wrote, waits for you to choose **Start**, and so does one put off
+until a later day or waiting on somebody. Tasks with
+an open question, another decision waiting for you or a reply owed
+stay put. **Pause all** stops new automatic starts. You can still
+choose **Start** yourself.
+
+The same limits apply as when you choose **Start**. Drafts wait for
+you to send them. The card and Activity say **started by mecha**.
+Only **Needs you** rings. If the run fails, the task goes back to
+**Yours** with its previous status unless you edited it. The card
+says how the run ended. mecha tries each task only once, even if the
+run could not start.
+
+### Idle tasks move to Someday
+
+A task with no activity for 60 days, and no due or return date ahead or
+in those 60 days, moves to
+**Someday**, out of the main view. It stays open, and **Bring back**
+returns it. A task stays on the board while it waits on someone, is marked
+now, has a place you dragged it to, or has unfinished work or a question
+for you. The scheduler checks every five minutes. Pausing schedules pauses
+this too. To see what would move, run `mecha tasks sweep --dry-run`.
 
 ### Only you close a task
 

@@ -97,6 +97,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Choose which tasks mecha starts on its own.** Turn on look-ups,
+  contact tasks or drafts in Tasks → Schedules or with `mecha tasks auto`.
+  All start off. Each sweep can start one task. Only a request for
+  your help rings the bell.
+
 - **Inspect work notes with `mecha notes`.** A local model can record
   decisions, findings, finished work and open questions from idle sessions.
   The writer ships off and requires a `memory-prototype` build with
@@ -193,6 +198,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step is kept with a picture, so a step that failed can be looked at.
   Records last seven days and go when you delete the conversation. An
   incognito chat's browse is not recorded and cannot be watched.
+
+- **Tasks nobody has touched for 60 days move to Someday.** The scheduler
+  moves a task that has no date ahead, nothing waiting on it and no
+  unfinished work. It stays open, and Bring back returns it. The scheduler
+  also reads tasks of any age now, a few at a time, so older ones get a
+  kind and an offer. `mecha tasks sweep --dry-run` shows what would move.
 
 ### Changed
 

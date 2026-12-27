@@ -6,7 +6,7 @@ import {
   activityLine, activityView, autopilotView, RECENT, checkSummary, alertsClosedWith, bellTargetTracker, finishedTitle, finishedView, hasMoreUnread, lastOutcome,
   pruneOpenRows, resultLine, runKey, runListUnread, runsOf, scheduleNames, starterLabel,
 } from '../src/lib/autopilot.js';
-import { pauseSchedules, markResultRead, draftRoute, questionActions, questionState, runActions, scheduleAction, stopTask } from '../src/lib/run-actions.js';
+import { pauseSchedules, taskAuto, markResultRead, draftRoute, questionActions, questionState, runActions, scheduleAction, stopTask } from '../src/lib/run-actions.js';
 import { bounceFor, featureOf } from '../src/lib/features.js';
 import { runVerb } from '../src/lib/keymap.js';
 import { background, notifications, questions, jobs } from '../src/demo/fixtures.js';
@@ -391,6 +391,22 @@ test('a quiet run stays in Finished with a fixed line and a chat', () => {
   assert.equal(lastOutcome({ name: row.name, last: { session: 'chat' } }, { rows: [row] }), 'nothing to report');
 });
 
+test('Schedules reads all three choices and changes just the requested kind', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (path, init) => {
+    assert.equal(path, '/api/tasks/auto');
+    const route = ROUTES.find(([verb, re]) => verb === (init?.method || 'GET') && re.test(path));
+    return Response.json(route[2](null, [], init));
+  });
+  const off = { 'look-up': null, 'reach-someone': null, 'assemble-and-draft': null };
+  assert.deepEqual(await taskAuto(), off);
+  for (const shape of Object.keys(off)) {
+    const saved = await taskAuto({ shape, on: true });
+    assert.ok(Date.parse(saved[shape]));
+    assert.deepEqual(await taskAuto(), { ...off, [shape]: saved[shape] });
+    assert.deepEqual(await taskAuto({ shape, on: false }), off);
+  }
+});
+
 test('Pause all and Resume send an explicit state and keep the schedules', async (t) => {
   const route = (verb, path) => ROUTES.find(([method, pattern]) => method === verb && pattern.test(path))[2];
   const schedules = () => route('GET', '/api/jobs')().jobs;
@@ -558,7 +574,7 @@ test('open groups and attempts expire only when they leave the unfiltered feed',
 
 test('starter chips use closed labels and the demo includes grouped history beyond RECENT', () => {
   assert.deepEqual(['owner', 'schedule', 'manager', 'follow-up', 'toString'].map(starterLabel),
-    ['manual', 'scheduled', 'manager', 'follow-up', 'starter unknown']);
+    ['manual', 'scheduled', 'started by mecha', 'follow-up', 'starter unknown']);
   const get = path => ROUTES.find(([verb, re]) => verb === 'GET' && re.test(path))[2]();
   const rows = runsOf(get('/api/background'), questions.items, notifications()).finished;
   const view = finishedView(rows);

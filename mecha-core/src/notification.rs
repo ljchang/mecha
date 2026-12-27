@@ -71,6 +71,11 @@ pub enum StartedBy {
 }
 
 impl StartedBy {
+    /// Only a finished result or a request for the owner stays handed over.
+    pub fn puts_back(self, conclusion: Conclusion) -> bool {
+        self == Self::Manager && !matches!(conclusion, Conclusion::Done | Conclusion::NeedsYou)
+    }
+
     /// A manager's unsuccessful attempt costs the owner nothing. Its asks
     /// still need an answer.
     pub fn rings(self, conclusion: Conclusion) -> bool {
@@ -588,6 +593,8 @@ mod tests {
             Conclusion::Incomplete,
             Conclusion::Done,
             Conclusion::Skipped,
+            Conclusion::Waiting,
+            Conclusion::Unchanged,
             Conclusion::Stopped,
             Conclusion::Unknown,
         ] {
@@ -596,12 +603,17 @@ mod tests {
                 end == Conclusion::NeedsYou,
                 "{end:?}"
             );
+            assert_eq!(
+                StartedBy::Manager.puts_back(end),
+                !matches!(end, Conclusion::Done | Conclusion::NeedsYou)
+            );
             for starter in [
                 StartedBy::Owner,
                 StartedBy::Schedule,
                 StartedBy::FollowUp,
                 StartedBy::Unknown,
             ] {
+                assert!(!starter.puts_back(end));
                 assert_eq!(starter.rings(end), end.interrupts(), "{starter:?} {end:?}");
             }
         }

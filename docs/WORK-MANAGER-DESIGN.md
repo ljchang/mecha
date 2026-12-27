@@ -1136,7 +1136,9 @@ that design, it says so, and it is built once.
    **2026-12-20.** Built the reading, lanes, owner corrections and the
    look-up offer.
    **2026-12-20.** Harness-written names for mail tasks are built (§4).
-   Turning a shape to *do* is still ahead.
+   **2026-12-27.** The owner can turn each offered shape to *do* in
+   Schedules or `tasks auto`. The sweep tries one task, oldest first,
+   and a failed attempt returns quietly to Yours.
 6. **Steps and the plan**, then `reach-someone` and
    `assemble-and-draft`.
    **2026-12-20.** By the owner's ruling, the `reach-someone` offer was
@@ -1199,6 +1201,9 @@ that design, it says so, and it is built once.
       With the board off, Activity opens first and holds Needs you and the
       review links. Giving a schedule a project remains open.
    3. Someday (W25) and the reading of older tasks.
+      **2026-12-27.** Built. `mecha tasks sweep` does both, idle tasks
+      first, and the scheduler starts it every fifth minute. A reading
+      restarts a task's sixty days once.
    4. Labels by reading (W24), and a list item offered to its list.
    5. The weekly summary (W28).
 10. **The dashboard**, once the log holds enough (W28).
