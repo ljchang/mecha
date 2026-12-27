@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A mail thread no longer says it is busy when nothing is using it.**
+  *Plan this* and *Reply after* could be refused for a moment if mecha was
+  starting another program as the thread was let go.
 - **Outbox actions from Claude Code and Codex shells now count as
   `owner-approved`.** This includes taps on a surface started from that
   shell. You can still have an agent send a draft, but not one whose
