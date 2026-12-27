@@ -355,6 +355,9 @@ pub async fn read_project<'a>(
     let Some(first) = place_project(provider, model, name, &order).await? else {
         return Ok(None);
     };
+    if order.len() < 2 {
+        return Ok(Some(first));
+    }
     order.reverse();
     let second = place_project(provider, model, name, &order).await?;
     Ok(second.filter(|p| p.node_id == first.node_id))

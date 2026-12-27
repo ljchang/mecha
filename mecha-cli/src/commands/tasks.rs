@@ -1195,6 +1195,19 @@ enum ReadFor<'a> {
     Sweep,
 }
 
+/// A name is read once and the answer kept, so take the likeliest answer and
+/// not a draw. Drawn, a clear match came back "none" one time in five. A
+/// hosted model may refuse the setting, so only a local one is given it.
+/// The repetition `ProviderConfig::temperature` warns of needs more than the
+/// one word these answers are.
+fn steady(cfg: &mecha_core::config::ProviderConfig) -> mecha_core::config::ProviderConfig {
+    let mut cfg = cfg.clone();
+    if cfg.kind == "local" {
+        cfg.temperature = Some(0.0);
+    }
+    cfg
+}
+
 async fn read(
     global: &GlobalOpts,
     prepared: Option<setup::PreparedTools>,
@@ -1206,7 +1219,7 @@ async fn read(
     let mut readings = Vec::new();
     let build_provider = |config: &mecha_core::config::Config| -> Result<_> {
         let (_, cfg) = config.provider(global.provider.as_deref())?;
-        let provider = mecha_core::provider::build(cfg)?;
+        let provider = mecha_core::provider::build(&steady(cfg))?;
         let model = global
             .model
             .clone()
@@ -6477,6 +6490,19 @@ fn work_prompt_with_delivery(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_local_reader_is_held_steady() {
+        let of = |kind: &str| mecha_core::config::ProviderConfig {
+            kind: kind.into(),
+            temperature: Some(0.7),
+            ..Default::default()
+        };
+        assert_eq!(steady(&of("local")).temperature, Some(0.0));
+        for kind in ["openai", "anthropic"] {
+            assert_eq!(steady(&of(kind)).temperature, Some(0.7));
+        }
+    }
 
     #[test]
     fn wait_wake_keeps_the_unattended_tool_surface_and_budget() {
