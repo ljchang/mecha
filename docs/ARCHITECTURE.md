@@ -7327,7 +7327,7 @@ that fails, stops the batch and leaves the rest unread for the next one.
 The web’s add starts the reader at once for an ordinary task.
 For an explicit background start it awaits that best-effort reading so the
 run can see the shape. A saved lane survives the reading. Checklist items
-skip both this pass and the sweep, including the recheck before saving.
+are not read, here or by the sweep, including the recheck before saving.
 For other captures, the scheduler's tick starts `tasks sweep`
 every fifth minute (`CAPTURE_SWEEP_MINUTES`)
 and never while schedules are paused. It reads three names, newest first,
@@ -7338,10 +7338,12 @@ when the graph's rows carry no `shape` field at all.
 reading is activity to the graph, so an idle task read first would start
 its sixty days again. The graph picks the idle tasks and compares the
 activity stamp as it parks (`task-park`), so an edit during the sweep
-wins. mecha holds back a task with an ask, a reply owed, a live brief, or
-work that is unsettled or had an event in those sixty days
-(`held_by_work`). A store it cannot read moves nothing, and that sweep
-reads only the last week's captures. The log names the harness.
+wins. mecha holds back a task with an ask, a reply owed, a plan still in
+play, or open work that is unsettled or had an event in those sixty days
+(`Holds`). A due or return date counts as activity on the day it arrives.
+A store it cannot read moves nothing, that sweep reads only the last
+week's captures, and `mecha doctor` says so (`doctor::check_someday`).
+The log names the harness.
 
 **Working is open, alongside next.** The graph orders it first.
 `closure::TASK_STATUSES` mirrors that order for the brief. Only `W`

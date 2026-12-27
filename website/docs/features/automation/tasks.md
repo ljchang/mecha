@@ -121,7 +121,8 @@ schedules are running. If readings will not save, update mecha-graph.
 
 ### Idle tasks move to Someday
 
-A task with no activity for 60 days and no date ahead moves to
+A task with no activity for 60 days, and no due or return date ahead or
+in those 60 days, moves to
 **Someday**, out of the main view. It stays open, and **Bring back**
 returns it. A task stays on the board while it waits on someone, is marked
 now, has a place you dragged it to, or has unfinished work or a question

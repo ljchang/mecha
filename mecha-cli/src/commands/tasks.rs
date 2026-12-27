@@ -1083,18 +1083,32 @@ pub(super) fn open_task(row: &Value) -> bool {
 /// How many names one sweep reads.
 const SWEEP_READS: usize = 3;
 
-/// Park first: saving a reading is activity to the graph, so an idle task
-/// read first would start its sixty days again. When parking fails, only
-/// new captures are read, for the same reason.
 async fn sweep(global: &GlobalOpts, dry_run: bool) -> Result<()> {
-    let parked = super::someday::sweep(dry_run).await;
+    let parked = super::someday::sweep(dry_run, async || {
+        call(global, "kg_task_list", json!({"include_closed": false})).await
+    })
+    .await;
     if dry_run {
         if parked? == 0 {
             println!("No task would move to Someday.");
         }
         return Ok(());
     }
-    let read = read(global, None, parked.is_err(), SWEEP_READS, false).await;
+    super::someday::note(&parked)?;
+    then_read(parked, async |recent| {
+        read(global, None, recent, SWEEP_READS, false).await
+    })
+    .await
+}
+
+/// Parking comes first: saving a reading is activity to the graph, so an
+/// idle task read first would start its sixty days again. When parking
+/// fails, only new captures are read, for the same reason.
+async fn then_read(
+    parked: Result<usize>,
+    read: impl AsyncFnOnce(bool) -> Result<()>,
+) -> Result<()> {
+    let read = read(parked.is_err()).await;
     parked.context("Could not move idle tasks to Someday.")?;
     read
 }
@@ -7017,6 +7031,21 @@ mod tests {
         let w = store.get("task-box").unwrap();
         assert!(!w.waiting() && w.state == "awaiting_owner");
         assert!(!stop_waiting("task-box").unwrap(), "nothing left to stop");
+    }
+
+    #[tokio::test]
+    async fn a_failed_move_to_someday_still_reads_new_captures_and_only_those() {
+        for (parked, recent) in [(Ok(0), false), (Err(anyhow::anyhow!("offline")), true)] {
+            let failed = parked.is_err();
+            let mut asked = None;
+            let out = then_read(parked, async |r| {
+                asked = Some(r);
+                Ok(())
+            })
+            .await;
+            assert_eq!(asked, Some(recent));
+            assert_eq!(out.is_err(), failed);
+        }
     }
 
     #[tokio::test]
