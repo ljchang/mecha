@@ -94,3 +94,31 @@ impl Drop for HomeGuard {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+
+/// A shell script standing in for `mecha-graph`. Made after a [`HomeGuard`],
+/// which holds the environment lock for as long as both live.
+#[cfg(unix)]
+pub struct GraphBin(Option<String>);
+
+#[cfg(unix)]
+impl GraphBin {
+    pub fn new(home: &HomeGuard, body: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = home.dir.join("graph");
+        std::fs::write(&bin, format!("#!/bin/sh\n{body}")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let was = std::env::var("MECHA_GRAPH_BIN").ok();
+        std::env::set_var("MECHA_GRAPH_BIN", &bin);
+        Self(was)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for GraphBin {
+    fn drop(&mut self) {
+        match &self.0 {
+            Some(v) => std::env::set_var("MECHA_GRAPH_BIN", v),
+            None => std::env::remove_var("MECHA_GRAPH_BIN"),
+        }
+    }
+}

@@ -6,7 +6,7 @@ import { isHarnessMailName } from './task-view.js';
 const interrupts = new Set(['needs-you', 'blocked', 'failed', 'delivery-failed', 'incomplete']);
 const sources = { triggers: 'Schedules', follow_ups: 'Follow-ups', tasks: 'Tasks' };
 export const RECENT = 5;
-const starters = { schedule: 'scheduled', owner: 'manual', manager: 'manager', 'follow-up': 'follow-up' };
+const starters = { schedule: 'scheduled', owner: 'manual', manager: 'started by mecha', 'follow-up': 'follow-up' };
 export const starterLabel = word => Object.hasOwn(starters, word) ? starters[word] : 'starter unknown';
 
 // A session can hold several follow-ups and several delegations of a task.

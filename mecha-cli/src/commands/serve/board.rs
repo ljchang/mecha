@@ -137,35 +137,11 @@ pub async fn tasks(
 
 /// Derive the offer here, even if a graph sends a field with that name.
 fn attach_reading(row: &mut serde_json::Value) {
-    use crate::commands::tasks::{mail_name, open_task, AGENT};
-    use mecha_core::capture::{lane_of, offer, Lane, Shape};
+    use mecha_core::capture::{Lane, Shape};
     use serde_json::json;
-    let shape = serde_json::from_value::<Shape>(row["shape"].clone()).ok();
-    let lane = serde_json::from_value::<Lane>(row["lane"].clone()).ok();
-    row["shape"] = json!(shape);
-    row["lane"] = json!(lane);
-    let eligible = row["project_layout"] != "checklist"
-        && row["parked_at"].is_null()
-        && open_task(row)
-        && row["session"].is_null()
-        && row["run"].is_null()
-        && row["waiting_on"] != AGENT
-        && matches!(lane, Some(Lane::Mecha | Lane::Shared));
-    if row["reply_owed"]["task"].is_string() && row["reply_owed"]["task"] == row["id"] {
-        let reply = &row["reply_owed"];
-        let waiting =
-            reply["returned"].is_null() || (reply["returned"] == "late" && reply["ready"] != true);
-        row["offer"] = if eligible && waiting {
-            json!("mecha can do the work and stage a reply for you to review.")
-        } else {
-            serde_json::Value::Null
-        };
-        return;
-    }
-    if let Some(words) = shape
-        .filter(|&s| eligible && lane == Some(lane_of(s, mail_name(row))))
-        .and_then(offer)
-    {
+    row["shape"] = json!(serde_json::from_value::<Shape>(row["shape"].clone()).ok());
+    row["lane"] = json!(serde_json::from_value::<Lane>(row["lane"].clone()).ok());
+    if let Some(words) = crate::commands::tasks::offer_for(row) {
         row["offer"] = json!(words);
     } else if let Some(fields) = row.as_object_mut() {
         fields.remove("offer");
@@ -230,6 +206,18 @@ fn attach_runs(board: &mut serde_json::Value, dir: &std::path::Path) {
             continue;
         };
         task["run"] = run_summary(dir, &id);
+        let workflow = task["id"].as_str().and_then(|key| {
+            let w = mecha_core::workflow::WorkflowStore::default_store()
+                .and_then(|s| s.get(key))
+                .ok()?;
+            (w.task_id.as_deref() == Some(key) && w.session_id.as_deref() == Some(&id)).then_some(w)
+        });
+        if let Some(w) = &workflow {
+            task["run"]["started_by"] = serde_json::json!(w.started_by);
+            if w.state == "failed" && !task["run"]["recorded"].as_bool().unwrap_or(false) {
+                task["run"]["conclusion"] = serde_json::json!("failed");
+            }
+        }
         if matches!(
             task["run"]["stop_cause"].as_str(),
             Some("parked" | "interrupted") | None
@@ -241,19 +229,12 @@ fn attach_runs(board: &mut serde_json::Value, dir: &std::path::Path) {
             });
             // The same bound the run feed uses: a question from an earlier
             // delegation cannot describe a later run on the same transcript.
-            let since = task["id"].as_str().and_then(|task| {
-                let w = mecha_core::workflow::WorkflowStore::default_store()
-                    .and_then(|s| s.get(task))
-                    .ok()?;
-                (w.task_id.as_deref() == Some(task) && w.session_id.as_deref() == Some(&*id))
-                    .then(|| {
-                        w.events
-                            .iter()
-                            .rev()
-                            .find(|e| e.kind == "started")
-                            .map(|e| e.at)
-                    })
-                    .flatten()
+            let since = workflow.as_ref().and_then(|w| {
+                w.events
+                    .iter()
+                    .rev()
+                    .find(|e| e.kind == "started")
+                    .map(|e| e.at)
             });
             if task["id"].as_str().is_some_and(|task| {
                 mecha_core::questions::Question::dismissed_for_run(items, task, &id, since)
@@ -431,6 +412,40 @@ impl TaskSetBody {
         }
         args.extend(["--surface", "web"]);
         Some(args)
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct AutoBody {
+    shape: String,
+    on: bool,
+}
+
+pub async fn task_auto() -> Response {
+    automatic(None).await
+}
+
+pub async fn set_task_auto(Json(body): Json<AutoBody>) -> Response {
+    automatic(Some(body)).await
+}
+
+async fn automatic(change: Option<AutoBody>) -> Response {
+    use mecha_core::capture::auto::AutoStarts;
+    match tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let home = mecha_core::work::mecha_home()?;
+        let settings = match change {
+            Some(edit) => AutoStarts::change(&home, &edit.shape, edit.on)?,
+            None => AutoStarts::read(&home)?,
+        };
+        Ok(AutoStarts::kinds()
+            .map(|word| (word, settings.since(word)))
+            .collect::<std::collections::BTreeMap<_, _>>())
+    })
+    .await
+    {
+        Ok(Ok(rows)) => Json(rows).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
@@ -3353,6 +3368,34 @@ mod tests {
             serde_json::json!(true),
             "and the one that was delegated is answered for"
         );
+    }
+
+    #[test]
+    fn a_manager_failure_without_an_outcome_belongs_only_to_its_own_card() {
+        use mecha_core::{notification::StartedBy, workflow::WorkflowStore};
+        let home = crate::testenv::HomeGuard::new("manager-card");
+        let store = WorkflowStore::default_store().unwrap();
+        let now = chrono::Utc::now();
+        let run = store
+            .start_task(
+                "lamp",
+                "Find a lamp",
+                "chat",
+                &home.dir,
+                StartedBy::Manager,
+                now,
+            )
+            .unwrap();
+        store
+            .finish_task("lamp", run.run_id(), true, vec![], vec![], now)
+            .unwrap();
+        let mut board = serde_json::json!({"items":[
+            {"id":"lamp","session":"chat"}, {"id":"lamp","session":"another"}
+        ]});
+        attach_runs(&mut board, &home.dir);
+        assert_eq!(board["items"][0]["run"]["started_by"], "manager");
+        assert_eq!(board["items"][0]["run"]["conclusion"], "failed");
+        assert!(board["items"][1]["run"]["started_by"].is_null());
     }
 
     #[test]

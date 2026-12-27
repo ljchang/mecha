@@ -1101,6 +1101,22 @@ async fn dispatch() -> Result<()> {
     if let Command::Replay(args) = &cli.command {
         commands::replay::preflight_memory(args)?;
     }
+    // A sweep and the child it launches must see the same owner board,
+    // even when someone runs the sweep from inside a cloned project.
+    if matches!(
+        &cli.command,
+        Command::Tasks(commands::tasks::Args {
+            cmd: Some(
+                commands::tasks::Cmd::Sweep { .. }
+                    | commands::tasks::Cmd::Work {
+                        manager: Some(_),
+                        ..
+                    }
+            )
+        })
+    ) {
+        cli.global.global_config_only = true;
+    }
     // A driven run reads no project layer (D1b): a pinned historical tree's
     // `mecha.toml` is neither the owner's nor the run's to choose, and it
     // could attach a server or a hook, or undo the sandbox. Forced here, for

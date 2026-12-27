@@ -265,12 +265,8 @@ order for both designs from here. Open work:
   Schedules. Not seen in a browser.
 - **Unbuilt in §8 and §13:** the live turn and tool on a
   run card; a
-  harness-sourced pick for a run's question; and everything after the
-  work manager's step 6
-  (offers for the other shapes, the owner's setting per shape, the
-  manager starting runs).
-  Nothing constructs `StartedBy::Manager` outside a
-  test.
+  harness-sourced pick for a run's question and offers for the
+  remaining shapes. See the build order in `WORK-MANAGER-DESIGN.md` §13.
 - **D2 and D3 of `AUTOPILOT-DESIGN.md` §9 are settled and installed.**
   D2 ended as no rating at all: the owner changed the ruling on
   2026-12-19, so no surface asks for a verdict and reading a result is

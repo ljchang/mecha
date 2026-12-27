@@ -301,6 +301,7 @@ export function stateOf(t, questions, plan) {
   if (!closed(t) && waitOf(t)) return 'waiting';
   if (closed(t) || !t.session) return 'idle';
   const run = t.run;
+  if (run?.started_by === 'manager' && ['failed', 'blocked', 'incomplete'].includes(run.conclusion)) return 'failed';
   if (!run?.recorded) return 'unknown';
   if (QUIET_STOPS.includes(run.stop_cause)) return 'ready';
   return run.cut_short || run.ended_on_failed_call ? 'failed' : 'ready';

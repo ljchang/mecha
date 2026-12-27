@@ -26,7 +26,7 @@ struct Idle {
 }
 
 /// What mecha knows that can keep a task on the board.
-struct Holds {
+pub(super) struct Holds {
     work: Vec<Workflow>,
     asks: Vec<Ask>,
     mail: Vec<Record>,
@@ -35,7 +35,7 @@ struct Holds {
 }
 
 impl Holds {
-    fn read(board: &Value) -> Result<Self> {
+    pub(super) fn read(board: &Value) -> Result<Self> {
         let asks = Listing::read(asks::outbox_root(), None).ordered(Board::Read(board));
         anyhow::ensure!(
             asks.gaps.is_empty(),
@@ -58,17 +58,23 @@ impl Holds {
     }
 
     fn hold(&self, row: &Value, now: DateTime<Utc>) -> bool {
+        self.settling(row)
+            || date_just_came(row, now)
+            || self.work.iter().any(|w| held_by_work(w, row, now))
+    }
+
+    /// Something about this task is still being settled: an ask, a plan in
+    /// play or a reply owed. A row with no id is held too.
+    pub(super) fn settling(&self, row: &Value) -> bool {
         let Some(id) = row["id"].as_str() else {
             return true;
         };
-        date_just_came(row, now)
-            || self.asks.iter().any(|a| a.task.as_deref() == Some(id))
+        self.asks.iter().any(|a| a.task.as_deref() == Some(id))
             || self.planned.iter().any(|task| task == id)
             || self
                 .mail
                 .iter()
                 .any(|r| r.needs_reply_check() && (r.reply_task_id() == Some(id) || r.carries(row)))
-            || self.work.iter().any(|w| held_by_work(w, row, now))
     }
 }
 
@@ -171,22 +177,28 @@ pub(super) async fn sweep(
     Ok(moved)
 }
 
-/// Where the last failed sweep is kept until one works. The scheduler starts
-/// the sweep detached, so nobody sees its error; the doctor reads this.
-pub(super) fn note(outcome: &Result<usize>) -> Result<()> {
-    let path = mecha_core::doctor::someday_failure(&mecha_core::work::mecha_home()?);
-    match outcome {
-        Err(e) if !path.exists() => std::fs::write(
-            &path,
-            serde_json::json!({"since": Utc::now(), "why": format!("{e:#}")}).to_string(),
-        )?,
-        Err(_) => {}
-        Ok(_) => match std::fs::remove_file(&path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        },
+/// Keep why one half of the sweep failed until it works. The scheduler
+/// starts the sweep detached, so nobody sees its error; the doctor reads
+/// this. `half` is a name in `doctor::SWEEP_HALVES`.
+pub(super) fn note(half: &str, failed: Option<&anyhow::Error>) {
+    let write = || -> Result<()> {
+        let path = mecha_core::doctor::sweep_failure(&mecha_core::work::mecha_home()?, half);
+        match failed {
+            Some(e) if !path.exists() => std::fs::write(
+                &path,
+                serde_json::json!({"since": Utc::now(), "why": format!("{e:#}")}).to_string(),
+            )?,
+            Some(_) => {}
+            None => match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            },
+        }
+        Ok(())
+    };
+    if let Err(e) = write() {
+        eprintln!("mecha: could not note how the sweep went ({half}): {e:#}");
     }
-    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -194,22 +206,19 @@ mod tests {
     use super::*;
     use mecha_core::questions::QuestionStore;
     use serde_json::json;
-    use std::os::unix::fs::PermissionsExt;
 
     /// A stand-in graph: three idle tasks, and a log of what was parked.
     struct Graph {
+        _bin: crate::testenv::GraphBin,
         home: crate::testenv::HomeGuard,
-        was: Option<String>,
     }
     impl Graph {
         fn new(tag: &str) -> Self {
             let home = crate::testenv::HomeGuard::new(tag);
-            let bin = home.dir.join("graph");
-            std::fs::write(
-                &bin,
-                format!(
-                    r#"#!/bin/sh
-case "$1" in
+            let bin = crate::testenv::GraphBin::new(
+                &home,
+                &format!(
+                    r#"case "$1" in
 task-park-candidates) echo '[{{"node_id":"task-lamp","last_activity_at":"2026-01-02 03:04:05"}},{{"node_id":"task-crate","last_activity_at":"2026-01-03 03:04:05"}},{{"node_id":"task-gasket","last_activity_at":"2026-01-04 03:04:05"}}]';;
 task-park) [ "${{10}}" = task-lamp ] && [ -e "{0}/edited" ] && {{ echo changed >&2; exit 1; }}
   echo "$4 $6 $8 ${{10}}" >> "{0}/parked"; echo '{{}}';;
@@ -218,24 +227,11 @@ esac
 "#,
                     home.dir.display()
                 ),
-            )
-            .unwrap();
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-            // HomeGuard holds the environment lock for as long as this lives.
-            let was = std::env::var("MECHA_GRAPH_BIN").ok();
-            std::env::set_var("MECHA_GRAPH_BIN", &bin);
-            Self { home, was }
+            );
+            Self { _bin: bin, home }
         }
         fn parked(&self) -> String {
             std::fs::read_to_string(self.home.dir.join("parked")).unwrap_or_default()
-        }
-    }
-    impl Drop for Graph {
-        fn drop(&mut self) {
-            match &self.was {
-                Some(v) => std::env::set_var("MECHA_GRAPH_BIN", v),
-                None => std::env::remove_var("MECHA_GRAPH_BIN"),
-            }
         }
     }
 
@@ -293,15 +289,15 @@ esac
             let out = go(false).await;
             assert!(out.is_err(), "{file}");
             assert_eq!(g.parked(), "", "{file}");
-            note(&out).unwrap();
+            note("someday", out.as_ref().err());
             std::fs::remove_file(&path).unwrap();
         }
-        let found = mecha_core::doctor::check_someday(&g.home.dir);
+        let found = mecha_core::doctor::check_sweep(&g.home.dir);
         assert_eq!(found.len(), 1);
         let out = go(false).await;
         assert_eq!(*out.as_ref().unwrap(), 3);
-        note(&out).unwrap();
-        assert!(mecha_core::doctor::check_someday(&g.home.dir).is_empty());
+        note("someday", out.as_ref().err());
+        assert!(mecha_core::doctor::check_sweep(&g.home.dir).is_empty());
     }
 
     #[test]

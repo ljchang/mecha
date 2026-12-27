@@ -97,6 +97,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Choose which tasks mecha starts on its own.** Turn on look-ups,
+  contact tasks or drafts in Tasks → Schedules or with `mecha tasks auto`.
+  All start off. Each sweep can start one task. Only a request for
+  your help rings the bell.
+
 - **Inspect work notes with `mecha notes`.** A local model can record
   decisions, findings, finished work and open questions from idle sessions.
   Notes stay out of chat and recall. The writer ships off and requires a

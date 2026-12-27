@@ -23815,6 +23815,17 @@ justification = "echo is off on this box"
         convo.goal_anchor = Some(crate::goal::GoalRef::Task("confirmed".into()));
         let outcome = agent.run(&mut convo, None).await.unwrap();
 
+        // Staging gives the owner a decision even on a manager start.
+        use crate::{
+            conclusion::{of_live_turn, Conclusion},
+            notification::StartedBy,
+        };
+        let stats = crate::session::RunStats::from(&outcome);
+        let end = of_live_turn(&convo, Some(&stats), false, false);
+        assert_eq!(end, Conclusion::NeedsYou);
+        assert!(!StartedBy::Manager.puts_back(end));
+        assert!(StartedBy::Manager.rings(end));
+
         // The panicking tool never ran, the model was told it is a draft, and
         // the trace says staged — not denied, not an error.
         assert_eq!(outcome.text, "drafted");

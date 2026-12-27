@@ -7342,8 +7342,39 @@ wins. mecha holds back a task with an ask, a reply owed, a plan still in
 play, or open work that is unsettled or had an event in those sixty days
 (`Holds`). A due or return date counts as activity on the day it arrives.
 A store it cannot read moves nothing, that sweep reads only the last
-week's captures, and `mecha doctor` says so (`doctor::check_someday`).
+week's captures, and `mecha doctor` says so (`doctor::check_sweep`).
 The log names the harness.
+
+**Only the owner can turn an offer into an automatic start** (W1).
+`capture::auto::AutoStarts` keeps the time each kind was turned on in
+`task-auto.json` under the mecha home. A project must never supply it.
+Unknown keys survive edits. An unreadable file stops starts and reaches
+doctor. The card and the sweep both use `tasks::offer_for`. A reply owed
+has its own manual Start. The ordinary offer checks the actual mail name
+even when a stale lane says Shared.
+
+After the reader releases its seat and `capture.lock`, `auto::start_one`
+tries at most one open offer, oldest first, with nothing still being
+settled (`Holds::settling`), nobody it waits on and no later day set. **The words the run opens
+with must be the owner's.** A model can create a task or write its notes
+after reading a stranger's text, and the owner's tap reviews that. With no
+tap, `words_are_the_owners` reads the graph's log: the owner made the task,
+or the harness made it and named it from typed mail fields, and nobody else
+wrote its notes. The name alone proves nothing, since a model can copy it.
+A task from before the log is offered only. The log does not say who set the
+context tag, the project, who a task waits on or where it came from, so
+`auto::opening` leaves them out of what the run is told.
+It creates a file exclusively under `task-attempts` before spawning.
+A refused spawn spends the attempt too. The child consumes the token,
+takes the usual background seat and rechecks all of it. A sweep that cannot
+look at all is `doctor::check_sweep`'s finding.
+`StartedBy::Manager` changes no tool or approval rule. Only Done and
+NeedsYou keep the usual hand-back. Otherwise the harness cancels any
+new wait and restores the previous status with an empty `waiting_on`
+and lane Yours in one update, while the row still says mecha is working on
+it and the log shows no act of the owner's since the start. The run may edit
+its own task, so a changed row is not proof of the owner. Keep the session link
+for the card and Activity. Only NeedsYou rings.
 
 **Working is open, alongside next.** The graph orders it first.
 `closure::TASK_STATUSES` mirrors that order for the brief. Only `W`

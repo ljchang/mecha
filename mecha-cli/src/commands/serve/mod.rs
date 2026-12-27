@@ -573,7 +573,19 @@ pub(super) fn read_capture(target: &str) {
     start_tasks("read", target.into());
 }
 
-/// The clock's half: idle tasks to Someday, then the reader.
+pub(super) fn start_manager_task(task: &str, token: &str) -> anyhow::Result<()> {
+    mail::spawn_detached_child(&[
+        "tasks".into(),
+        "work".into(),
+        task.into(),
+        "--unattended".into(),
+        "--manager".into(),
+        token.into(),
+    ])?;
+    Ok(())
+}
+
+/// The clock's half: idle tasks to Someday, then the reader and one possible start.
 pub(super) fn sweep_tasks() {
     start_tasks("sweep", None);
 }
@@ -1392,6 +1404,11 @@ fn api() -> gate::Owned {
             "/api/tasks/set",
             Owner::Of(Feature::Tasks),
             axum::routing::post(board::task_set),
+        )
+        .at(
+            "/api/tasks/auto",
+            Owner::Of(Feature::Tasks),
+            axum::routing::get(board::task_auto).post(board::set_task_auto),
         )
         .at(
             "/api/tasks/lane",
@@ -3001,6 +3018,8 @@ mod tests {
         for (method, uri, id) in [
             ("POST", "/api/mail/compose", "mail"),
             ("POST", "/api/mail/write", "mail"),
+            ("GET", "/api/tasks/auto", "tasks"),
+            ("POST", "/api/tasks/auto", "tasks"),
             ("POST", "/api/tasks/order", "tasks"),
             ("GET", "/api/tasks/projects", "tasks"),
             ("POST", "/api/tasks/projects/create", "tasks"),
@@ -3540,6 +3559,8 @@ mod tests {
             ("POST", "/api/entity/unalias"),
             ("POST", "/api/entity/merge"),
             ("POST", "/api/entity/create"),
+            ("GET", "/api/tasks/auto"),
+            ("POST", "/api/tasks/auto"),
             ("GET", "/api/tasks/projects"),
             ("POST", "/api/tasks/projects/create"),
             ("POST", "/api/tasks/projects/adopt"),
