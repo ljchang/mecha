@@ -103,6 +103,22 @@ fn eligible(row: &Value) -> bool {
         && !mail_name(row).is_some_and(capture::is_harness_mail_name)
 }
 
+/// Nothing a label rests on has moved. The stamp covers the other edits.
+/// Not the whole row: these are two different calls to the graph, and one
+/// field drawn differently would drop every match without a word.
+fn same(now: &Value, then: &Value) -> bool {
+    [
+        "name",
+        "status",
+        "shape",
+        "parked_at",
+        "project_id",
+        "last_activity_at",
+    ]
+    .iter()
+    .all(|key| now[key] == then[key])
+}
+
 pub(super) async fn read<'a>(
     prepared: &setup::PreparedTools,
     home: &Path,
@@ -119,20 +135,20 @@ pub(super) async fn read<'a>(
         return Ok(());
     }
     let plain_key = sha256_hex(&serde_json::to_vec(&(false, &plain))?);
-    let lists_key = sha256_hex(&serde_json::to_vec(&(true, &lists))?);
+    let both_key = sha256_hex(&serde_json::to_vec(&(true, &lists, &plain))?);
     let h = history()?;
     for row in rows.iter().filter(|r| eligible(r)) {
         if left == 0 {
             break;
         }
         let id = row["id"].as_str().context("Missing task id")?;
-        let list = row["shape"] == "list-item";
-        let (choices, key) = if list {
-            (&lists, &lists_key)
+        // Something to buy can still be for one project. The lists go first.
+        let (asks, key) = if row["shape"] == "list-item" {
+            (vec![(&lists, true), (&plain, false)], &both_key)
         } else {
-            (&plain, &plain_key)
+            (vec![(&plain, false)], &plain_key)
         };
-        if choices.is_empty() || h.last.contains_key(id) {
+        if asks.iter().all(|(choices, _)| choices.is_empty()) || h.last.contains_key(id) {
             continue;
         }
         let name = row["name"].as_str().context("Missing task name")?;
@@ -146,20 +162,27 @@ pub(super) async fn read<'a>(
             continue;
         }
         let (provider, model) = reader(id)?;
-        let choice = capture::read_project(provider.as_ref(), model, name, choices)
-            .await
-            .with_context(|| format!("Could not read {id}."))?;
+        let mut choice = None;
+        for (choices, list) in asks {
+            choice = capture::read_project(provider.as_ref(), model, name, choices)
+                .await
+                .with_context(|| format!("Could not read {id}."))?
+                .map(|p| (p, choices, list));
+            if choice.is_some() {
+                break;
+            }
+        }
         left -= 1;
-        if let Some(p) = choice {
+        if let Some((p, choices, list)) = choice {
             // Renames and date edits move the activity stamp without
-            // necessarily writing a log line. Check the whole row too.
+            // necessarily writing a log line. Check the row too.
             let still_listed = projects(list)? == *choices;
             let log = auto::log_of(id)?;
             if still_listed
                 && !log.iter().any(|e| e["kind"] == "project")
                 && log.iter().filter(|e| auto::by_owner(e)).count()
                     == h.owner_acts.get(id).copied().unwrap_or_default()
-                && find_task_with(prepared, id).await? == *row
+                && same(&find_task_with(prepared, id).await?, row)
             {
                 if list {
                     mark.offer = Some(p.node_id.clone());
@@ -288,6 +311,8 @@ esac"#,
             } else if text.contains("Tea") {
                 assert!(!text.contains("Lamp") && text.contains("1. \"Groceries\""));
                 "1"
+            } else if text.contains("Shade ring") && text.contains("Groceries") {
+                "none"
             } else {
                 assert!(!text.contains("Groceries"), "a checklist is only offered");
                 if text.contains("Edit me") {
@@ -371,6 +396,15 @@ esac"#,
         assert_eq!(cards["items"][1]["project_by_mecha"], true);
         assert_eq!(cards["items"][0]["list_offer"], "b");
         sweep(None, 3).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_item_for_no_checklist_can_still_be_for_a_project() -> Result<()> {
+        let (_bin, home) = fixture(json!([{"id":"t","name":"Shade ring","shape":"list-item"}]))?;
+        fs::write(home.dir.join("projects"), PROJECTS)?;
+        sweep(Some("1"), 3).await?;
+        assert_eq!(board(&home.dir)["tasks"][0]["project_id"], "a");
         Ok(())
     }
 
