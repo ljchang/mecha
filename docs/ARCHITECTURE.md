@@ -7348,9 +7348,9 @@ run can see the shape. A saved lane survives the reading. Checklist items
 are not read, here or by the sweep, including the recheck before saving.
 For other captures, the scheduler's tick starts `tasks sweep`
 every fifth minute (`CAPTURE_SWEEP_MINUTES`)
-and never while schedules are paused. It reads three names, newest first,
-whatever their age. The reader asks nothing of a model
-when the graph's rows carry no `shape` field at all.
+and never while schedules are paused. The three readings go to shapes first,
+then project readings, newest first in each pass. The reader asks nothing
+of a model when the graph's rows carry no `shape` field at all.
 
 **The sweep parks before it reads** (`someday::sweep`, W25). Saving a
 reading is activity to the graph, so an idle task read first would start
@@ -7362,6 +7362,40 @@ play, or open work that is unsettled or had an event in those sixty days
 A store it cannot read moves nothing, that sweep reads only the last
 week's captures, and `mecha doctor` says so (`doctor::check_sweep`).
 The log names the harness.
+
+**A project reading cannot authorize work** (W24). Under the same
+`capture.lock` and seat, `capture::read_project` sees only the quoted task
+name and numbered names of active projects that are not checklists. A single
+in-range number selects an existing id, and it must be the same project when
+a list of two or more is asked again in reverse. Where the provider sends
+schemas (`structured_output`) the reply is held to one: left free, the model
+explains itself first, and with one project on offer 15 of 24 clear names
+were read as no match. A local reader held to a schema answers at temperature zero
+(`tasks::steady`), since a kept answer must not be a draw. Of made-up names,
+42 of 42 clear ones were then filed and 7 of 90 vague ones, against 42 of 90
+asked once and freely in looser words (qwen4-35b, 2026-12-27). A reading is
+up to two calls, or four for a list item that fits no checklist. Those
+stricter words also turned milk away from Groceries, so a list item is asked
+in looser ones. A list item sees the checklists first and gets an offer,
+since a task filed on one loses its Start. One that fits no checklist is
+then read like any other name: planks for a shed are bought for the shed.
+The owner's tap uses the usual filing route. Skip generated mail names and
+any task with a parent or **any** project event, including a clear. Before
+saving a match, compare the choices, the owner's log count, the absence of
+project events and the row. The activity stamp covers edits the log omits.
+The graph has no conditional project write, so a change after this check can
+still race the update.
+
+A changed parent and its event both count as activity in the graph.
+Parking first keeps an idle task from getting another sixty days.
+An applied label restarts the clock once. Keep misses and list offers
+in `task-labels` under the mecha home, one receipt per task with digests
+of the name and eligible choices plus an optional list id. Sorting by id
+keeps W26 activity and pins out of that digest. Otherwise every filing
+could make the sweep read the whole board again. The Tasks page and
+`tasks labels` use the graph's oldest-first log. The last project event
+identifies who chose the label. Count an owner change or clear once
+against the harness application it replaces.
 
 **Only the owner can turn an offer into an automatic start** (W1).
 `capture::auto::AutoStarts` keeps the time each kind was turned on in
@@ -7380,8 +7414,8 @@ tap, `words_are_the_owners` reads the graph's log: the owner made the task,
 or the harness made it and named it from typed mail fields, and nobody else
 wrote its notes. The name alone proves nothing, since a model can copy it.
 A task from before the log is offered only. The log does not say who set the
-context tag, the project, who a task waits on or where it came from, so
-`auto::opening` leaves them out of what the run is told.
+context tag, who a task waits on or where it came from. A project can
+be a model's choice. `auto::opening` leaves all four out of the run.
 It creates a file exclusively under `task-attempts` before spawning.
 A refused spawn spends the attempt too. The child consumes the token,
 takes the usual background seat and rechecks all of it. A sweep that cannot
@@ -9220,11 +9254,13 @@ name fails on every start rather than only on the runs that needed it.
 
 ### Every task change carries who and where
 
-The graph logs creation, status moves, changes to shape, lane and `now`, and the fact
-that notes changed. Its `task_event` rows (mecha-graph's `gtd::TaskEvent`)
-keep the time spent in each status and never contain the note text.
+The graph logs creation, status moves, changes to shape, lane, project and `now`,
+moves to and from Someday, and the fact that notes changed. Its `task_event` rows (mecha-graph's `gtd::TaskEvent`)
+keep the time spent in each status and never contain the note text. A
+project row says `applied`, `changed` or `cleared` and names the project in
+`to_project_id`, which is how a card knows whose label it shows.
 On each `kg_task_create` and each `kg_task_update` that sets status,
-shape, lane, notes or now, `tasks::stamp` adds two words for who made the change
+shape, lane, project, notes or now, `tasks::stamp` adds two words for who made the change
 and through which door (`closure::LogWords`).
 
 - **The words are closed and are never a name.** The graph stores what
@@ -11223,6 +11259,32 @@ Results and `show --last`. The transcript, prompt and next run's carry
 never receive it. An otherwise quiet answer with open asks still
 delivers. Its token remains recorded so the carry skips it, and its
 conclusion still governs the bell.
+
+**The week belongs to a delivery.** Under the per-trigger run lock,
+`list_asks` also checks `RunRecord::week_of` against the ISO week year
+and week in the schedule's zone at delivery. A catch-up slot can belong
+to last week. Only a successful delivery carrying the section gets the
+mark, and only when the board and its log both answered: a graph slow to
+start on Monday leaves the week owed for one more delivery, marked
+`partial`, and never longer, or a graph that is gone would repeat the
+section in every briefing. A list cut short by the server's cap
+spends it, since it would be cut short every day. With no notify command, Results is the delivery. A crash after
+notify but before the ledger append can repeat it. Keep the text after
+the asks in `ask_briefing`. On a quiet day only a fixed heading or the
+ask count enters `summary`. Carry and distillation read the transcript.
+Slack picks up its own thread's turns and reads just status for the
+schedule list.
+
+`week::summary` joins the current board to the whole task log. The
+latest status dates a wait. Recent board activity can mean a new
+hand-off under that same status, so the old date alone cannot prove
+a long wait. A label correction can replace a filing older than seven
+days. Count only explicit harness filings and moves.
+The bell omits most manager runs. Use clock starts from the ledger,
+woken follow-ups and the latest task start a workflow can attribute.
+Read its outcome between the start and end events, since a later chat
+turn could otherwise hide a failure. Keep the readable parts and name
+any gap. The terminal reads the same view without spending the week.
 
 `closed_over_three_days` uses the original opening and decision times
 for settled records. A missing or reversed interval is a gap. Open
@@ -15425,10 +15487,11 @@ its outside origin.
 
 ## Work notes
 
-`work_notes` is the shadow writer in `WORK-NOTES-DESIGN.md` §9. The
+`work_notes` is the local writer in `WORK-NOTES-DESIGN.md` §9. The
 nightly script runs it after distill. It shares the resident chat slot,
 the router hold and the background seat. A disabled writer returns before
-the router probe. No agent, tool or recall path reads its output.
+the router probe. When recall is also on, web chats can search the
+current entries (§Recall).
 
 - **Read one snapshot in order.** The first writer kept the ends of a
   long chat and missed every owner decision in the middle. Give each
@@ -15461,7 +15524,7 @@ the router probe. No agent, tool or recall path reads its output.
   in rank order, newest first within a topic, then show them in store order.
   Count the whole serialised block, including labels, ids and escapes.
   Counting text alone let 704 short entries take 64,884 characters.
-- **Only a quarantined writer may use an outside label.** Give it the
+- **Only a quarantined writer may write from an outside label.** Give it the
   name and summary before matching or showing topics. Identical
   placeholders mixed unrelated work and hid near duplicates. A chat
   matches names across boards, preferring a topic without a board.
@@ -15506,9 +15569,57 @@ for the whole door (`serve::chat::Recall`).
   (`PendingNote`, `LateFailure`): unnamed, the note marked every chat that
   made a picture and was not written in again as unknown, 195 passages of
   nine chats in the first real index. A result is
-  `.from_outside()` exactly when a passage in it is. Memory is not outside
+  `.from_outside()` when a passage or note in it is outside content. Memory is not outside
   content for being memory (the owner's ruling, 2026-11-16), and nothing
   here clears an origin: that waits on an offline pass.
+- **Hand over quarantined entries automatically only after an outside
+  read** (owner, 2026-12-27). An automatic search must never make a clean chat
+  untrusted. `from_the_door` keeps `clean` set for passages and adds
+  `quarantined_notes` only from the conversation's taint before a turn
+  or the loop's live taint after dispatch. A first outside read qualifies
+  immediately. The whole outside result keeps its envelope under
+  `DELIVERY_STEM` or `CUE_STEM`. Clean results keep the chat's own voice.
+  A resumed chat recognizes the envelope even if its taint checkpoint
+  was lost, from its first call on: the search before that turn still reads
+  the checkpoint and may withhold. The stem alone also occurs on clean one-shot deliveries.
+  `ResultRecall::outside_stem` leaves the one-shot voice option unchanged.
+- **Read current entries on each search.** With recall and work notes on,
+  the web host supplies `SessionMemory::notes_kept` and `Kept::current`.
+  Forget, withdrawal, replacement and closure must take effect before
+  another refresh. Only a quarantined entry may use an outside label.
+  The plaintext index caches a vector keyed by the digest of the topic
+  name, summary and entry text. Refresh drops obsolete vectors, clears
+  both kinds on a width change and embeds missing texts. Forgetting
+  any session drops every note vector, since a digest names no session, and
+  the next refresh makes the rest again; switching notes off drops them too. A search skips
+  entries without vectors. An unreadable fold leaves passages available,
+  logs a warning and shows up on the `work_notes` row.
+  `memory_session::current_notes` keeps the last read while the store, its
+  key and identity and the marks ledger are untouched, and never while a
+  journal is there: one open and scan took 0.65 s on the owner's home, and
+  a turn can make five searches.
+- **Two lists say what is history.** `spans::admitted` decides whose passages are
+  indexed, and `work_notes::eligible` whose sessions are noted, which adds
+  terminal chats and board tasks. A chat can so be handed a note from a
+  session whose passages it would not be. The entry's origin still governs it.
+- **Notes and passages share two places.** Rank notes first, omit passages
+  from their sessions and show each body once. For passages, count uncommon
+  words over the union of conversations. A note's label helps match it but cannot
+  turn an echo of the query into news. Use the entry id to suppress
+  repeats. The `work_notes` row counts entries handed over and the
+  quarantined entries that would have taken a place in a clean chat.
+- **A note has its own rule for the owner's message.** It is handed over at
+  `handover_floor` by likeness alone (only for an embedder whose two floors
+  differ; the count below is the default embedder's), or from `recall_floor` when it shares
+  one uncommon word of its topic's name or two of its own, uncommon among
+  notes. Held to the passages' rule, 1 of 197 of the owner's past messages
+  was handed a note; with this, 34 were, and 15 when only clean notes are
+  allowed (2026-12-27, notes from an earlier writer; a reading of the
+  matches found somewhat over half of use). The search after a call keeps
+  the passages' rule (`after_call`): a long result shares a word with
+  nearly any topic, and that case is not measured.
+- **A note is dated by its session, in the owner's zone** (`note_day`), not
+  by when it was written: a reread gave every September note December's date.
 - **The web chat is handed clean passages only.** The door asks with
   `clean: true`; what that leaves out is counted in the index itself and
   never said to the run. **The index's readout is its own file, not a
@@ -15537,10 +15648,10 @@ for the whole door (`serve::chat::Recall`).
   and the model's own share, and the session's id the door names, which
   outlives a resume's new page key. So neither search hands again what the
   other did (review of #890), and a resumed chat is not handed again what
-  the door handed it (review of #899). What the model alone was handed
-  after the door's last search is under the page key only, and a resume
-  forgets it. A model that calls `span_recall` itself
-  gets outside passages as outside content, envelope and taint and all.
+  the door handed it (review of #899). A recorded web turn now names its
+  session on model calls too (`ToolCtx::recorded_session`). A model that
+  calls `span_recall` itself can get outside passages and quarantined
+  entries, with the usual envelope and taint.
 - **A hand-over nobody asked for must bear on the question**
   (`crate::relevance`, 2026-12-24). The door sends `unasked: true`, and a
   passage then clears `Thresholds::handover_floor` and shares at least two
@@ -15558,15 +15669,14 @@ for the whole door (`serve::chat::Recall`).
   owner's words, such a line was the nearest passage to every later one of
   its kind.
 - **Which sessions are history is a closed list read from each header**
-  (`quotable`): one-shot runs, and web chats for the shared index. A
+  (`spans::admitted`): one-shot runs, and web chats for the shared index. A
   persona's chat, a call, a delegated task, a front-door conversation and a
   test are never indexed. The header is read on every pass; the body only
   when the file's length changed.
 - **One tool, many chats.** The registry is shared, so the conversation is
   an argument: its own session is left out of its searches and what it was
-  handed is remembered under its id. A call the model makes itself names no
-  conversation: what it is handed is remembered under the conversation its
-  turn is stamped with, and its own session's passages are not left out. The tool is on the agent only while
+  handed is remembered under its id. An unrecorded chat has only its
+  page key. The tool is on the agent only while
   the switch is on, so the tool list does not change per chat.
 - **A chat that is told nothing is left as it was.** `span_recall` declares
   private data for what it may return, and a dispatch arms on what is

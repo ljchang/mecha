@@ -5,10 +5,16 @@ the index that makes them findable. See **Built so far** for implementation stat
 
 ## Built so far
 
-Step 1 runs in shadow. The encrypted store takes a pass directly as a
-hidden capture, including its byte offset, counts and entries. The owner
-can inspect the fold with `mecha notes list`, `show` and `stats`. Only
-the isolated writer sees candidate entries. No run receives a note.
+Web chats search current work notes with passages (§9 step 2, §12.3 C,
+first part). Enable `recall` and `work_notes` with `memory` and a whole
+encrypted store. Notes take the first places in the same two results.
+A clean chat gets only clean entries automatically. A chat that has
+already read outside content can receive quarantined entries marked
+as outside content (§10.3). The benchmark arms remain open.
+
+The encrypted store takes a pass as a hidden capture, including its byte
+offset, counts and entries. The owner can inspect the fold with
+`mecha notes list`, `show` and `stats`.
 
 The writer rereads chats with open items and decisions in view (§5).
 In the second run (278 sessions, 400 entries, no failed reads), one
@@ -18,7 +24,7 @@ a decision that went beyond its quote.
 The writer uses the existing local chat model and nightly schedule.
 It needs a `memory-prototype` build and both `memory` and `work_notes`
 enabled. The switch ships off. The numbers in §11 describe the starting
-point. Measuring accuracy and deciding what to serve still lie ahead.
+point. Measuring accuracy still lies ahead.
 
 ## 1. The gap
 
@@ -147,9 +153,9 @@ current notes for its likely topics, and returns operations.
 A note reaches later sessions, so a planted one would persist.
 
 - **A session that held outside content writes only quarantined entries**,
-  and unknown counts as outside. They never appear in the index or a
-  hand-over. The `note` tool can return them, separately, as outside content,
-  which arms the interlock as any such result does.
+  and unknown counts as outside. Automatic recall can hand them to a
+  chat that has already read outside content. A model's direct search
+  can also return them. Either way the result is outside content.
 - **A topic's name and summary are built from clean entries only.** A topic
   with none is absent from the index.
 - **The rule is per session, not per message.** The owner's "yes" after a
@@ -159,8 +165,7 @@ A note reaches later sessions, so a planted one would persist.
 - **No tool writes a note.** The model asks for nothing; the pass reads the
   record. The writer has no tools.
 - **Forgetting a session** removes its entries and restores anything they
-  superseded. `crate::forget` has to be taught this before the first entry is
-  written.
+  superseded. The next search reads the fold again.
 
 The cost is real: 47 of 79 indexed sessions held outside content, so most
 work may be written only in quarantine. Step 1 counts it on the sessions the
@@ -215,10 +220,10 @@ without it has no notes.
    how many entries it holds from sessions with outside content. That is a
    count in the harness's words, and it carries none of their text.
 2. **Scheduled prompts write no notes; Autopilot's runs do.**
-3. **Open, for step 2, with step 1's numbers:** whether a quarantined entry
-   may be handed over when it matches, as outside content. It would make most
-   notes useful unasked. The cost is that the conversation then cannot fetch
-   an address the model chooses.
+3. **Closed 2026-12-27.** Hand a matching quarantined entry to a chat
+   automatically only after the chat has read outside content. Mark the
+   result as outside content. An automatic search must never make a clean
+   chat untrusted. Outside passages stay excluded from automatic searches.
 
 ## 11. Review of agent memory as it stands (2026-12-25)
 
@@ -319,7 +324,7 @@ what it replaces in the same pull request.
 |---|---|---|
 | A | Notes in shadow (§9 step 1); lessons on related tools pool | Nothing yet |
 | B | Remove the experiment-only code | About 20,000 lines. The owner's plan of 2026-11-14, approved 2026-12-25 |
-| C | One hand-over door: notes, passages and past attempts through one search | The task-only opening search; the separate attempts hand-over; the unused episode and concept hand-overs |
+| C | Web chats now search notes and passages together. Board tasks and past attempts remain open. | The task-only opening search; the separate attempts hand-over; the unused episode and concept hand-overs |
 | D | Give chat step lists their own binding | The per-turn copy of web chats |
 | E | Lessons move into agent memory and are handed over when relevant | The learned-rules files, the always-on rules block, the nightly replay and its ledgers |
 | F | One reading pass | `reflect` as a pass of its own; `mecha`'s own episodes in the graph, once notes cover them |

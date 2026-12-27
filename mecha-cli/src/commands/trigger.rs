@@ -201,7 +201,7 @@ pub struct AddArgs {
     /// With the browser on, use a nonempty --tool list that omits browse.
     #[arg(long)]
     pub carry_last_answer: bool,
-    /// Add what is waiting on me to the delivery, up to ten things that need you.
+    /// Add up to ten open asks and a weekly summary at delivery.
     #[arg(long)]
     pub list_asks: bool,
     /// Create it switched off.
@@ -491,7 +491,7 @@ fn show(name: &str, last: bool) -> Result<()> {
         println!("  notify      {n}");
     }
     if t.list_asks {
-        println!("  asks        adds what is waiting on you to delivery");
+        println!("  asks        adds open asks and a weekly summary");
     }
     if t.carry_last_answer {
         println!("  carries     its last answer, and that run's taint, into the next run");
@@ -1529,9 +1529,7 @@ async fn fire(
     .await;
     let record = &mut attempt.record;
     let notice = settle(t, record, ran, asked_question);
-    if let Some(notice) = delivery(t, record, notice).await {
-        record.notify_error = notify(t, &workspace_of(t), &notice);
-    }
+    delivery(t, record, notice, Utc::now()).await;
     if stop.is_some_and(CancellationToken::is_cancelled) {
         attempt.progress.disqualify();
     }
@@ -1548,31 +1546,59 @@ async fn fire(
 
 /// Run only after settlement, including when a quiet answer produced no
 /// notice. Setup failures without a delivery keep their normal retry path.
-async fn delivery(t: &Trigger, record: &mut RunRecord, notice: Option<String>) -> Option<String> {
-    if !t.list_asks || (notice.is_none() && !record.is_quiet()) {
-        return notice;
-    }
-    let list = match super::asks::read(Some(record)).await {
-        Ok(list) => list,
-        Err(_) => {
-            eprintln!("mecha: could not read open asks for delivery");
-            return notice;
+async fn delivery(
+    t: &Trigger,
+    record: &mut RunRecord,
+    mut notice: Option<String>,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    let mut carried = None;
+    if t.list_asks && (notice.is_some() || record.is_quiet()) {
+        // ISO week year can differ from calendar year. Use delivery time,
+        // since a catch-up or retry can be for last week's slot.
+        let key = now
+            .with_timezone(&t.tz(config_tz()))
+            .format("%G-W%V")
+            .to_string();
+        match super::asks::read(Some((record, &key)), now).await {
+            Ok((list, week)) => {
+                for gap in &list.gaps {
+                    eprintln!("mecha: could not read {gap} in full for delivery");
+                }
+                let asks = list.briefing(now);
+                if record.is_quiet() {
+                    if let Some(asks) = &asks {
+                        record.summary = first_line(asks);
+                    } else if week.is_some() {
+                        record.summary = "Weekly summary".into();
+                    }
+                }
+                carried = week
+                    .as_ref()
+                    .map(|w| mecha_core::week::receipt(&key, w.whole));
+                let footer = [asks, week.map(|w| w.text)]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                if !footer.is_empty() {
+                    record.ask_briefing = Some(footer.clone());
+                    notice = Some(match notice {
+                        Some(text) if !text.trim().is_empty() => format!("{text}\n\n{footer}"),
+                        _ => footer,
+                    });
+                }
+            }
+            Err(_) => eprintln!("mecha: could not read open asks for delivery"),
         }
-    };
-    for gap in &list.gaps {
-        eprintln!("mecha: could not read {gap} in full for delivery");
     }
-    let Some(footer) = list.briefing(Utc::now()) else {
-        return notice;
-    };
-    if record.is_quiet() {
-        record.summary = first_line(&footer);
+    if let Some(text) = &notice {
+        record.notify_error = notify(t, &workspace_of(t), text);
+        if record.notify_error.is_none() {
+            record.week_of = carried;
+        }
     }
-    record.ask_briefing = Some(footer.clone());
-    Some(match notice {
-        Some(text) if !text.trim().is_empty() => format!("{text}\n\n{footer}"),
-        _ => footer,
-    })
+    notice
 }
 
 /// Tell the owner about a run that concluded in a way that needs them
@@ -3079,7 +3105,7 @@ mod tests {
         assert!(notice.is_none() && row.is_quiet());
         let before = Notification::of_trigger_run(&row);
         t.list_asks = true;
-        assert!(delivery(&t, &mut row, None).await.is_none());
+        assert!(delivery(&t, &mut row, None, Utc::now()).await.is_none());
         assert!(row.is_quiet());
         let store = QuestionStore::open(home.dir.join("questions")).unwrap();
         let q = store
@@ -3095,8 +3121,10 @@ mod tests {
                 Some("fog".into()),
             )
             .unwrap();
-        assert!(delivery(&morning(), &mut row, None).await.is_none());
-        let text = delivery(&t, &mut row, None).await.unwrap();
+        assert!(delivery(&morning(), &mut row, None, Utc::now())
+            .await
+            .is_none());
+        let text = delivery(&t, &mut row, None, Utc::now()).await.unwrap();
         assert_eq!(text, "1 thing waiting on you\ntell · fog · waiting 0m");
         assert_eq!(row.ask_briefing.as_deref(), Some(text.as_str()));
         assert!(!row.is_quiet());
@@ -3105,7 +3133,7 @@ mod tests {
         let mut normal = RunRecord::started("morning", Some(Utc::now()), false);
         let notice = settle(&t, &mut normal, Ok("Rain".into()), |_| unreachable!());
         assert_eq!(
-            delivery(&t, &mut normal, notice).await.unwrap(),
+            delivery(&t, &mut normal, notice, Utc::now()).await.unwrap(),
             format!("Rain\n\n{text}")
         );
         assert_eq!(normal.summary, "Rain");
@@ -3115,12 +3143,164 @@ mod tests {
             delivery(
                 &t,
                 &mut RunRecord::started("morning", None, false),
-                Some("Rain".into())
+                Some("Rain".into()),
+                Utc::now()
             )
             .await
             .as_deref(),
             Some("Rain")
         );
+    }
+
+    #[tokio::test]
+    async fn week_is_spent_only_by_delivery_in_the_local_iso_week() {
+        use mecha_core::conclusion::QUIET_TOKEN;
+        let home = crate::testenv::HomeGuard::new("week-delivery");
+        let store = open().unwrap();
+        let mut t = morning();
+        t.workspace = Some(home.dir.clone());
+        t.timezone = Some("America/New_York".into());
+        t.list_asks = true;
+        // Monday in UTC can still be Sunday here. The clock springs
+        // forward on March 14, so next Monday arrives an hour earlier.
+        for (when, fail, expected) in [
+            ("2026-12-30T13:00:00Z", true, Some("2026-W53")),
+            ("2026-12-31T13:00:00Z", false, Some("2026-W53")),
+            ("2027-01-01T13:00:00Z", false, None),
+            ("2027-01-04T04:59:00Z", false, None),
+            ("2027-01-04T05:00:00Z", false, Some("2027-W01")),
+            ("2027-03-08T05:00:00Z", false, Some("2027-W10")),
+            ("2027-03-15T03:59:00Z", false, None),
+            ("2027-03-15T04:00:00Z", false, Some("2027-W11")),
+        ] {
+            let now: DateTime<Utc> = when.parse().unwrap();
+            let slot = now - chrono::Duration::hours(2);
+            let mut prior = RunRecord::started("lights", Some(slot), false);
+            prior.started_at = slot;
+            store.append_run(&prior).unwrap();
+            let mut row = RunRecord::started("morning", Some(slot), false);
+            row.started_at = slot;
+            row.tool_denied = Some(0);
+            t.notify = fail.then(|| "exit 3".into());
+            let notice = settle(&t, &mut row, Ok(QUIET_TOKEN.into()), |_| unreachable!());
+            let text = delivery(&t, &mut row, notice, now).await;
+            assert_eq!(text.is_some(), expected.is_some(), "{when}");
+            assert_eq!(row.notify_error.is_some(), fail);
+            assert_eq!(row.week_of.as_deref(), expected.filter(|_| !fail));
+            if let Some(text) = text {
+                assert!(text.starts_with("Past 7 days\nmecha did"), "{text}");
+                assert!(!row.is_quiet());
+                assert_eq!(row.summary, "Weekly summary");
+            }
+            store.append_run(&row).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn week_follows_the_asks_and_never_reaches_the_next_prompt() -> Result<()> {
+        use crate::testenv::{GraphBin, HomeGuard};
+        use mecha_core::{notification::StartedBy, workflow::WorkflowStore};
+        use std::fs;
+        let home = HomeGuard::new("week-prompt");
+        let graph = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../eval/fixtures/board_server.py");
+        fs::write(home.dir.join("config.toml"),format!(
+            "[features]\ngraph=true\n[[mcp]]\nname=\"graph\"\ncommand=\"python3\"\nargs=[{graph:?}]\n[mcp.env]\nMECHA_FIXTURE_DIR={:?}\n",home.dir
+        ))?;
+        fs::write(
+            home.dir.join("board.json"),
+            r#"{"v":1,"next":3,"tasks":[
+            {"id":"a","name":"Fold\ncranes","status":"done"},
+            {"id":"b","name":"Sort pebbles","status":"next"}]}"#,
+        )?;
+        let _bin = GraphBin::new(
+            &home,
+            r#"[ "$*" = "task-log --json" ] || exit 2
+cat "$MECHA_HOME/events""#,
+        );
+        let now = Utc::now();
+        let then = now - chrono::Duration::hours(1);
+        assert!(super::super::asks::week()
+            .await?
+            .unwrap()
+            .contains("task log could not be read"));
+        let mut partial = morning();
+        partial.list_asks = true;
+        let mut row = RunRecord::started("morning", Some(now), false);
+        let text = delivery(&partial, &mut row, Some("Rain".into()), now).await;
+        assert!(text.unwrap().contains("task log could not be read"));
+        let key = now.format("%G-W%V").to_string();
+        assert_eq!(row.week_of, Some(format!("{key} partial")), "still owed");
+        // One more try, and then the week is spent. Another store, so the
+        // rest of this test starts with the week owed.
+        let ledger = home.dir.join("triggers");
+        open()?.append_run(&row)?;
+        for sent in [Some(key), None] {
+            let mut next = RunRecord::started("morning", Some(now), false);
+            let text = delivery(&partial, &mut next, Some("Rain".into()), now).await;
+            assert_eq!(text.unwrap() != "Rain", sent.is_some());
+            assert_eq!(next.week_of, sent);
+            open()?.append_run(&next)?;
+        }
+        fs::remove_dir_all(&ledger)?;
+        fs::write(
+            home.dir.join("events"),
+            serde_json::json!([
+                {"task_id":"a","kind":"status","at":then,"to":"done","actor":"owner"}
+            ])
+            .to_string(),
+        )?;
+        let work = WorkflowStore::default_store()?;
+        for (id, by) in [("b", StartedBy::Manager), ("c", StartedBy::Owner)] {
+            let run = work.start_task(id, "Pebbles", "fog", &home.dir, by, then)?;
+            work.finish_task(id, run.run_id(), true, vec![], vec![], then)?;
+        }
+        let store = open()?;
+        let sessions = Session::default_dir()?;
+        let id = ran(&store, &sessions, &then.to_rfc3339(), "Rain", CLEAN);
+        let mut row = RunRecord::started("morning", Some(now), false);
+        row.session_id = Some(id.clone());
+        let mut t = morning();
+        t.carry_last_answer = true;
+        let notice = settle(&t, &mut row, Ok("Rain".into()), |_| unreachable!());
+        let preview = super::super::asks::week().await?.unwrap();
+        assert_eq!(
+            preview,
+            "Past 7 days\nFinished (1)\nFold cranes\nStuck (1)\n\
+            Sort pebbles · last run failed\nmecha did · 1 run (1 failed)"
+        );
+        QuestionStore::open(home.dir.join("questions"))?.park_as(
+            Resume::Chat,
+            "Private?",
+            vec![],
+            "sky",
+            None,
+            None,
+            Default::default(),
+            None,
+            Some("fog".into()),
+        )?;
+        assert_eq!(delivery(&t, &mut row, notice.clone(), now).await, notice);
+        assert!(row.ask_briefing.is_none() && row.week_of.is_none());
+        t.list_asks = true;
+        let text = delivery(&t, &mut row, notice, Utc::now()).await.unwrap();
+        assert!(
+            text.starts_with("Rain\n\n1 thing waiting on you\n")
+                && text.ends_with(&format!("\n\n{preview}")),
+            "{text}"
+        );
+        assert_eq!(row.summary, "Rain");
+        store.append_run(&row)?;
+        let (from, block) = last_answer(&store, &sessions, &t, chrono_tz::UTC)?.unwrap();
+        assert_eq!(from, id);
+        let prompt = first_turn(&t.prompt, Some(block)).text();
+        assert!(prompt.contains("Rain"));
+        for secret in ["Fold cranes", "Sort pebbles", "Past 7 days"] {
+            assert!(!prompt.contains(secret));
+            assert!(!fs::read_to_string(Session::find(&sessions, &id)?)?.contains(secret));
+        }
+        Ok(())
     }
 
     fn armed_by(block: Option<String>) -> mecha_core::agent::Taint {

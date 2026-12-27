@@ -582,15 +582,36 @@ chats and one-shot runs said when it bears on the chat you are in: before a
 turn, by what you asked, and after a tool call, by what the call returned.
 It is off until you turn it on.
 
-- Only clean passages are handed over: your own words, and what was said or
+- With `memory` and `work_notes` also enabled, web chats search current
+  work notes first. Notes and passages share two places. A matching note
+  replaces passages from its session. Each note gives mecha's account of
+  that session. Decisions include your words. An open item may have been
+  finished since the note was written.
+- Automatic recall gives a clean chat only clean notes. This keeps recall
+  from making a clean chat untrusted. Once a chat has read outside content,
+  it can also receive quarantined entries, marked as outside content.
+  A direct `span_recall` search by the model can return outside passages
+  and quarantined entries even in a clean chat, which then becomes untrusted.
+- `mecha features` reports how many entries were handed over and how many
+  quarantined entries were held back from clean chats. If notes cannot be
+  read, the `work_notes` row says so and passage search still works.
+- Only clean passages are handed over automatically: your own words, and what was said or
   read in a session that nothing from outside (a web page, mail, an external
   server) had entered. What is left out is counted, and `mecha features`
   shows the count on the `recall` line beside what the index holds.
 - Persona chats, calls, delegated tasks, front-door conversations and test
-  sessions are never indexed.
+  sessions are excluded from the passage index.
+  Work notes come from a wider list: web and terminal chats, one-shot runs
+  and board tasks. So a web chat can be handed a note from a task or a
+  terminal chat, though never its passages.
 - The index lives under the mecha home (`spans/`) and is embedded by the
   local embeddings server. It is brought up to date in the background when
   a chat starts, so the first chat after a long history is indexed may be
   handed less.
 - Permanently deleting a session removes its passages from the index at
   once.
+- The passage index caches only vectors and hashes for work notes. Each
+  search reads the current entries from encrypted memory, so forgetting
+  or marking a session as an experiment, closing an item or replacing an
+  entry takes effect on the next search. A new entry can be found after
+  the next background update.

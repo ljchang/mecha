@@ -567,11 +567,25 @@ schedule name (or **Chat**) and time waiting. A final line counts
 any more. For example, a reminder might read
 `approve · Order lamps · waiting 2d`.
 
-The section goes to the schedule's delivery destination, including
-any `notify` command. Choose a destination where you can share those
-names. Questions, drafts and proposals stay out of the section.
-The model never sees the list. Open asks still reach you on a quiet
-day. With none open, delivery works as before. The bell works as usual.
+Once a week the same switch adds a short summary after the asks.
+Each schedule uses its own time zone. The week starts on Monday.
+If the first delivery is on Wednesday, you get the seven days up to
+Wednesday. A manual delivery counts too. A failed delivery, or
+one that could not read your tasks, leaves the summary due. Run `mecha tasks week` to see it now without changing
+the schedule.
+
+- **Finished** counts tasks moved to done in that time that are still done.
+- **Stuck** shows open tasks that are overdue, have waited over a week
+  or had a failed last attempt by mecha.
+- **mecha did** counts automatic runs and their outcomes, moves to
+  Someday, project labels applied and your corrections.
+
+Empty sections stay out. If a record could not be read, the summary
+says so. The harness builds both lists from records. The model never
+sees them. Both can reach you on a quiet day. The bell works as usual.
+
+Use a private destination for this schedule. Any `notify` command
+receives the task names. Questions, drafts and proposals stay out.
 
 ## Nothing to report
 
@@ -588,8 +602,9 @@ the model to stay quiet. A run you start by hand still delivers its
 answer. When such a run has nothing to share, what you receive is the
 sentence "Nothing to report."
 
-A quiet run keeps its `ok` slot. It skips `notify`, the bell and unread results.
-Tasks → Activity lists it as read in **Finished**. `mecha trigger runs`
+A quiet run keeps its `ok` slot. With no asks or weekly summary to add,
+it skips `notify`, the bell and unread results. Tasks → Activity lists
+it as read in **Finished**. `mecha trigger runs`
 and `show` say **nothing to report**. With `carry_last_answer` on, the
 next run gets the last real answer. The doctor still checks for a run
 that suddenly made no tool calls.

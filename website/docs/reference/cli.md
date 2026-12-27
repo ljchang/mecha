@@ -135,8 +135,11 @@ git log --oneline -20 | mecha run - --resume 20260805T091500
 
 ## `notes`
 
-Inspect what the local writer kept from idle sessions. Notes stay out of
-the assistant's prompts, tools and search results.
+Inspect what the local writer kept from idle sessions. Enable `recall`
+alongside `memory` and `work_notes` to let web chats find matching entries.
+Automatic recall keeps quarantined entries out of a clean chat. Once the
+chat has read outside content, it can receive them marked as outside
+content. A direct search by the model can also return them with that mark.
 
 | Command | What it does |
 |---|---|
@@ -1215,7 +1218,7 @@ lapsed group approvals; proposal age currently uses file modification time.
 The GTD board in the knowledge graph. `list` is the default subcommand.
 
 ```
-mecha tasks [list|add|read|sweep|auto|lane|shape|set|source|work|stop|steer] [ARGS]
+mecha tasks [list|add|read|sweep|labels|week|auto|lane|shape|set|source|work|stop|steer] [ARGS]
 ```
 
 Reached through the MCP tool surface (`kg_task_list` / `kg_task_create` /
@@ -1232,7 +1235,9 @@ server says so instead of showing an empty board.
 | `add` | `--project <NAME>` | parent project — **must already name a node on the graph**; an unknown name is an error, not an implicit node |
 | `add` | `--context <TAG>` | GTD context, e.g. `@email`, `@lab` |
 | `read` | `[ID] [--recent] [--limit N] [--json]` | Read the names of open tasks without a reading, newest first. Skip generated mail names. The default limit is three. An ID selects one task. `--recent` restricts the selection to the last seven days. |
-| `sweep` | `[--dry-run]` | Move idle tasks to Someday, read names and start at most one task. |
+| `sweep` | `[--dry-run]` | Move idle tasks to Someday, read names for shapes and projects and start at most one task. |
+| `labels` | | Count labels mecha applied, how many you changed or cleared, and the correction rate from the task log. A dash means no labels were applied. |
+| `week` | | Show what finished in the last seven days, what is stuck now and what mecha did. This leaves the next [weekly briefing](/docs/features/automation/triggers#add-open-asks-to-a-briefing) due. |
 | `auto` | `[<KIND> on\|off]` | List automatic starts and when you enabled them, or change one kind. |
 | `lane` | `<ID> yours\|mecha\|shared` | Choose `yours` or the default for this task. |
 | `shape` | `<ID> <SHAPE>` | Correct the reading and reset who takes the task. |
@@ -1289,8 +1294,14 @@ Only `mecha serve` starts a pending wake.
 Only you can correct a reading or change who takes the task. Neither
 command starts a run.
 
-`tasks sweep` moves idle tasks to Someday, then reads up to three unread
-names. It can then start one offered task, oldest first, if a background
+`tasks sweep` moves idle tasks to Someday, then makes up to three
+readings. Shapes come first. For an open task with no project history,
+one clear match among your active projects, checklists aside, applies the label. A
+`list-item` that fits a checklist gets an offer on its card instead. Generated mail
+names are skipped. An unclear match waits for a change to the name or
+eligible projects. Filing a task counts as activity.
+
+The sweep can then start one offered task, oldest first, if a background
 slot is free and schedules are running. The scheduler runs it every five minutes. `--dry-run` lists the
 tasks that would move and changes nothing. If anything that could hold a
 task cannot be read, no task moves.
@@ -1686,7 +1697,7 @@ mecha trigger [list|add|show|edit|rm|enable|disable|pause|resume|next|run|tick|d
 | `add` | `--watching <TEXT>` | What the check watches. Requires `--program-file`. |
 | `add` | `--program-file <PATH>` | Read the check program from a file or `-` for stdin. Requires `--watching`. |
 | `add` | `--address <URL>` | One public https address for the check, up to 500 characters. The program receives the decoded body as `page` and extracted text as `page_text`. Requires `--program-file` and at least 15 minutes between checks. |
-| `add` | `--list-asks` | Add the count and up to ten [open asks](/docs/features/automation/triggers#add-open-asks-to-a-briefing) at delivery, even on a quiet day. Off by default. |
+| `add` | `--list-asks` | Add up to ten [open asks and a weekly summary](/docs/features/automation/triggers#add-open-asks-to-a-briefing) at delivery, even on a quiet day. Off by default. |
 | `add` | `--carry-last-answer` | Give each run the previous answer. With browsing on, name the tools to keep with `--tool` and leave out `browse`, or omit this flag. See [Browsing on a schedule](/docs/features/automation/triggers#browsing-on-a-schedule). |
 | `add` | `--disabled` | Create it switched off. |
 | `add` | `--force` | Overwrite an existing trigger of the same name. |
@@ -2422,7 +2433,7 @@ mecha features disable <id>...
 | `invoices` | Needs the vault and its relay, which root installs: `sudo scripts/vault/install.sh --binary target/release/mecha-vault --relay target/release/mecha-vault-relay` (on a Mac, `scripts/vault/install-macos.sh` with the same arguments), then `mecha features enable invoices` writes the `[[mcp]]` entry. mecha builds and fetches nothing for it. Defaults off. |
 | `browser` | Linux only. Install Chrome or Chromium and `bubblewrap`, then run `mecha features enable browser`. Defaults off. |
 | `github` | Needs the GitHub CLI on `PATH`, logged in (`gh auth login`), and `~/.mecha/github/repos.toml`; install `scripts/mecha-github-collect.{service,timer}` to [collect](#github) on a schedule. Defaults off. |
-| `work_notes` | Requires `memory`, a `memory-prototype` build and a local chat provider. If there is no store yet, run `mecha memory-session init`; then `mecha features enable memory work_notes`. Defaults off. |
+| `work_notes` | Requires `memory`, a `memory-prototype` build and a local chat provider. If there is no store yet, run `mecha memory-session init`; then `mecha features enable memory work_notes`. Defaults off. With `recall` on, the row reports entries handed to web chats and quarantined matches held back from clean chats. |
 
 Every optional feature has a switch in the global `config.toml`'s `[features]`
 table (see [Configuration](/docs/reference/configuration#features)), and the

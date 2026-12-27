@@ -8,6 +8,7 @@ pub mod learning;
 mod library;
 mod notes;
 pub use appraisal::{store_for_appraisals, KeptAppraisals, IN_RUN_MARKER};
+pub use notes::current_notes;
 pub(crate) mod native_writer;
 mod recall;
 pub use recall::{

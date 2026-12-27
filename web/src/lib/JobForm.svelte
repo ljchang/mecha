@@ -224,7 +224,7 @@
   {/if}
   <label class="check">
     <input type="checkbox" bind:checked={listAsks} />
-    <span>Add what is waiting on me <span class="hint">Ends the delivery with up to ten things that need you, even on a quiet day. Names, kinds and waiting times only.</span></span>
+    <span>Add what is waiting on me <span class="hint">Adds up to ten open asks, even on a quiet day. Once a week it also adds task names and counts. Use a private destination.</span></span>
   </label>
   <label class="check">
     <input type="checkbox" bind:checked={carry} />

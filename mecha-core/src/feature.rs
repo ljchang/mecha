@@ -82,7 +82,7 @@ pub enum Feature {
     /// in every build, and available only in one built with the cargo
     /// feature `memory-prototype` ([`crate::memory_home::BUILT`]).
     Memory,
-    /// The local writer over idle sessions. No run reads its work.
+    /// Local notes from idle sessions, searchable in web chats with recall.
     WorkNotes,
     /// What the owner made of the assistant's attempts, kept and named when
     /// a later run retraces one ([`crate::attempts`]): a draft edited or
@@ -224,7 +224,7 @@ impl Feature {
             Feature::System => "Machine state for the assistant",
             Feature::Browser => "Web browsing (signed in nowhere)",
             Feature::Code => "Code mode (programs over tool results)",
-            Feature::WorkNotes => "Work notes (written in shadow)",
+            Feature::WorkNotes => "Work notes",
             Feature::Memory => "Memory (what the assistant keeps from its own runs)",
             Feature::Corrections => {
                 "Corrections (drafts you changed or rejected, steers and next messages read as \
@@ -2068,6 +2068,26 @@ fn browser_state(_facts: &Facts) -> State {
     )
 }
 
+fn note_delivery(facts: &Facts) -> String {
+    if !switched_on(&facts.config, Feature::Recall) {
+        return "Web chats receive no notes while recall is off.".into();
+    }
+    let counts = match &facts.recall_index {
+        RecallIndex::Unreadable(_) => {
+            return "The recall index is unreadable. Note delivery is unknown.".into()
+        }
+        RecallIndex::Held(s) if s.notes_readable == Some(false) => {
+            return "Work notes were unreadable on the last attempt. Chats search passages only."
+                .into()
+        }
+        RecallIndex::Held(s) => s.notes_handed.zip(s.notes_withheld),
+        RecallIndex::Absent => None,
+    };
+    let tally = counts.map_or_else(|| "No counts kept yet.".to_string(), |(handed, held)|
+        format!("At least {handed} entries handed over and {held} quarantined entries held back from clean chats."));
+    format!("Web chats receive matching notes. {tally}")
+}
+
 fn own_state(facts: &Facts, f: Feature) -> State {
     let cfg = &facts.config;
     match f {
@@ -2397,8 +2417,8 @@ fn own_state(facts: &Facts, f: Feature) -> State {
             ))
         }
         Feature::WorkNotes => match cfg.provider(None) {
-            Ok((_,p)) if crate::work_notes::local(p) => on("writes idle sessions locally, for you alone"),
-            _ => off("the default provider is not local", "choose a local provider for `mecha notes write`"),
+            Ok((_,p)) if crate::work_notes::local(p) => on(format!("writes notes locally. {}", note_delivery(facts))),
+            _ => off(format!("the default provider is not local. {}", note_delivery(facts)), "choose a local provider for `mecha notes write`"),
         },
         // The home store, by its three files and no open (a page load asks
         // this, and an open reads the key). `state` has already answered for
@@ -3123,6 +3143,7 @@ mod tests {
             searches: Some(9),
             withheld: Some(4),
             search_ms: Some(18),
+            ..Default::default()
         });
         let State::On { detail } = recall(&facts) else {
             panic!("an index is on")
@@ -3158,6 +3179,30 @@ mod tests {
             panic!("an unreadable index is unknown")
         };
         assert!(reason.contains("not a database"), "{reason}");
+    }
+
+    #[test]
+    fn work_notes_report_delivery_and_unreadable_notes_separately() {
+        let mut facts = empty_machine();
+        assert!(note_delivery(&facts).contains("no notes"));
+        set_switch(&mut facts.config, Feature::Recall, true);
+        assert!(note_delivery(&facts).contains("No counts"));
+        let mut counts = crate::tool::spans::Standing {
+            notes_readable: Some(true),
+            notes_handed: Some(7),
+            notes_withheld: Some(3),
+            ..Default::default()
+        };
+        facts.recall_index = RecallIndex::Held(counts.clone());
+        let detail = note_delivery(&facts);
+        assert!(
+            detail.contains("7 entries handed over")
+                && detail.contains("3 quarantined entries held back")
+        );
+        counts.notes_readable = Some(false);
+        facts.recall_index = RecallIndex::Held(counts);
+        let detail = note_delivery(&facts);
+        assert!(detail.contains("unreadable") && detail.contains("passages only"));
     }
 
     #[test]
