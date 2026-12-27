@@ -3814,8 +3814,9 @@ pub fn register_proposed_jobs(
 /// Give the agent `propose_browse`, over the owner's store of proposed
 /// browses (`BROWSER-DESIGN.md` §8 item 3, BR4).
 ///
-/// Only beside `browse` itself: where the browser is off, turned off in
-/// `[tools]` or cannot start, a release could not run. And only from the web
+/// Only beside a browser that could run a release: `browse`, or `browse_site`,
+/// which starts nothing on this machine and so can be there without it. With
+/// only the second, only a site can be proposed. And only from the web
 /// chat, whose process lands the answer in the conversation that asked
 /// (`serve::chat::spawn_browse_answers`); a surface that could not bring the
 /// answer back must not offer to ask.
@@ -3824,7 +3825,7 @@ pub fn register_proposed_browses(
     cfg: &mecha_core::config::Config,
 ) -> Option<String> {
     let name = mecha_core::tool::propose_browse::NAME;
-    if agent.registry().get("browse").is_none() || !cfg.tools.registers(name) {
+    if !cfg.tools.registers(name) {
         return None;
     }
     // The names `browse_site` was built with, so the two cannot disagree.
@@ -3832,17 +3833,23 @@ pub fn register_proposed_browses(
         .registry()
         .get("browse_site")
         .map(|t| t.input_schema()["properties"]["site"]["enum"].take())
-        .and_then(|names| serde_json::from_value(names).ok())
+        .and_then(|names| serde_json::from_value::<Vec<String>>(names).ok())
         .unwrap_or_default();
+    let web = agent.registry().get("browse").is_some();
+    if !web && sites.is_empty() {
+        return None;
+    }
     match mecha_core::browse_proposal::BrowseProposalStore::open_default() {
         Ok(store) => {
-            agent.registry_mut().insert(Arc::new(
-                mecha_core::tool::propose_browse::ProposeBrowse::new(
-                    Arc::new(store),
-                    Arc::new(mecha_core::clock::SystemClock),
-                    sites,
-                ),
-            ));
+            let tool = mecha_core::tool::propose_browse::ProposeBrowse::new(
+                Arc::new(store),
+                Arc::new(mecha_core::clock::SystemClock),
+                sites,
+            );
+            agent.registry_mut().insert(Arc::new(match web {
+                true => tool,
+                false => tool.only_sites(),
+            }));
             None
         }
         Err(e) => Some(format!(
@@ -4148,7 +4155,7 @@ impl mecha_core::tool::ask::Asker for NoOneToAsk {
 /// | `show_file` | a front-end with a thread attached | 55 |
 /// | `propose_follow_up` | the web chat and the TUI, since 2026-11-18 | new |
 /// | `propose_job` | the web chat and the TUI, beside it | new |
-/// | `propose_browse` | the web chat, where `browse` is | new |
+/// | `propose_browse` | the web chat, where `browse` or `browse_site` is | new |
 /// | `wait_for` | delegated task runs and their resumes | new |
 /// | `propose_plan` | delegated task runs and their resumes | new |
 ///
@@ -4351,7 +4358,7 @@ mod proposed_browse_tests {
             "a stand-in"
         }
         fn input_schema(&self) -> serde_json::Value {
-            serde_json::json!({"type": "object"})
+            serde_json::json!({"type": "object", "properties": {"site": {"enum": ["acme"]}}})
         }
         async fn call(
             &self,
@@ -4362,20 +4369,25 @@ mod proposed_browse_tests {
         }
     }
 
-    /// Offered beside `browse` and nowhere else: without the browser a
-    /// release could not run.
+    /// Offered beside a browser that could run what is released, and for no
+    /// more than that browser could run.
     #[test]
     fn a_browse_is_proposed_only_where_one_could_run() {
         let _home = crate::testenv::HomeGuard::new("proposed-browse-offer");
-        for (beside, offered) in [("browse", true), ("fs_read", false)] {
+        for (beside, offered) in [("browse", true), ("browse_site", true), ("fs_read", false)] {
             let mut agent = crate::commands::serve::test_agent();
             agent.registry_mut().insert(Arc::new(Named(beside)));
             assert_eq!(
                 register_proposed_browses(&mut agent, &Config::default()),
                 None
             );
-            let held = agent.registry().get("propose_browse").is_some();
-            assert_eq!(held, offered, "beside {beside}");
+            let held = agent.registry().get("propose_browse");
+            assert_eq!(held.is_some(), offered, "beside {beside}");
+            if let Some(held) = held {
+                let required = &held.input_schema()["required"];
+                let needs_a_site = required.as_array().unwrap().iter().any(|r| r == "site");
+                assert_eq!(needs_a_site, beside == "browse_site");
+            }
         }
     }
 

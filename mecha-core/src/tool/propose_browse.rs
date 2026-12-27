@@ -23,6 +23,8 @@ pub struct ProposeBrowse {
     /// The sites `browse_site` knows, which a task may name instead of the
     /// open web.
     sites: Vec<String>,
+    /// Whether the open web can be browsed here too, or only [`Self::sites`].
+    web: bool,
 }
 
 impl ProposeBrowse {
@@ -31,7 +33,13 @@ impl ProposeBrowse {
             store,
             clock,
             sites,
+            web: true,
         }
+    }
+
+    /// Where `browse` is not there to run a task that names no site.
+    pub fn only_sites(self) -> Self {
+        ProposeBrowse { web: false, ..self }
     }
 }
 
@@ -76,10 +84,24 @@ impl Tool for ProposeBrowse {
                                 Leave it out for the open web.",
             });
         }
+        if !self.web {
+            schema["properties"]["site"]["description"] = json!(
+                "The user's own account to look in, opened signed in as them, to read and not to \
+                 change anything. The open web cannot be browsed here."
+            );
+            schema["required"] = json!(["task", "site"]);
+        }
         schema
     }
 
     fn owner_released_route(&self) -> Option<&'static str> {
+        if !self.web {
+            return Some(
+                "To look something up in one of the user's own accounts from here, call \
+                 `propose_browse` with its `site`: the user reads the task and releases it, and \
+                 the answer comes back to this conversation.",
+            );
+        }
         Some(
             "To look something up on the web from here, call `propose_browse` now: the user \
              reads the task and releases it, and the answer comes back to this conversation.",
@@ -127,6 +149,12 @@ impl Tool for ProposeBrowse {
                     self.sites.join(", ")
                 ),
             }));
+        }
+        if site.is_none() && !self.web {
+            return Ok(ToolOutput::err(format!(
+                "The open web cannot be browsed here. Name a `site`: {}",
+                self.sites.join(", ")
+            )));
         }
         if !taint.private {
             let tool = site.map_or("browse", |_| "browse_site");
@@ -191,6 +219,22 @@ mod tests {
         private: true,
         untrusted: false,
     });
+
+    /// With no `browse` to run it, a task for the open web is not offered to
+    /// the owner to release.
+    #[tokio::test]
+    async fn only_a_site_is_proposed_where_the_web_cannot_be_browsed() {
+        let (_d, store, t) = tool();
+        let t = t.only_sites();
+        assert_eq!(t.input_schema()["required"], json!(["task", "site"]));
+        assert!(t.owner_released_route().unwrap().contains("own accounts"));
+        let ctx = ctx(Some("chat-1"), PRIVATE);
+        let web = t.call(json!({ "task": "x" }), &ctx).await.unwrap();
+        assert!(web.is_error && web.content.contains("acme"));
+        assert!(store.items_counting().unwrap().0.is_empty());
+        let site = json!({ "task": "x", "site": "acme" });
+        assert!(!t.call(site, &ctx).await.unwrap().is_error);
+    }
 
     #[tokio::test]
     async fn the_whole_task_waits_with_the_call_it_answers() {
