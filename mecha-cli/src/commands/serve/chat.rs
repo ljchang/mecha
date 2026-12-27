@@ -521,7 +521,6 @@ pub(super) fn configure_notes(
     use mecha_core::{
         feature::{switched_on, Feature},
         memory_home,
-        memory_session::SessionMemory,
         tool::spans::NoteSource,
     };
     let source = || -> Option<NoteSource> {
@@ -532,10 +531,7 @@ pub(super) fn configure_notes(
         if !memory_home::initialized(&home) {
             return None;
         }
-        Some(Arc::new(move || {
-            let memory = SessionMemory::open_for_recovery(&memory_home::request(&home)?)?;
-            Ok(memory.notes_kept()?.current())
-        }))
+        Some(Arc::new(mecha_core::memory_session::current_notes(home)))
     };
     index.set_notes(source());
 }

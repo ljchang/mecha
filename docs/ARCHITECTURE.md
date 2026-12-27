@@ -15468,6 +15468,10 @@ for the whole door (`serve::chat::Recall`).
   both kinds on a width change and embeds missing texts. A search skips
   entries without vectors. An unreadable fold leaves passages available,
   logs a warning and shows up on the `work_notes` row.
+  `memory_session::current_notes` keeps the last read while the store, its
+  key and identity and the marks ledger are untouched, and never while a
+  journal is there: one open and scan took 0.65 s on the owner's home, and
+  a turn can make five searches.
 - **Notes and passages share two places.** Rank notes first, omit passages
   from their sessions and show each body once. Count uncommon words over
   the union of conversations. A note's label helps match it but cannot
