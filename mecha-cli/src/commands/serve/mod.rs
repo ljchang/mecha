@@ -7668,6 +7668,243 @@ mod boundary_tests {
         (format!("http://127.0.0.1:{port}"), asked)
     }
 
+    #[cfg(feature = "memory-prototype")]
+    fn work_entry(
+        session: &str,
+        name: &str,
+        text: &str,
+        untrusted: bool,
+    ) -> mecha_core::work_notes::Pass {
+        use mecha_core::{
+            agent::Taint,
+            message::Message,
+            session::Record,
+            work_notes::{Kept, Writer},
+        };
+        let transcript = [
+            Record::Message(Message::user("Check the gate.")),
+            Record::Taint(Taint {
+                private: false,
+                untrusted,
+            }),
+        ]
+        .map(|r| serde_json::to_string(&r).unwrap())
+        .join("\n");
+        Writer::new(session,&transcript,&Kept::default()).unwrap().finish(
+            &serde_json::json!({"operations":[{"op":"add","name":name,"kind":"open","text":text,"source":{"message":0}}]}).to_string(),
+            chrono::Utc::now())
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn work_notes_never_make_a_clean_chat_untrusted() {
+        use mecha_core::{
+            memory_home, memory_session::SessionMemory, session::Session, tool::spans,
+        };
+        mecha_core::session::ignore_kind_env_for_tests();
+        let home = crate::testenv::HomeGuard::new("notes-clean");
+        let memory =
+            SessionMemory::open_for_recovery(&memory_home::initialize(&home.dir).unwrap()).unwrap();
+        memory
+            .retain_notes(&work_entry(
+                "old",
+                "Harbour berth",
+                "Repair the stone gate",
+                true,
+            ))
+            .unwrap();
+        let (embed, _) = word_embeddings().await;
+        let chat = chat::test_chat_recalling("Noted.", &embed, true, true);
+        chat::test_recall_refreshed(&chat).await;
+        let app = app(chat.clone());
+        converse(&app, "main", "check the harbour berth").await;
+        let path = chat::test_transcript(&chat, "main").await;
+        let first = Session::load(&path).unwrap().1;
+        assert!(!first.taint.untrusted && !first.taint.private);
+        assert!(!first
+            .messages
+            .iter()
+            .any(|m| m.text().contains("stone gate")));
+        let counts = spans::standing(chat.sessions_dir().parent().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(counts.notes_withheld, Some(1));
+        memory
+            .retain_notes(&work_entry(
+                "clean",
+                "Crane tide",
+                "Check the silver pin",
+                false,
+            ))
+            .unwrap();
+        chat::test_recall_refreshed(&chat).await;
+        converse(&app, "main", "check the crane tide").await;
+        let second = Session::load(&path).unwrap().1;
+        assert!(!second.taint.untrusted && second.taint.private);
+        assert!(second.messages.iter().flat_map(|m|&m.content).any(|b|matches!(b,
+            mecha_core::message::Block::Text{text} if text.starts_with(spans::OWN_DELIVERY_STEM) && text.contains("silver pin") && !text.contains("untrusted-content"))));
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn work_notes_use_live_taint_at_both_web_searches() {
+        use mecha_core::{
+            memory_home, memory_session::SessionMemory, session::Session, tool::spans,
+        };
+        mecha_core::session::ignore_kind_env_for_tests();
+        let home = crate::testenv::HomeGuard::new("notes-web");
+        let memory =
+            SessionMemory::open_for_recovery(&memory_home::initialize(&home.dir).unwrap()).unwrap();
+        memory
+            .retain_notes(&work_entry(
+                "old",
+                "Harbour berth",
+                "Repair the stone gate",
+                true,
+            ))
+            .unwrap();
+        memory
+            .retain_notes(&work_entry(
+                "second",
+                "Crane tide",
+                "Fit the copper latch",
+                true,
+            ))
+            .unwrap();
+        let (embed, _) = word_embeddings().await;
+        let chat = chat::test_lookup(false, Some(&embed));
+        chat::test_recall_refreshed(&chat).await;
+        let app = app(chat.clone());
+        let ask = "check the harbour berth";
+        converse(&app, "main", ask).await;
+        let path = chat::test_transcript(&chat, "main").await;
+        let read = || Session::load(&path).unwrap().1;
+        let first = read();
+        let delivery = |c: &mecha_core::agent::Conversation, stem: &str, body: &str| {
+            c.messages.iter().flat_map(|m| &m.content).any(|block|matches!(block,
+                mecha_core::message::Block::Text{text} if text.starts_with(stem) &&
+                text.contains("<untrusted-content") && text.contains(body) && text.contains("</untrusted-content>")))
+        };
+        assert!(!first
+            .messages
+            .iter()
+            .any(|m| m.text().contains("stone gate")));
+        assert!(
+            delivery(&first, spans::CUE_STEM, "copper latch"),
+            "{:?}",
+            first.messages
+        );
+        assert!(first.taint.untrusted && first.taint.private);
+        converse(&app, "main", ask).await;
+        let second = read();
+        assert!(
+            delivery(&second, spans::DELIVERY_STEM, "stone gate"),
+            "{:?}",
+            second.messages
+        );
+        assert!(second.taint.untrusted && second.taint.private);
+        assert_eq!(
+            second
+                .messages
+                .iter()
+                .filter(|m| m.text().contains("copper latch"))
+                .count(),
+            1
+        );
+        // The same post-call search in an already untrusted conversation.
+        memory
+            .retain_notes(&work_entry(
+                "third",
+                "Crane tide",
+                "Inspect the glass panel",
+                true,
+            ))
+            .unwrap();
+        chat::test_recall_refreshed(&chat).await;
+        converse(&app, "main", "any updates").await;
+        assert!(delivery(&read(), spans::CUE_STEM, "glass panel"));
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn work_notes_follow_live_switches_and_the_encrypted_fold_without_refresh() {
+        use mecha_core::{
+            feature::{set_switch, Feature},
+            memory_home,
+            memory_session::SessionMemory,
+            session::{Mark, MarkAction, Marks, Session},
+            tool::{spans, Tool, ToolCtx},
+        };
+        let home = crate::testenv::HomeGuard::new("notes-fold");
+        let (embed, _) = word_embeddings().await;
+        let index = spans::Spans::shared(
+            spans::dir_in(&home.dir),
+            home.dir.join("sessions"),
+            mecha_core::embed::Embedder::new(&embed).unwrap(),
+        );
+        let mut cfg = mecha_core::config::Config::default();
+        for f in [Feature::Memory, Feature::WorkNotes, Feature::Recall] {
+            set_switch(&mut cfg, f, true);
+        }
+        let memory =
+            SessionMemory::open_for_recovery(&memory_home::initialize(&home.dir).unwrap()).unwrap();
+        let old = work_entry("early", "Harbour berth", "Replace the timber panel", false);
+        let id = old.records[0].entry.id.clone();
+        memory.retain_notes(&old).unwrap();
+        chat::configure_notes(&index, &cfg);
+        index.refresh().await.unwrap();
+        let found = || async {
+            let input = spans::from_the_door(
+                spans::delivery_input("harbour berth"),
+                &Session::new_id(),
+                Default::default(),
+            );
+            index
+                .call(input, &ToolCtx::default())
+                .await
+                .unwrap()
+                .content
+                .contains("timber panel")
+        };
+        assert!(found().await);
+        for switch in [Feature::Recall, Feature::WorkNotes, Feature::Memory] {
+            for on in [false, true] {
+                set_switch(&mut cfg, switch, on);
+                chat::configure_notes(&index, &cfg);
+                assert_eq!(found().await, on, "{switch:?}");
+            }
+        }
+        for action in [MarkAction::Experiment, MarkAction::Unmark] {
+            Marks::append(
+                &Session::default_dir().unwrap(),
+                &Mark {
+                    session_id: "early".into(),
+                    action,
+                    at: chrono::Utc::now(),
+                    reason: None,
+                },
+            )
+            .unwrap();
+            assert_eq!(found().await, action == MarkAction::Unmark);
+        }
+        for close in [false, true] {
+            let session = if close { "close" } else { "replace" };
+            let mut next = work_entry(session, "Harbour berth", "New panel now fitted", false);
+            let entry = &mut next.records[0].entry;
+            if close {
+                entry.closes = Some(id.clone());
+            } else {
+                entry.supersedes = Some(id.clone());
+            }
+            memory.retain_notes(&next).unwrap();
+            assert!(!found().await, "close={close}");
+            memory.forget_session(session).unwrap();
+            assert!(found().await);
+        }
+        memory.forget_session("early").unwrap();
+        assert!(!found().await);
+    }
+
     /// Recall, end to end through the web chat's own turn: what the owner
     /// said in one chat is handed to a later chat whose ask is close to it,
     /// in that turn's own message, as the harness speaking and on record;
@@ -7702,7 +7939,7 @@ mod boundary_tests {
             // warming with the switch off" failed on work the switch-on half
             // left running (CI on #892 and #893, 2026-11-17).
             let (embed, asked) = word_embeddings().await;
-            let chat = chat::test_chat_recalling("Noted.", &embed, on);
+            let chat = chat::test_chat_recalling("Noted.", &embed, on, false);
             let app = app(chat.clone());
             // A page opening a chat has the embeddings server asked for
             // before anything is written, and only with the switch on.

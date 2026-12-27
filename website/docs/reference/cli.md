@@ -135,8 +135,11 @@ git log --oneline -20 | mecha run - --resume 20260805T091500
 
 ## `notes`
 
-Inspect what the local writer kept from idle sessions. Notes stay out of
-the assistant's prompts, tools and search results.
+Inspect what the local writer kept from idle sessions. Enable `recall`
+alongside `memory` and `work_notes` to let web chats find matching entries.
+Automatic recall keeps quarantined entries out of a clean chat. Once the
+chat has read outside content, it can receive them marked as outside
+content. A direct search by the model can also return them with that mark.
 
 | Command | What it does |
 |---|---|
@@ -2405,7 +2408,7 @@ mecha features disable <id>...
 | `invoices` | Needs the vault and its relay, which root installs: `sudo scripts/vault/install.sh --binary target/release/mecha-vault --relay target/release/mecha-vault-relay` (on a Mac, `scripts/vault/install-macos.sh` with the same arguments), then `mecha features enable invoices` writes the `[[mcp]]` entry. mecha builds and fetches nothing for it. Defaults off. |
 | `browser` | Linux only. Install Chrome or Chromium and `bubblewrap`, then run `mecha features enable browser`. Defaults off. |
 | `github` | Needs the GitHub CLI on `PATH`, logged in (`gh auth login`), and `~/.mecha/github/repos.toml`; install `scripts/mecha-github-collect.{service,timer}` to [collect](#github) on a schedule. Defaults off. |
-| `work_notes` | Requires `memory`, a `memory-prototype` build and a local chat provider. If there is no store yet, run `mecha memory-session init`; then `mecha features enable memory work_notes`. Defaults off. |
+| `work_notes` | Requires `memory`, a `memory-prototype` build and a local chat provider. If there is no store yet, run `mecha memory-session init`; then `mecha features enable memory work_notes`. Defaults off. With `recall` on, the row reports entries handed to web chats and quarantined matches held back from clean chats. |
 
 Every optional feature has a switch in the global `config.toml`'s `[features]`
 table (see [Configuration](/docs/reference/configuration#features)), and the

@@ -275,7 +275,7 @@ conclusion.rs how an unattended run ended, as the owner needs to know it: closed
 notification.rs what the owner should hear about without looking: records any surface
              may read, harness words only, appended by whatever ends a run
 distill.rs   session → episode, staged to the knowledge graph over MCP
-work_notes/  idle sessions to checked work notes in encrypted memory, in shadow
+work_notes/  checked notes from idle sessions, kept encrypted and found by web chat recall
 gossip.rs    two readers over independent *sources*, asking each other questions:
              the contradiction a template and two filtered retrievals cannot find
 grounding.rs what a run actually received, and whether a claim dereferences

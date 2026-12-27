@@ -396,7 +396,7 @@ pub enum Command {
     /// Summarise closed sessions into episodes staged to the knowledge graph.
     Distill(commands::distill::Args),
 
-    /// Write or inspect work notes in shadow.
+    /// Write or inspect work notes.
     #[command(subcommand)]
     Notes(commands::notes::Args),
 

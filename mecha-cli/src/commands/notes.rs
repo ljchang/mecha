@@ -1,4 +1,4 @@
-//! Work notes stay in shadow. Switching the writer off leaves the owner's
+//! Switching the writer off leaves the owner's
 //! readout and the forget walk available.
 use crate::GlobalOpts;
 use anyhow::Result;

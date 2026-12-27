@@ -513,6 +513,33 @@ const RECALLS_A_TURN: u32 = 4;
 /// first search through.
 const RECALL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(6);
 
+#[cfg(feature = "memory-prototype")]
+pub(super) fn configure_notes(
+    index: &mecha_core::tool::spans::Spans,
+    config: &mecha_core::config::Config,
+) {
+    use mecha_core::{
+        feature::{switched_on, Feature},
+        memory_home,
+        memory_session::SessionMemory,
+        tool::spans::NoteSource,
+    };
+    let source = || -> Option<NoteSource> {
+        if !switched_on(config, Feature::Recall) || !switched_on(config, Feature::WorkNotes) {
+            return None;
+        }
+        let home = mecha_core::work::mecha_home().ok()?;
+        if !memory_home::initialized(&home) {
+            return None;
+        }
+        Some(Arc::new(move || {
+            let memory = SessionMemory::open_for_recovery(&memory_home::request(&home)?)?;
+            Ok(memory.notes_kept()?.current())
+        }))
+    };
+    index.set_notes(source());
+}
+
 impl Recall {
     fn open(sessions: &std::path::Path) -> Option<Self> {
         use mecha_core::tool::spans;
@@ -642,6 +669,10 @@ impl ChatState {
             let recall = ordinary_memory.as_ref().map(|m| Arc::clone(&m.router));
             let spans = spans.as_ref().map(|r| Arc::clone(&r.index));
             Box::new(move |prepared: &mut setup::Prepared| {
+                #[cfg(feature = "memory-prototype")]
+                if let Some(index) = &spans {
+                    configure_notes(index, &prepared.config);
+                }
                 // Only while the owner's switch is on: off, the tool is not
                 // in the list and no chat is searched for.
                 if let Some(spans) = spans.as_ref().filter(|_| {
@@ -5914,7 +5945,7 @@ fn begin_turn(
             let chat = kept.meta.id.clone();
             recall.refresh_once_for(&chat);
             if !asked.trim().is_empty() {
-                let input = spans::from_the_door(spans::delivery_input(&asked), &chat);
+                let input = spans::from_the_door(spans::delivery_input(&asked), &chat, conversation.taint);
                 // Under a deadline: the turn does not wait on a slow
                 // embeddings server. Late or failed, nothing is handed
                 // over before this turn, and the log says which.
@@ -5936,11 +5967,11 @@ fn begin_turn(
                         tracing::warn!("recall could not search for this turn: {}", d.content)
                     }
                     Ok(d) if d.content.trim() != spans::NOTHING => {
-                        let text = format!(
-                            "{}{}",
-                            spans::OWN_DELIVERY_STEM,
-                            spans::in_own_voice(&d.content)
-                        );
+                        let text = if d.external {
+                            mecha_core::agent::outside_recall(spans::DELIVERY_STEM, spans::NAME, &d.content, cx.tools.security.mark_untrusted_output)
+                        } else {
+                            format!("{}{}", spans::OWN_DELIVERY_STEM, spans::in_own_voice(&d.content))
+                        };
                         mecha_core::agent::append_user_text(
                             &mut conversation.messages,
                             text.clone(),
@@ -5967,11 +5998,12 @@ fn begin_turn(
             let asking = chat.clone();
             cx.recall_on_result = Some(mecha_core::agent::ResultRecall {
                 tool: spans::NAME.into(),
-                input: Arc::new(move |tool, input, result| {
+                input: Arc::new(move |tool, input, result, taint| {
                     let asked = spans::result_input(tool, input, result)?;
-                    Some(spans::from_the_door(asked, &asking))
+                    Some(spans::from_the_door(asked, &asking, taint))
                 }),
                 stem: spans::OWN_CUE_STEM.into(),
+                outside_stem: Some(spans::CUE_STEM.into()),
                 nothing: spans::NOTHING.into(),
                 failed_stem: spans::FAILED_STEM.into(),
                 limit: RECALLS_A_TURN,
@@ -9949,9 +9981,14 @@ fn test_chat_calling(
 /// every turn, with `[features] corrections` as given.
 #[cfg(test)]
 pub(super) fn test_chat_looking_up(corrections: bool) -> Arc<ChatState> {
+    test_lookup(corrections, None)
+}
+
+#[cfg(test)]
+pub(super) fn test_lookup(corrections: bool, embed: Option<&str>) -> Arc<ChatState> {
     use mecha_core::message::{Block, CompletionResponse, StopReason};
     use mecha_core::tool::{Tool, ToolOutput};
-    struct Lookup;
+    struct Lookup(bool);
     #[async_trait::async_trait]
     impl Tool for Lookup {
         fn name(&self) -> &str {
@@ -9966,8 +10003,20 @@ pub(super) fn test_chat_looking_up(corrections: bool) -> Arc<ChatState> {
         fn read_only(&self) -> bool {
             true
         }
+        fn capabilities(&self) -> mecha_core::tool::Capabilities {
+            let caps = mecha_core::tool::Capabilities::default();
+            if self.0 {
+                caps.untrusted()
+            } else {
+                caps
+            }
+        }
         async fn call(&self, _: serde_json::Value, _: &ToolCtx) -> Result<ToolOutput> {
-            Ok(ToolOutput::ok("Tuesday at nine"))
+            if self.0 {
+                Ok(ToolOutput::ok("crane tide timetable").from_outside())
+            } else {
+                Ok(ToolOutput::ok("Tuesday at nine"))
+            }
         }
     }
     struct LooksUp(std::sync::atomic::AtomicUsize);
@@ -10029,8 +10078,21 @@ pub(super) fn test_chat_looking_up(corrections: bool) -> Arc<ChatState> {
         corrections,
     );
     let mut registry = mecha_core::tool::Registry::new();
-    registry.insert(Arc::new(Lookup));
-    test_chat_from(Box::new(LooksUp(Default::default())), registry, config)
+    registry.insert(Arc::new(Lookup(embed.is_some())));
+    if embed.is_some() {
+        use mecha_core::feature::{set_switch, Feature};
+        for f in [Feature::Recall, Feature::Memory, Feature::WorkNotes] {
+            set_switch(&mut config, f, true);
+        }
+    }
+    test_chat_assembled(
+        Box::new(LooksUp(Default::default())),
+        registry,
+        config,
+        None,
+        super::persona_chat::PersonaChats::for_tests(),
+        embed,
+    )
 }
 
 /// A chat whose model answers only once `go` is notified — a run that is
@@ -10148,9 +10210,17 @@ fn test_chat_with(
 /// and `[features] recall` as given: registered on the agent only when on,
 /// as `serve` does it.
 #[cfg(test)]
-pub(super) fn test_chat_recalling(reply: &'static str, embed: &str, on: bool) -> Arc<ChatState> {
+pub(super) fn test_chat_recalling(
+    reply: &'static str,
+    embed: &str,
+    on: bool,
+    notes: bool,
+) -> Arc<ChatState> {
     let mut config = answering_config(true);
-    mecha_core::feature::set_switch(&mut config, mecha_core::feature::Feature::Recall, on);
+    use mecha_core::feature::{set_switch, Feature};
+    set_switch(&mut config, Feature::Recall, on);
+    set_switch(&mut config, Feature::Memory, notes);
+    set_switch(&mut config, Feature::WorkNotes, notes);
     test_chat_assembled(
         Box::new(Answers(reply)),
         mecha_core::tool::Registry::new(),
@@ -10208,6 +10278,8 @@ fn test_chat_assembled(
         .as_ref()
         .filter(|_| mecha_core::feature::switched_on(&config, mecha_core::feature::Feature::Recall))
     {
+        #[cfg(feature = "memory-prototype")]
+        configure_notes(&recall.index, &config);
         registry.insert(recall.index.clone());
     }
     let agent = Agent::new(

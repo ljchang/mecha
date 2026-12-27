@@ -1,4 +1,4 @@
-//! Work notes in shadow. Only the owner and the next isolated writer read them.
+//! Checked work notes for the owner, the isolated writer and web chat recall.
 //! A pass owns its ledger line and all its entries. Removing a pass therefore
 //! undoes what it closed without a write to another session.
 use chrono::{DateTime, Utc};
@@ -146,6 +146,18 @@ pub struct Note {
     #[serde(skip)]
     outside_summary: String,
     pub entries: Vec<Entry>,
+}
+
+impl Note {
+    /// Even in a mixed topic, a clean entry has only the clean label.
+    pub(crate) fn label(&self, origin: Origin) -> (&str, &str) {
+        if origin == Origin::Quarantined {
+            if let Some(name) = &self.outside_name {
+                return (name, &self.outside_summary);
+            }
+        }
+        (&self.topic.name, &self.topic.summary)
+    }
 }
 
 #[derive(Default)]

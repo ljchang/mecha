@@ -15364,10 +15364,11 @@ its outside origin.
 
 ## Work notes
 
-`work_notes` is the shadow writer in `WORK-NOTES-DESIGN.md` §9. The
+`work_notes` is the local writer in `WORK-NOTES-DESIGN.md` §9. The
 nightly script runs it after distill. It shares the resident chat slot,
 the router hold and the background seat. A disabled writer returns before
-the router probe. No agent, tool or recall path reads its output.
+the router probe. When recall is also on, web chats can search the
+current entries (§Recall).
 
 - **Read one snapshot in order.** The first writer kept the ends of a
   long chat and missed every owner decision in the middle. Give each
@@ -15400,7 +15401,7 @@ the router probe. No agent, tool or recall path reads its output.
   in rank order, newest first within a topic, then show them in store order.
   Count the whole serialised block, including labels, ids and escapes.
   Counting text alone let 704 short entries take 64,884 characters.
-- **Only a quarantined writer may use an outside label.** Give it the
+- **Only a quarantined writer may write from an outside label.** Give it the
   name and summary before matching or showing topics. Identical
   placeholders mixed unrelated work and hid near duplicates. A chat
   matches names across boards, preferring a topic without a board.
@@ -15445,9 +15446,34 @@ for the whole door (`serve::chat::Recall`).
   (`PendingNote`, `LateFailure`): unnamed, the note marked every chat that
   made a picture and was not written in again as unknown, 195 passages of
   nine chats in the first real index. A result is
-  `.from_outside()` exactly when a passage in it is. Memory is not outside
+  `.from_outside()` when a passage or note in it is outside content. Memory is not outside
   content for being memory (the owner's ruling, 2026-11-16), and nothing
   here clears an origin: that waits on an offline pass.
+- **Hand over quarantined entries automatically only after an outside
+  read** (owner, 2026-12-27). An automatic search must never make a clean chat
+  untrusted. `from_the_door` keeps `clean` set for passages and adds
+  `quarantined_notes` only from the conversation's taint before a turn
+  or the loop's live taint after dispatch. A first outside read qualifies
+  immediately. The whole outside result keeps its envelope under
+  `DELIVERY_STEM` or `CUE_STEM`. Clean results keep the chat's own voice.
+  A resumed chat recognizes the envelope even if its taint checkpoint
+  was lost. The stem alone also occurs on clean one-shot deliveries.
+  `ResultRecall::outside_stem` leaves the one-shot voice option unchanged.
+- **Read current entries on each search.** With recall and work notes on,
+  the web host supplies `SessionMemory::notes_kept` and `Kept::current`.
+  Forget, withdrawal, replacement and closure must take effect before
+  another refresh. Only a quarantined entry may use an outside label.
+  The plaintext index caches a vector keyed by the digest of the topic
+  name, summary and entry text. Refresh drops obsolete vectors, clears
+  both kinds on a width change and embeds missing texts. A search skips
+  entries without vectors. An unreadable fold leaves passages available,
+  logs a warning and shows up on the `work_notes` row.
+- **Notes and passages share two places.** Rank notes first, omit passages
+  from their sessions and show each body once. Count uncommon words over
+  the union of conversations. A note's label helps match it but cannot
+  turn an echo of the query into news. Use the entry id to suppress
+  repeats. The `work_notes` row counts entries handed over and the
+  quarantined entries that would have taken a place in a clean chat.
 - **The web chat is handed clean passages only.** The door asks with
   `clean: true`; what that leaves out is counted in the index itself and
   never said to the run. **The index's readout is its own file, not a
@@ -15476,10 +15502,10 @@ for the whole door (`serve::chat::Recall`).
   and the model's own share, and the session's id the door names, which
   outlives a resume's new page key. So neither search hands again what the
   other did (review of #890), and a resumed chat is not handed again what
-  the door handed it (review of #899). What the model alone was handed
-  after the door's last search is under the page key only, and a resume
-  forgets it. A model that calls `span_recall` itself
-  gets outside passages as outside content, envelope and taint and all.
+  the door handed it (review of #899). A recorded web turn now names its
+  session on model calls too (`ToolCtx::recorded_session`). A model that
+  calls `span_recall` itself can get outside passages and quarantined
+  entries, with the usual envelope and taint.
 - **A hand-over nobody asked for must bear on the question**
   (`crate::relevance`, 2026-12-24). The door sends `unasked: true`, and a
   passage then clears `Thresholds::handover_floor` and shares at least two
@@ -15503,9 +15529,8 @@ for the whole door (`serve::chat::Recall`).
   when the file's length changed.
 - **One tool, many chats.** The registry is shared, so the conversation is
   an argument: its own session is left out of its searches and what it was
-  handed is remembered under its id. A call the model makes itself names no
-  conversation: what it is handed is remembered under the conversation its
-  turn is stamped with, and its own session's passages are not left out. The tool is on the agent only while
+  handed is remembered under its id. An unrecorded chat has only its
+  page key. The tool is on the agent only while
   the switch is on, so the tool list does not change per chat.
 - **A chat that is told nothing is left as it was.** `span_recall` declares
   private data for what it may return, and a dispatch arms on what is
