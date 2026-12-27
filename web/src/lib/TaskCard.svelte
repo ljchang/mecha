@@ -5,12 +5,13 @@
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
   import { closed, needsNotesReview, columnOf, commentAction, planGate, planReveal, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, waitOf, sentDraftText, SHAPES } from './task-view.js';
-  import { checklist, taskSummary, foldedState } from './projects.js';
+  import ProjectName from './ProjectName.svelte';
+  import { checklist, taskSummary, foldedState, offeredList, projectChip } from './projects.js';
   import CommentBox from './CommentBox.svelte';
   import AskRow from './AskRow.svelte';
   import { askKey } from './asks.js';
 
-  let { t, open, toggle, board = false, grouped = false, edit, bringBack, drag, move, up, down, setStatus,
+  let { t, open, toggle, board = false, grouped = false, projects, file, created, edit, bringBack, drag, move, up, down, setStatus,
     busy, starting, plan, questions, asks, refresh, uncertain = false, actions, preferredQuestion = null, stopMecha, askMecha, runInBackground,
     source, toggleSource, draft, editNote, comment, editComment, send, save, saving, problem, feedback } = $props();
   const note = $derived(draft ?? t.notes ?? '');
@@ -18,6 +19,9 @@
   const live = $derived(running(t));
   const heading = $derived(taskTitle(t));
   const list = $derived(checklist(t));
+  const chip = $derived(projectChip(t));
+  const offer = $derived(offeredList(t, projects));
+  let picking = $state(false);
   const reading = $derived(list ? {} : readingOf(t));
   let shownDraft = $state.raw(null);
 
@@ -177,7 +181,7 @@
           </span>
         {/if}
         {#if t.context}<span class="chip">{t.context}</span>{/if}
-        {#if t.project}<span class:chip={!!t.project_listed}>{t.project}</span>{/if}
+        {#if t.project && !chip}<span class:chip={!!t.project_listed}>{t.project}</span>{/if}
         {#if t.captured_from}<span class="chip">from {sourceWord(t)}</span>{/if}
         {#if STATES[state].word}<span class="chip {STATES[state].cls}">{(!open && state !== 'waiting' && foldedState(t, state, questions, plan)) || STATES[state].word}</span>{/if}
         {#if state === 'idle' && t.waiting_on && t.waiting_on !== AGENT}
@@ -195,6 +199,21 @@
         {/if}
       {/if}
     </button>
+    {#if chip && projects}
+      <button class="statusbtn filing" disabled={locked || saving} aria-expanded={picking}
+        onclick={() => picking = !picking}>{chip} · Change</button>
+      {#if picking}
+        <ProjectName {projects} picker cancel={() => picking = false} choose={(p, fresh) => {
+          picking = false;
+          if (fresh) created(p);
+          file(t, p);
+        }} />
+      {/if}
+    {:else if chip}
+      <span class="chip">{chip}</span>
+    {:else if offer}
+      <button class="statusbtn filing" disabled={locked || saving} onclick={() => file(t, offer)}>Add to {offer.name}?</button>
+    {/if}
     {#if open && edit}
       <div class="actions">
         <button class="statusbtn askbtn" disabled={locked || saving} onclick={() => edit(t)}>Edit</button>
@@ -495,6 +514,7 @@
   .due { display: flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10px; color: var(--text-muted); }
   .due.hazard { color: var(--hazard); }
   .statusbtn { min-width: 40px; font-family: var(--mono); font-size: 11px; color: var(--text-muted); background: none; border: 1px solid transparent; border-radius: var(--radius-chip); padding: 6px 8px; min-height: 40px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+  .filing { align-self: flex-start; font: 13px var(--sans); text-align: left; border-color: var(--accent-700); border-radius: var(--radius); }
   .statusbtn:hover, .statusbtn:focus-visible { color: var(--text); border-color: var(--accent-700); }
   .askbtn { color: var(--accent-400); border-color: var(--accent-400); }
   /* Stopping keeps the partial turn, so this is not a destructive action and

@@ -445,6 +445,11 @@ def kg_task_update(store, args):
     if isinstance(args.get("session"), str):
         t["session"] = args["session"] or None
     if parent != "untouched":
+        old, new = t.get("project_id"), parent["id"] if parent else None
+        if old != new:
+            action = "applied" if not old else "changed" if new else "cleared"
+            log_event(store, task_id, "project", None, action, args)
+            store.board["events"][-1].update(from_project_id=old, to_project_id=new)
         t["project"] = parent["name"] if parent else None
         t["project_id"] = parent["id"] if parent else None
     for a in to_add:

@@ -7330,9 +7330,9 @@ run can see the shape. A saved lane survives the reading. Checklist items
 are not read, here or by the sweep, including the recheck before saving.
 For other captures, the scheduler's tick starts `tasks sweep`
 every fifth minute (`CAPTURE_SWEEP_MINUTES`)
-and never while schedules are paused. It reads three names, newest first,
-whatever their age. The reader asks nothing of a model
-when the graph's rows carry no `shape` field at all.
+and never while schedules are paused. The three calls go to shapes first,
+then project readings, newest first in each pass. The reader asks nothing
+of a model when the graph's rows carry no `shape` field at all.
 
 **The sweep parks before it reads** (`someday::sweep`, W25). Saving a
 reading is activity to the graph, so an idle task read first would start
@@ -7344,6 +7344,28 @@ play, or open work that is unsettled or had an event in those sixty days
 A store it cannot read moves nothing, that sweep reads only the last
 week's captures, and `mecha doctor` says so (`doctor::check_sweep`).
 The log names the harness.
+
+**A project reading cannot authorize work** (W24). Under the same
+`capture.lock` and seat, `capture::read_project` sees only the quoted task
+name and numbered names of active projects. A single in-range number
+selects an existing id. A list item sees only checklists and gets an
+offer. The owner's tap uses the usual filing route. Skip generated mail
+names and any task with a parent or **any** project event, including a
+clear. Before saving a match, compare the choices, the owner's log count,
+the absence of project events and the whole row. The activity stamp
+covers edits the log omits. The graph has no conditional project write,
+so a change after this check can still race the update.
+
+A changed parent and its event both count as activity in the graph.
+Parking first keeps an idle task from getting another sixty days.
+An applied label restarts the clock once. Keep misses and list offers
+in `task-labels` under the mecha home, one receipt per task with digests
+of the name and eligible choices plus an optional list id. Sorting by id
+keeps W26 activity and pins out of that digest. Otherwise every filing
+could make the sweep read the whole board again. The Tasks page and
+`tasks labels` use the graph's oldest-first log. The last project event
+identifies who chose the label. Count an owner change or clear once
+against the harness application it replaces.
 
 **Only the owner can turn an offer into an automatic start** (W1).
 `capture::auto::AutoStarts` keeps the time each kind was turned on in
@@ -7362,8 +7384,8 @@ tap, `words_are_the_owners` reads the graph's log: the owner made the task,
 or the harness made it and named it from typed mail fields, and nobody else
 wrote its notes. The name alone proves nothing, since a model can copy it.
 A task from before the log is offered only. The log does not say who set the
-context tag, the project, who a task waits on or where it came from, so
-`auto::opening` leaves them out of what the run is told.
+context tag, who a task waits on or where it came from. A project can
+be a model's choice. `auto::opening` leaves all four out of the run.
 It creates a file exclusively under `task-attempts` before spawning.
 A refused spawn spends the attempt too. The child consumes the token,
 takes the usual background seat and rechecks all of it. A sweep that cannot

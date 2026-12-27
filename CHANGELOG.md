@@ -97,6 +97,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **mecha files a task when one active project clearly matches.**
+  Tap the label to change or clear it. List items get a checklist
+  offer on the card. `mecha tasks labels` shows how often you corrected
+  a label.
+
 - **Choose which tasks mecha starts on its own.** Turn on look-ups,
   contact tasks or drafts in Tasks → Schedules or with `mecha tasks auto`.
   All start off. Each sweep can start one task. Only a request for

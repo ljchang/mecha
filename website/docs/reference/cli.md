@@ -1215,7 +1215,7 @@ lapsed group approvals; proposal age currently uses file modification time.
 The GTD board in the knowledge graph. `list` is the default subcommand.
 
 ```
-mecha tasks [list|add|read|sweep|auto|lane|shape|set|source|work|stop|steer] [ARGS]
+mecha tasks [list|add|read|sweep|labels|auto|lane|shape|set|source|work|stop|steer] [ARGS]
 ```
 
 Reached through the MCP tool surface (`kg_task_list` / `kg_task_create` /
@@ -1232,7 +1232,8 @@ server says so instead of showing an empty board.
 | `add` | `--project <NAME>` | parent project — **must already name a node on the graph**; an unknown name is an error, not an implicit node |
 | `add` | `--context <TAG>` | GTD context, e.g. `@email`, `@lab` |
 | `read` | `[ID] [--recent] [--limit N] [--json]` | Read the names of open tasks without a reading, newest first. Skip generated mail names. The default limit is three. An ID selects one task. `--recent` restricts the selection to the last seven days. |
-| `sweep` | `[--dry-run]` | Move idle tasks to Someday, read names and start at most one task. |
+| `sweep` | `[--dry-run]` | Move idle tasks to Someday, read names for shapes and projects and start at most one task. |
+| `labels` | | Count labels mecha applied, how many you changed or cleared, and the correction rate from the task log. A dash means no labels were applied. |
 | `auto` | `[<KIND> on\|off]` | List automatic starts and when you enabled them, or change one kind. |
 | `lane` | `<ID> yours\|mecha\|shared` | Choose `yours` or the default for this task. |
 | `shape` | `<ID> <SHAPE>` | Correct the reading and reset who takes the task. |
@@ -1289,8 +1290,14 @@ Only `mecha serve` starts a pending wake.
 Only you can correct a reading or change who takes the task. Neither
 command starts a run.
 
-`tasks sweep` moves idle tasks to Someday, then reads up to three unread
-names. It can then start one offered task, oldest first, if a background
+`tasks sweep` moves idle tasks to Someday, then makes up to three
+readings. Shapes come first. For an open task with no project history,
+one clear match among your active projects applies the label. A
+`list-item` gets a checklist offer on its card instead. Generated mail
+names are skipped. An unclear match waits for a change to the name or
+eligible projects. Filing a task counts as activity.
+
+The sweep can then start one offered task, oldest first, if a background
 slot is free and schedules are running. The scheduler runs it every five minutes. `--dry-run` lists the
 tasks that would move and changes nothing. If anything that could hold a
 task cannot be read, no task moves.

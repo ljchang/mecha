@@ -47,7 +47,7 @@ fn put_off(board: &Value, row: &Value) -> bool {
 
 /// The graph's log of one task. A line this build cannot read is an error:
 /// read past, it would hide whoever wrote it.
-fn log_of(id: &str) -> Result<Vec<Value>> {
+pub(super) fn log_of(id: &str) -> Result<Vec<Value>> {
     let log = crate::commands::review::graph_json(&["task-log", "--json", "--", id])?;
     let unread = "The graph's log of the task could not be read.";
     let log = log.as_array().context(unread)?;
@@ -59,7 +59,7 @@ fn log_of(id: &str) -> Result<Vec<Value>> {
     Ok(log.clone())
 }
 
-fn by_owner(line: &Value) -> bool {
+pub(super) fn by_owner(line: &Value) -> bool {
     line["actor"] == "owner"
 }
 
@@ -82,8 +82,8 @@ fn words_are_the_owners(row: &Value) -> Result<bool> {
 }
 
 /// The row as an automatic run is told of it. A model may set the context
-/// tag, the project, who it waits on and where it came from, and the log
-/// does not say who did, so none of them opens a run nobody tapped. A mail
+/// tag, who it waits on and where it came from. Even a harness project
+/// label can be a model's choice. None opens a run nobody tapped. A mail
 /// pointer stays when mecha holds that thread.
 pub(super) fn opening(task: &Value) -> Value {
     let mut task = task.clone();

@@ -1205,6 +1205,8 @@ that design, it says so, and it is built once.
       first, and the scheduler starts it every fifth minute. A reading
       restarts a task's sixty days once.
    4. Labels by reading (W24), and a list item offered to its list.
+      **2026-12-27.** The sweep applies one clear match or offers a
+      checklist on the card. `mecha tasks labels` counts owner corrections.
    5. The weekly summary (W28).
 10. **The dashboard**, once the log holds enough (W28).
 11. **Discovery**, and manager changes through the gate.

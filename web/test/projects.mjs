@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { heldProjects, revealTask, fitSheet, taskSummary, pendingRows, dateChoice, sections, dropIndex, taskChanges, readFolds, writeFolds, projectChoices, taskForm } from '../src/lib/projects.js';
+import { offeredList, projectChip, heldProjects, revealTask, fitSheet, taskSummary, pendingRows, dateChoice, sections, dropIndex, taskChanges, readFolds, writeFolds, projectChoices, taskForm } from '../src/lib/projects.js';
 
 // Two cards with one id break the list as soon as they meet in a section.
 const demo = (await import('../src/demo/fixtures.js')).tasks.items.map(t => t.id);
@@ -15,6 +15,23 @@ const projects = [
   { node_id: 'wire', name: 'Wire', status: 'archived' },
 ];
 const a = { id: 'a', name: 'Cut cord', status: 'next', project_id: 'lamp', project_listed: true, lane: 'shared' };
+const chosen = { ...a, project: 'Lamp', project_by_mecha: true };
+assert.equal(projectChip(chosen), 'mecha chose Lamp');
+assert.equal(projectChip({ ...chosen, project_by_mecha: false }), null);
+assert.equal(taskSummary(chosen, null, null, true), 'You and mecha');
+const list = { ...projects[1], status: 'active' };
+const tea = { id: 'tea', status: 'inbox', shape: 'list-item', list_offer: list.node_id };
+assert.equal(offeredList(tea, [list]), list);
+for (const change of [{ status: 'archived' }, { status: 'paused' }, { layout: 'list' }, { node_id: 'other' }])
+  assert.equal(offeredList(tea, [{ ...list, ...change }]), null);
+for (const change of [{ status: 'done' }, { parked_at: old }, { project_id: 'lamp' }, { shape: 'unknown' }])
+  assert.equal(offeredList({ ...tea, ...change }, [list]), null);
+for (const t of [tea, chosen]) {
+  const [moved] = pendingRows([t], { id: t.id, path: 'project', body: { project: 'tiles' } }, [list]);
+  assert.equal(projectChip(moved), null);
+  assert.equal(moved.list_offer, null);
+  assert.equal(moved.project_id, 'tiles');
+}
 const items = [
   a, { ...a, id: 'b', lane: 'mecha', position: 1 },
   { ...a, id: 'c', lane: 'yours', project_id: 'else', project: 'Else', project_listed: false },
