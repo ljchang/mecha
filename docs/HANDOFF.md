@@ -828,18 +828,29 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
   - Steps 2 to 4 (the browser service, the emailed link, recipe repair)
     are not started.
 
-**Work notes (handed to web chats since 2026-12-27).** #1272 is merged and
-installed at `e6ef87d9a`; HISTORY has the entry and `WORK-NOTES-DESIGN.md`
-the design. Step C of its §12.3 is one third done. Open work:
-- **No live hand-over had been seen when this was written.** The owner had
-  not yet sent a web message on the new build. The first message writes the
-  `note_vectors` table in `~/.mecha/spans/index.db`; a serve log line
-  `could not read work notes` means it failed.
-- **Board tasks are next**, Autopilot's included: the task's own notes
-  (`topic.board`) and the same search, in place of the task-only opening
-  search. An automatic start has nobody watching, so its taint must be right
-  without a person. Then past attempts, and deleting the hand-overs these
-  replace.
+**Work notes (handed to web chats and board tasks since 2026-12-27).** #1272
+and #1282 are merged and installed; HISTORY has the entries and
+`WORK-NOTES-DESIGN.md` the design. Step C of its §12.3 is two thirds done.
+Open work:
+- **No live hand-over had been seen when this was written**, in a web chat or
+  a task. The index gets its `note_vectors` table at the first search on the
+  new build; a serve log line `could not read work notes` means it failed.
+- **Past attempts are next**, through the same door, then deleting the
+  episode and concept hand-overs these replace.
+- **How much the notes help a real task is unmeasured.**
+- **`recall::fetch_notice` has three gaps.** A task that gets its first notes
+  when an answer resumes it is not told that page fetches are refused; the
+  notice ignores `block_sends_after_private`, which refuses web search too;
+  and an entry too long for `OWN_BYTES` hands over a count alone, which still
+  makes the run private.
+- **Three locks are released only by closing the file**, so a program being
+  started at that moment can make them read as busy: `read_tasks`'s
+  `capture.lock` (which then skips the round and returns `Ok`),
+  `memory_session::chat`'s lease and `forecast::lock`. `WriterLock` (#1284)
+  has the fix's shape.
+- **Tests that write a script and run it at once can fail with "Text file
+  busy"** in a full parallel run: seen in `serve/vault.rs`, and the likely
+  cause of one failure in `mecha-cli/src/commands/hud.rs`. A rerun passes.
 - **Whether a note beats a passage is unmeasured.** Notes rank first and
   there are two places, so in the replay notes took both in 15 of 32
   hand-overs. Compare passage recall with and without notes on the held-out
@@ -847,9 +858,6 @@ the design. Step C of its §12.3 is one third done. Open work:
 - **About half of the notes handed over in the replay were useful**, by one
   unblinded reading of the messages the rule was chosen on. A button's own
   words ("Edit images/…", "Regenerate …") match poorly.
-- **`mecha features` says web chats receive notes before the store exists.**
-  The row reads the two switches and not `memory_home::initialized`, which
-  `configure_notes` requires. A readout only.
 - **Steps D, E and F, the `note` tool, the topic index and the Notes page**
   are not started.
 
@@ -3235,13 +3243,14 @@ binary is absent |
 ## Environment as left
 
 **2026-12-27, what is installed:** `mecha --version` reads `mecha 0.1.25
-(git e6ef87d9a)`, installed that afternoon (UTC) with `--features
-memory-prototype`, minutes after `9278ca410`. The web bundle was built at
-`9278ca410` and no web file differs between the two; it was read through
-the 8443 door. `mecha-slack`, `mecha-triggers`, `mecha-drain` and
-`mecha-serve` were restarted. `deployed-local` is stale and names an
-older commit. The mail programs were not reinstalled or checked. This
-replaces the `mecha`, web and service lines below.
+(git e49cc09a7)`, installed at 19:59Z with `--features memory-prototype`.
+The web bundle is a build of the same commit, read through the 8443 door.
+`mecha-slack`, `mecha-triggers`, `mecha-drain` and `mecha-serve` were
+restarted. The `deployed-local` tag is deleted, since main is what runs. The
+vault's programs are older: #1276 and #1278 change them and wait for the
+owner's password. The mail programs were not reinstalled; nothing in them
+changed since `e6ef87d9a`. This replaces the `mecha`, web and service lines
+below.
 
 **2026-12-23, what was installed then:** `mecha --version` read `mecha 0.1.25
 (git f55288728)`, installed at 17:34Z with `--features memory-prototype`;
