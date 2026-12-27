@@ -27,6 +27,8 @@ mod proxy;
 #[path = "../../../mecha-core/src/browser/relay.rs"]
 #[allow(dead_code)]
 mod relay;
+#[allow(dead_code)]
+mod screen;
 
 mod drive;
 pub mod find;
@@ -51,6 +53,7 @@ pub mod view;
     )
 ))]
 mod wall_tests;
+pub mod window;
 
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::fs::OpenOptionsExt;
@@ -297,6 +300,17 @@ pub struct Wall {
     pub no_sandbox: bool,
 }
 
+/// What a wall is told of the browser to run: [`Inside`], as JSON.
+type Telling = Result<Vec<u8>>;
+
+/// A wall that is up and has answered, whatever runs in it.
+struct Begun<T> {
+    talk: T,
+    proxy: Arc<Proxy>,
+    stop: CancellationToken,
+    wall: tokio::task::JoinHandle<bool>,
+}
+
 /// A site's browser, running. Dropping it kills the wall.
 pub struct Browser {
     cdp: Arc<Cdp>,
@@ -315,140 +329,40 @@ impl Browser {
     }
 
     async fn start_with(wall: Wall, policy: Policy) -> Result<Browser> {
-        let Wall {
-            process,
-            site,
-            browser,
-            dictionaries,
-            no_sandbox,
-        } = wall;
-        let (from, to, stderr, mut held) = process.take()?;
-        // The last of what it says is what explains a start that failed.
-        let said: Arc<Mutex<Vec<u8>>> = Arc::default();
-        tokio::spawn({
-            let said = said.clone();
-            async move {
-                let Some(mut stderr) = stderr else { return };
-                let mut chunk = [0; 1024];
-                while let Ok(n @ 1..) = stderr.read(&mut chunk).await {
-                    let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
-                    said.extend_from_slice(&chunk[..n]);
-                    let over = said.len().saturating_sub(SAID);
-                    said.drain(..over);
-                }
-            }
-        });
-        // One task has the wall and its lock from here on, whatever becomes
-        // of this start: a wall is ended by asking `stop`, and the lock goes
-        // only after its process has been waited for. The guard asks for a
-        // start that fails, or whose caller gives up on it.
-        let stop = CancellationToken::new();
-        let unless_started = stop.clone().drop_guard();
-        let mut wall = tokio::spawn({
-            let stop = stop.clone();
-            async move {
-                let ended = tokio::select! {
-                    _ = stop.cancelled() => None,
-                    well = held.ended() => Some(well),
-                };
-                if ended.is_none() {
-                    held.kill().await;
-                }
-                stop.cancel();
-                drop(held);
-                ended.unwrap_or(false)
-            }
-        });
-        let told = Inside {
-            browser,
-            args: [
-                format!("--force-device-scale-factor={DOTS}"),
-                // Cookies that end with the browser are kept for the next
-                // visit. With no window at the start, the old tabs are not
-                // opened again with them (a test holds both).
-                "--restore-last-session".to_string(),
-                "--no-startup-window".to_string(),
-            ]
-            .into_iter()
-            .chain(flags::browser_args(RELAY_PORT, PROFILE, no_sandbox))
-            .collect(),
-            probe: !no_sandbox,
-            dictionaries,
+        let tell = |browser, dictionaries, no_sandbox| {
+            Ok(serde_json::to_vec(&Inside {
+                browser,
+                args: [
+                    format!("--force-device-scale-factor={DOTS}"),
+                    // Cookies that end with the browser are kept for the next
+                    // visit. With no window at the start, the old tabs are not
+                    // opened again with them (a test holds both).
+                    "--restore-last-session".to_string(),
+                    "--no-startup-window".to_string(),
+                ]
+                .into_iter()
+                .chain(flags::browser_args(RELAY_PORT, PROFILE, no_sandbox))
+                .collect(),
+                probe: !no_sandbox,
+                dictionaries,
+            })?)
         };
-        let connected = tokio::time::timeout(
-            START_LIMIT,
-            Self::connect(from, to, site, told, policy, stop.clone()),
-        )
-        .await
-        .unwrap_or_else(|_| {
-            Err(anyhow::anyhow!(
-                "the site's browser did not start within {} s",
-                START_LIMIT.as_secs()
-            ))
-        });
-        match connected {
-            Ok((cdp, proxy)) => Ok(Browser {
-                cdp,
-                proxy,
-                stop: unless_started.disarm(),
-                wall: Some(wall),
-            }),
-            Err(e) => {
-                stop.cancel();
-                let _ = (&mut wall).await;
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                let said = said.lock().unwrap_or_else(|e| e.into_inner());
-                let text = String::from_utf8_lossy(&said)
-                    .trim()
-                    .escape_debug()
-                    .to_string();
-                Err(match text.is_empty() {
-                    true => e,
-                    false => anyhow::anyhow!("{e:#} (the wall said: \"{text}\")"),
-                })
-            }
-        }
-    }
-
-    async fn connect(
-        mut from: impl AsyncRead + Unpin + Send + 'static,
-        mut to: impl AsyncWrite + Unpin + Send + 'static,
-        site: Option<SiteId>,
-        told: Inside,
-        policy: Policy,
-        stop: CancellationToken,
-    ) -> Result<(Arc<Cdp>, Arc<Proxy>)> {
-        ready(&mut from).await?;
-        let told = serde_json::to_vec(&told)?;
-        for said in site.map(|s| s.0.into_bytes()).into_iter().chain([told]) {
-            to.write_all(&(said.len() as u32).to_be_bytes()).await?;
-            to.write_all(&said).await?;
-        }
-        to.flush().await?;
-
-        let carried = stop.child_token();
-        let proxy = Arc::new(Proxy::new(policy, carried.clone()));
-        let handler = proxy.clone();
-        let (driver, wire) =
-            Driver::outside_within(from, to, START_LIMIT, move |s| handler.serve(s)).await?;
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = stop.cancelled() => {}
-                _ = driver.run() => {}
-            }
-            carried.cancel();
-            // The pipe closing by itself is a browser that ended, and a VM
-            // then writes its disk out. One that takes longer is killed.
-            let _ = tokio::time::timeout(END_LIMIT, stop.cancelled()).await;
-            stop.cancel();
-        });
-        let (from, to) = tokio::io::split(wire);
-        let cdp = Arc::new(Cdp::over(from, to));
-        // Asked, not assumed: a browser that did not start says nothing.
-        cdp.call(None, "Browser.getVersion", json!({}))
-            .await
-            .context("the site's browser did not answer")?;
-        Ok((cdp, proxy))
+        let begun = begin(wall, tell, policy, |wire| async move {
+            let (from, to) = tokio::io::split(wire);
+            let cdp = Arc::new(Cdp::over(from, to));
+            // Asked, not assumed: a browser that did not start says nothing.
+            cdp.call(None, "Browser.getVersion", json!({}))
+                .await
+                .context("the site's browser did not answer")?;
+            Ok(cdp)
+        })
+        .await?;
+        Ok(Browser {
+            cdp: begun.talk,
+            proxy: begun.proxy,
+            stop: begun.stop,
+            wall: Some(begun.wall),
+        })
     }
 
     /// What drives a site comes later (design §4); until then only the
@@ -519,15 +433,8 @@ impl Browser {
     pub async fn end(mut self) -> Result<()> {
         let _ =
             tokio::time::timeout(END_LIMIT, self.cdp.call(None, "Browser.close", json!({}))).await;
-        let mut wall = self.wall.take().context("the browser had already ended")?;
-        match tokio::time::timeout(END_LIMIT * 2, &mut wall).await {
-            Ok(Ok(true)) => Ok(()),
-            Ok(_) => bail!("the site's browser did not close by itself and was killed"),
-            Err(_) => {
-                self.stop.cancel();
-                bail!("the site's browser did not close and was killed")
-            }
-        }
+        let wall = self.wall.take().context("the browser had already ended")?;
+        written_out(wall, &self.stop).await
     }
 }
 
@@ -537,6 +444,145 @@ impl Drop for Browser {
         // only then lets the profile go. If the process is ending instead,
         // the wall ends with it.
         self.stop.cancel();
+    }
+}
+
+/// Starts `wall` and has `greet` hear from what runs in it, which is all
+/// within the start's limit. What is told is asked of `tell`, by the browser's
+/// place, its dictionaries, and whether its sandbox is dropped.
+async fn begin<T, G: std::future::Future<Output = Result<T>>>(
+    wall: Wall,
+    tell: impl FnOnce(String, Option<String>, bool) -> Telling,
+    policy: Policy,
+    greet: impl FnOnce(relay::Stream) -> G,
+) -> Result<Begun<T>> {
+    let Wall {
+        process,
+        site,
+        browser,
+        dictionaries,
+        no_sandbox,
+    } = wall;
+    let (from, to, stderr, mut held) = process.take()?;
+    // The last of what it says is what explains a start that failed.
+    let said: Arc<Mutex<Vec<u8>>> = Arc::default();
+    tokio::spawn({
+        let said = said.clone();
+        async move {
+            let Some(mut stderr) = stderr else { return };
+            let mut chunk = [0; 1024];
+            while let Ok(n @ 1..) = stderr.read(&mut chunk).await {
+                let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
+                said.extend_from_slice(&chunk[..n]);
+                let over = said.len().saturating_sub(SAID);
+                said.drain(..over);
+            }
+        }
+    });
+    // One task has the wall and its lock from here on, whatever becomes
+    // of this start: a wall is ended by asking `stop`, and the lock goes
+    // only after its process has been waited for. The guard asks for a
+    // start that fails, or whose caller gives up on it.
+    let stop = CancellationToken::new();
+    let unless_started = stop.clone().drop_guard();
+    let mut wall = tokio::spawn({
+        let stop = stop.clone();
+        async move {
+            let ended = tokio::select! {
+                _ = stop.cancelled() => None,
+                well = held.ended() => Some(well),
+            };
+            if ended.is_none() {
+                held.kill().await;
+            }
+            stop.cancel();
+            drop(held);
+            ended.unwrap_or(false)
+        }
+    });
+    let told = tell(browser, dictionaries, no_sandbox)?;
+    let connected = tokio::time::timeout(
+        START_LIMIT,
+        connect(from, to, site, told, policy, stop.clone(), greet),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(anyhow::anyhow!(
+            "the site's browser did not start within {} s",
+            START_LIMIT.as_secs()
+        ))
+    });
+    match connected {
+        Ok((talk, proxy)) => Ok(Begun {
+            talk,
+            proxy,
+            stop: unless_started.disarm(),
+            wall,
+        }),
+        Err(e) => {
+            stop.cancel();
+            let _ = (&mut wall).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let said = said.lock().unwrap_or_else(|e| e.into_inner());
+            let text = String::from_utf8_lossy(&said)
+                .trim()
+                .escape_debug()
+                .to_string();
+            Err(match text.is_empty() {
+                true => e,
+                false => anyhow::anyhow!("{e:#} (the wall said: \"{text}\")"),
+            })
+        }
+    }
+}
+
+async fn connect<T, G: std::future::Future<Output = Result<T>>>(
+    mut from: impl AsyncRead + Unpin + Send + 'static,
+    mut to: impl AsyncWrite + Unpin + Send + 'static,
+    site: Option<SiteId>,
+    told: Vec<u8>,
+    policy: Policy,
+    stop: CancellationToken,
+    greet: impl FnOnce(relay::Stream) -> G,
+) -> Result<(T, Arc<Proxy>)> {
+    ready(&mut from).await?;
+    for said in site.map(|s| s.0.into_bytes()).into_iter().chain([told]) {
+        to.write_all(&(said.len() as u32).to_be_bytes()).await?;
+        to.write_all(&said).await?;
+    }
+    to.flush().await?;
+
+    let carried = stop.child_token();
+    let proxy = Arc::new(Proxy::new(policy, carried.clone()));
+    let handler = proxy.clone();
+    let (driver, wire) =
+        Driver::outside_within(from, to, START_LIMIT, move |s| handler.serve(s)).await?;
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = stop.cancelled() => {}
+            _ = driver.run() => {}
+        }
+        carried.cancel();
+        // The pipe closing by itself is a browser that ended, and a VM
+        // then writes its disk out. One that takes longer is killed.
+        let _ = tokio::time::timeout(END_LIMIT, stop.cancelled()).await;
+        stop.cancel();
+    });
+    Ok((greet(wire).await?, proxy))
+}
+
+/// Waits for a wall whose browser was asked to close.
+async fn written_out(
+    mut wall: tokio::task::JoinHandle<bool>,
+    stop: &CancellationToken,
+) -> Result<()> {
+    match tokio::time::timeout(END_LIMIT * 2, &mut wall).await {
+        Ok(Ok(true)) => Ok(()),
+        Ok(_) => bail!("the site's browser did not close by itself and was killed"),
+        Err(_) => {
+            stop.cancel();
+            bail!("the site's browser did not close and was killed")
+        }
     }
 }
 
@@ -874,4 +920,29 @@ fn the_disks_and_the_open_browsers_image_have_the_same_pins() {
     ));
     assert_eq!(theirs.len(), 6, "{theirs:?}");
     assert_eq!(pins(include_str!("../../disk/Containerfile")), theirs);
+}
+
+/// The first program of a Mac's VM is a build of its own, and uses exactly the
+/// versions the workspace's lock holds.
+#[cfg(test)]
+#[test]
+fn the_first_programs_lock_is_the_workspaces() {
+    let packages = |lock: &'static str| {
+        let of = |package: &'static str, field: &str| {
+            let line = package.lines().find_map(|l| l.strip_prefix(field));
+            line.map(|l| l.trim_matches([' ', '=', '"']))
+        };
+        let all = lock.split("[[package]]").skip(1);
+        all.map(|p| (of(p, "name"), of(p, "version"), of(p, "checksum")))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let workspace = packages(include_str!("../../../Cargo.lock"));
+    let first = packages(include_str!("../../disk/init.Cargo.lock"));
+    for package in &first {
+        let ours = package.0 == Some("mecha-browser-inside");
+        assert!(ours || workspace.contains(package), "{package:?}");
+    }
+    for name in ["tokio", "x11rb", "jpeg-encoder", "libc"] {
+        assert!(first.iter().any(|p| p.0 == Some(name)), "{name}");
+    }
 }

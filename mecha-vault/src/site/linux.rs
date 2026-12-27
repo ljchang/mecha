@@ -17,12 +17,16 @@ use landlock::{
     ABI,
 };
 
-use super::inside::{self, Inside, INSIDE_ENV, PROFILE};
+use super::inside::{self, INSIDE_ENV, PROFILE};
+use super::screen;
 use super::view::Reach;
 use super::{Browser, Lock, Process, SiteId, Wall, ENDED_WELL, READY};
 
 /// Where systemd listens. The installer's unit names the same path.
 pub const SOCKET: &str = "/run/mecha-vault-site/site.sock";
+/// Where systemd listens for a sign-in window: the same service under the
+/// window's own policy, which a unit binds and an instance cannot choose.
+pub const WINDOW_SOCKET: &str = "/run/mecha-vault-site/window.sock";
 /// In the unit's own `/tmp`, beside [`PROFILE`].
 const HOME: &str = "/tmp/home";
 /// The vault's instructions are Chrome's flags and a few small fields.
@@ -65,6 +69,20 @@ pub async fn open(socket: &Path, site: &SiteId, reach: Reach) -> Result<Browser>
             )
         })?;
     Browser::start(wall(stream, site), reach).await
+}
+
+/// Open `site` in a window for the owner to sign in to.
+pub async fn open_window(
+    site: &crate::enrolled::Site,
+    size: super::window::Size,
+) -> Result<super::window::Window> {
+    let id = SiteId::parse(&site.name)?;
+    let stream = tokio::net::UnixStream::connect(WINDOW_SOCKET)
+        .await
+        .context(
+        "the service for sign-in windows is not installed; run the vault's installer with --site",
+    )?;
+    super::window::Window::open(wall(stream, &id), site, size).await
 }
 
 pub(super) fn wall(stream: tokio::net::UnixStream, site: &SiteId) -> Wall {
@@ -161,8 +179,8 @@ pub fn inside() -> Result<i32> {
         std::io::stdout().flush()?;
         return Ok(0);
     }
-    let mut told: Inside = serde_json::from_str(&told).context("the instructions")?;
-    told.browser = browser()?;
+    let mut told: serde_json::Value = serde_json::from_str(&told).context("the instructions")?;
+    told["browser"] = browser()?.into();
 
     // Held by this process and, since its descriptor is handed on, by the
     // browser: whichever ends last lets the profile go.
@@ -177,7 +195,10 @@ pub fn inside() -> Result<i32> {
 
     std::env::set_var(INSIDE_ENV, serde_json::to_string(&told)?);
     let runtime = tokio::runtime::Runtime::new()?;
-    let ended = runtime.block_on(inside::run_inside());
+    let ended = match screen::told()? {
+        Some(window) => runtime.block_on(screen::run_window(window)),
+        None => runtime.block_on(inside::run_inside()),
+    };
     // Never let go in words: the browser may still be writing.
     std::mem::forget(only);
     if matches!(ended, Ok(0)) {

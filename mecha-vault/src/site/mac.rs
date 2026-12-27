@@ -46,6 +46,16 @@ impl Disks {
         Browser::start(self.wall(site)?, reach).await
     }
 
+    /// Open `site` in a window for the owner to sign in to.
+    pub async fn open_window(
+        &self,
+        site: &crate::enrolled::Site,
+        size: super::window::Size,
+    ) -> Result<super::window::Window> {
+        let wall = self.wall(&SiteId::parse(&site.name)?)?;
+        super::window::Window::open(wall, site, size).await
+    }
+
     pub(super) fn wall(&self, site: &SiteId) -> Result<Wall> {
         let only = self.only(site)?;
         let disk = self.disk(site)?;

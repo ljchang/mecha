@@ -25,11 +25,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
       libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
       fonts-liberation fonts-noto-color-emoji fonts-freefont-ttf \
-      fonts-ipafont-gothic fonts-wqy-zenhei unzip \
+      fonts-ipafont-gothic fonts-wqy-zenhei unzip xvfb \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=fetch /opt/dictionaries /opt/dictionaries
 COPY --from=init /init /init
 COPY policy.json /etc/opt/chrome_for_testing/policies/managed/mecha.json
+# What only a sign-in window has (`src/site/window.rs`).
+COPY window/own-pages.crx window/update.xml /usr/local/lib/mecha-vault-window/
+COPY window/policy.json /usr/local/lib/mecha-vault-window/policy/mecha.json
 RUN mkdir -p /opt/chrome /proc /sys /dev /tmp
 
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0

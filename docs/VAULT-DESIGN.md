@@ -760,7 +760,9 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
    message arriving. The value is in the agent's process for a moment, as the mail
    it came from already was, and in no transcript. DMARC is authentication, not authorisation: it says the vendor's
    domain sent the message, which is what this rung needs and no more.
-4. **The owner, by live view.** For a CAPTCHA, a new-device check or a
+4. **The owner, by live view.** (Since 2026-12-27 in an ordinary Chrome
+   window of the owner's own, since a human check refuses the vault's:
+   `SITE-SESSIONS-DESIGN.md` §3.4.) For a CAPTCHA, a new-device check or a
    passkey prompt, the run does not wait, and what it does in its place
    depends on who is there. **In a chat, with the owner at the page**,
    the call returns that vendor's row as waiting on the owner (§4) with

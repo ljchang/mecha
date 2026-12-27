@@ -553,6 +553,18 @@ fn a_sites_browser_has_a_unit_of_its_own_that_only_the_vault_opens() {
         assert_eq!(value(&service, key), is, "{key}");
     }
     assert!(value(&service, "InaccessiblePaths").contains("/var/lib/mecha-vault"));
+    // The sign-in window's differ in where they listen and in the policy.
+    let window = read("mecha-vault-site-window.socket");
+    let listens = mecha_vault::site::linux::WINDOW_SOCKET;
+    assert_eq!(value(&window, "ListenStream"), listens);
+    assert_eq!(
+        window.replace(listens, mecha_vault::site::linux::SOCKET),
+        socket
+    );
+    let window = read("mecha-vault-site-window@.service");
+    let folder = "=/etc/mecha-vault-site-window:";
+    assert_eq!(window.matches(folder).count(), 4);
+    assert_eq!(window.replace(folder, "=/etc/mecha-vault-site:"), service);
     // And the vault's own unit still has both.
     let vault = read("mecha-vault.service");
     for key in ["RestrictNamespaces", "MemoryDenyWriteExecute"] {
@@ -572,6 +584,7 @@ fn placing_the_site_browser_alone_needs_root_and_its_functions_come_first() {
         "place_site() {",
         "site_socket_unit() {",
         "site_service_unit() {",
+        "site_units() {",
     ] {
         assert!(at(function) < used, "{function}");
     }

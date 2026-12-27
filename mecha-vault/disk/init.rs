@@ -17,6 +17,7 @@
 
 mod inside;
 mod relay;
+mod screen;
 
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
@@ -34,6 +35,9 @@ const READY: &[u8] = b"MECHA-SITE-READY\n";
 const MAX_TOLD: usize = 64 * 1024;
 const NOBODY: u32 = 65534;
 const BROWSER_DISK: &str = "/opt/chrome";
+/// Where Chrome reads its policy, and the one a sign-in window has instead.
+const POLICY: &str = "/etc/opt/chrome_for_testing/policies/managed";
+const WINDOW_POLICY: &str = "/usr/local/lib/mecha-vault-window/policy";
 /// Said once the unpacked disk has been written out and let go.
 const UNPACKED: &[u8] = b"MECHA-SITE-UNPACKED\n";
 
@@ -41,7 +45,10 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("browser") {
         let ran = tokio::runtime::Runtime::new()
             .map_err(anyhow::Error::from)
-            .and_then(|rt| rt.block_on(inside::run_inside()));
+            .and_then(|rt| match screen::told()? {
+                Some(window) => rt.block_on(screen::run_window(window)),
+                None => rt.block_on(inside::run_inside()),
+            });
         match ran {
             Ok(code) => std::process::exit(code),
             Err(e) => {
@@ -182,6 +189,10 @@ fn first() -> Result<()> {
     let mut told = vec![0; len];
     console.read_exact(&mut told)?;
     let told = String::from_utf8(told).context("the instructions")?;
+    let asked: serde_json::Value = serde_json::from_str(&told).context("the instructions")?;
+    if asked.get(screen::TOLD).is_some_and(|w| !w.is_null()) {
+        mount(WINDOW_POLICY, POLICY, "", libc::MS_BIND, "").context("the window's policy")?;
+    }
 
     let mut command = Command::new("/proc/self/exe");
     command

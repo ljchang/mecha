@@ -4894,6 +4894,19 @@ the vault then runs from boot.
   looks different (`Looking::seen`), so a key is seen within some fifty
   milliseconds on the same machine; a fixed wait between pictures was
   unusable (the owner, 2026-12-23).
+- **"Sign in myself" is a window and not the view** (`site/window.rs`,
+  `site/screen.rs`; `SITE-SESSIONS-DESIGN.md` §3.4): an ordinary Chrome with
+  nothing attached to it, whose picture and hands are its screen's. The vault
+  reads nothing in it and fills nothing. What came of it is asked of the
+  site afterwards, by the browser the vault uses itself (`Lives::check`),
+  with no other opening of the site let in between.
+- **A window is closed by its own key, never by a signal**
+  (`screen.rs`, `close`). A signal ended Chrome in the middle of writing its
+  cookies and lost the sign-in in three of four tries
+  (`what_a_site_set_last_is_there_the_next_time`).
+- **A window's browser reaches nothing until its extension has the site's
+  pages** (`run_window`, `/ruled`): Chrome brings its last tab back before
+  any extension runs.
 - **"Fill in my login" types the stored login and presses nothing**
   (`Service::fill_for_the_owner`). It goes by the marks on the fields and not
   by a pass, since the owner sees the result and sends it. The entry's

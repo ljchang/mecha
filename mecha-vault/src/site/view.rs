@@ -258,6 +258,24 @@ fn plain(host: &str) -> Option<String> {
     (address || named).then(|| bare.to_string())
 }
 
+/// Hosts a site asked for that are not on its list, for as long as it is
+/// open: the proxy tells each once, and who was told may not have heard.
+#[derive(Default)]
+pub(super) struct Unlisted(Mutex<BTreeSet<String>>);
+
+impl Unlisted {
+    /// Takes in what is new, and gives all there is.
+    pub(super) fn with(&self, new: impl IntoIterator<Item = String>) -> Vec<String> {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        for host in new.into_iter().filter_map(|h| plain(&h)) {
+            if all.len() < MOST_SEEN {
+                all.insert(host);
+            }
+        }
+        all.iter().cloned().collect()
+    }
+}
+
 pub struct View {
     cdp: Arc<Cdp>,
     place: Place,
@@ -266,8 +284,7 @@ pub struct View {
     /// Taken when the view ends. None in a test with no browser.
     browser: Mutex<Option<Browser>>,
     signing: Mutex<super::signin::State>,
-    /// Hosts the site asked for that are not on its list.
-    unlisted: Mutex<BTreeSet<String>>,
+    unlisted: Unlisted,
     /// The rule of a view opened to read.
     reads: Option<Arc<Reads>>,
     page: tokio::sync::Mutex<super::drive::Driven>,
@@ -303,7 +320,7 @@ impl View {
             guard,
             browser: Mutex::new(None),
             signing: Mutex::default(),
-            unlisted: Mutex::default(),
+            unlisted: Default::default(),
             reads,
             page: Default::default(),
             #[cfg(test)]
@@ -454,15 +471,9 @@ impl View {
     /// A name or an address and nothing else, since a page chooses what it
     /// asks for.
     pub fn unlisted(&self) -> Vec<String> {
-        let mut all = self.unlisted.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(browser) = &*self.browser.lock().unwrap_or_else(|e| e.into_inner()) {
-            for host in browser.unlisted().filter_map(|h| plain(&h)) {
-                if all.len() < MOST_SEEN {
-                    all.insert(host);
-                }
-            }
-        }
-        all.iter().cloned().collect()
+        let browser = self.browser.lock().unwrap_or_else(|e| e.into_inner());
+        self.unlisted
+            .with(browser.iter().flat_map(|b| b.unlisted()))
     }
 
     /// The page as it is now, laid out for a screen of `size`. The picture
