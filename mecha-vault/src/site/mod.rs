@@ -30,6 +30,7 @@ pub mod keep;
 pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod mac;
+pub mod reads;
 pub mod signin;
 #[cfg(target_os = "macos")]
 pub mod updates;
