@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 
 use super::inside::{Inside, PROFILE, RELAY_PORT};
 use super::proxy::{Policy, Proxy};
-use super::screen::{Ask, Said, Told, LIST_PORT, MOST_SAID, TOLD};
+use super::screen::{Ask, Said, Told, CLOSES, LIST_PORT, MOST_SAID, REST_CLOSES, TOLD};
 use super::view::{Hand, Unlisted};
 use super::{begin, flags, some_hosts, written_out, Wall};
 use crate::enrolled::Site;
@@ -42,6 +42,11 @@ const ID: &str = include_str!("../../disk/window/id");
 const MAX_TEXT: usize = 4000;
 /// The largest picture taken from the wall.
 const MAX_PICTURE: usize = 16 * 1024 * 1024;
+
+// The vault kills a wall that takes longer than this to end, and a Chrome that
+// is killed loses the sign-in. The rest is for the wall's own end.
+const _: () =
+    assert!(CLOSES.as_secs() + REST_CLOSES.as_secs() + 5 <= 2 * super::END_LIMIT.as_secs());
 
 /// The policy a sign-in window runs under. The usual one, and what an owner
 /// at a real window could otherwise reach. It is not the usual browser's:

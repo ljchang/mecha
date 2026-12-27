@@ -239,6 +239,12 @@ jobs:
       # `monty` is on by default, so this is the one place a build without
       # code mode's interpreter is compiled.
       - run: cargo clippy --workspace --all-targets --no-default-features
+      # The first program of a site's VM on a Mac is a package of its own that
+      # shares files with the vault, and only the owner's Mac builds its disk.
+      - name: Compile the first program of a site's VM
+        run: |
+          scripts/vault/lay-out-init.sh "$RUNNER_TEMP/init"
+          cargo check --locked --manifest-path "$RUNNER_TEMP/init/Cargo.toml"
 
   # The web pane's own logic. Almost everything in `web/` is assertable from
   # Rust by reading the component source, and `serve/review.rs` does exactly
