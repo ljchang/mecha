@@ -37,6 +37,7 @@ pub mod month;
 pub mod page;
 pub mod passkey;
 pub mod proto;
+pub mod reading;
 pub mod relay;
 mod seal;
 pub mod service;

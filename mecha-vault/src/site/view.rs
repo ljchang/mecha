@@ -425,7 +425,7 @@ impl View {
     }
 
     /// The tab on top: the newest, as a pop-up is.
-    fn top(&self) -> Result<String> {
+    pub(super) fn top(&self) -> Result<String> {
         held(&self.tabs)
             .iter()
             .rfind(|t| t.ruled)
@@ -890,6 +890,10 @@ pub(crate) mod tests {
         pub(crate) at: Arc<Mutex<Option<String>>>,
         /// What is found on its page to fill in, when that is asked.
         pub(crate) page: Arc<Mutex<Option<Value>>>,
+        /// What its page says, when it is read.
+        pub(crate) words: Arc<Mutex<String>>,
+        /// It never answers when its page is read.
+        pub(crate) hangs: Arc<AtomicBool>,
         /// What it says unasked, after its next answer.
         pub(crate) says: Arc<Mutex<Vec<Value>>>,
         /// How long it takes to close.
@@ -948,6 +952,12 @@ pub(crate) mod tests {
                 "Page.getNavigationHistory" => json!({"currentIndex": 1, "entries": [
                     {"id": 1, "url": "about:blank"},
                     {"id": 2, "url": at.unwrap_or(start.to_string())},
+                ]}),
+                "Accessibility.getFullAXTree" if self.hangs.load(Ordering::SeqCst) => return vec![],
+                "Accessibility.getFullAXTree" => json!({"nodes": [
+                    {"nodeId": "1", "role": {"value": "RootWebArea"}, "childIds": ["2"]},
+                    {"nodeId": "2", "role": {"value": "StaticText"},
+                     "name": {"value": *self.words.lock().unwrap()}},
                 ]}),
                 "Page.getLayoutMetrics" => {
                     json!({"cssVisualViewport": {"clientWidth": 400, "clientHeight": 600}})

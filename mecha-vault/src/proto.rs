@@ -77,6 +77,20 @@ pub enum Request {
         turn: String,
         form: crate::site::signin::Form,
     },
+    /// The sites that are set up, by name.
+    Sites,
+    /// Opens a site it is signed in to, to be read and not written to.
+    ReadSite {
+        site: String,
+    },
+    /// One act on the page of the reading `turn` names.
+    ReadStep {
+        turn: String,
+        step: crate::site::Step,
+    },
+    ReadEnd {
+        turn: String,
+    },
     /// A code that lets one device enrol its passkey on the vault's page.
     Invite,
     /// The enrolled passkeys.
@@ -142,6 +156,12 @@ pub enum Response {
     Forgotten,
     SignIn {
         step: crate::signing::Step,
+    },
+    Sites {
+        names: Vec<String>,
+    },
+    Read {
+        read: crate::reading::Read,
     },
     /// Where the page can be opened. With no address, `configured` tells a
     /// vault with no page from one whose page could not have its port,

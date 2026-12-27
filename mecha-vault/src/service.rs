@@ -202,6 +202,9 @@ impl Service {
         match request {
             Request::SignIn { site } => self.sign_in(site).await,
             Request::SignInWith { turn, form } => self.sign_in_with(turn, form).await,
+            Request::ReadSite { site } => self.read_site(site).await,
+            Request::ReadStep { turn, step } => self.read_step(turn, step).await,
+            Request::ReadEnd { turn } => self.read_end(turn).await,
             _ => Response::refused(RefusalKind::Protocol, "that is not a sign-in"),
         }
     }
@@ -225,6 +228,10 @@ impl Service {
             | Request::Month { .. }
             | Request::SignIn { .. }
             | Request::SignInWith { .. }
+            | Request::Sites
+            | Request::ReadSite { .. }
+            | Request::ReadStep { .. }
+            | Request::ReadEnd { .. }
             | Request::Saved { .. } => peer == 0 || peer == self.owner,
         }
     }
@@ -346,6 +353,12 @@ impl Service {
                 Ok(()) => Response::Forgotten,
                 Err(refusal) => refusal.into(),
             },
+            (Request::Sites, _) => match store.sites() {
+                Ok(sites) => Response::Sites {
+                    names: sites.into_iter().map(|site| site.name).collect(),
+                },
+                Err(e) => e.into(),
+            },
             (Request::Definitions, _) => Response::Definitions {
                 definitions: self.definitions(),
             },
@@ -355,7 +368,10 @@ impl Service {
                 Request::Fetch { .. }
                 | Request::Month { .. }
                 | Request::SignIn { .. }
-                | Request::SignInWith { .. },
+                | Request::SignInWith { .. }
+                | Request::ReadSite { .. }
+                | Request::ReadStep { .. }
+                | Request::ReadEnd { .. },
                 _,
             ) => Response::refused(
                 RefusalKind::Protocol,
@@ -716,7 +732,14 @@ async fn connection(service: Arc<Service>, mut stream: UnixStream) -> io::Result
             }
             continue;
         }
-        if matches!(request, Request::SignIn { .. } | Request::SignInWith { .. }) {
+        if matches!(
+            request,
+            Request::SignIn { .. }
+                | Request::SignInWith { .. }
+                | Request::ReadSite { .. }
+                | Request::ReadStep { .. }
+                | Request::ReadEnd { .. }
+        ) {
             // In a task of its own: a site closes cleanly whoever hangs up.
             let signing = service.clone();
             let step = tokio::spawn(async move { signing.signing(peer, &request).await });

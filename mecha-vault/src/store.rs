@@ -677,6 +677,20 @@ impl Store {
         self.opens(&self.load(handle)?)
     }
 
+    /// Whether `text` has the entry's value in it, as it is or as JSON writes
+    /// it, which is how a page is shown to a model. The value is opened,
+    /// looked for and dropped, so it is not counted as a use.
+    pub(crate) fn shown_in(&self, handle: &Handle, text: &str) -> Result<bool, Refusal> {
+        let file = self.load(handle)?;
+        let secret = seal::unseal(&self.key, &file.entry.binding(), &file.sealed)
+            .map_err(|_| Refusal::SealBroken(handle.clone()))?;
+        let Ok(value) = std::str::from_utf8(secret.expose()) else {
+            return Ok(false);
+        };
+        let written = zeroize::Zeroizing::new(serde_json::to_string(value).unwrap_or_default());
+        Ok(text.contains(value) || text.contains(written.trim_matches('"')))
+    }
+
     fn opens(&self, file: &EntryFile) -> Result<(), Refusal> {
         seal::unseal(&self.key, &file.entry.binding(), &file.sealed)
             .map(drop)

@@ -1667,3 +1667,116 @@ async fn a_sign_in_goes_through_the_relay_and_the_socket() {
     assert!(script.closed.load(Ordering::SeqCst));
     assert!(ask(SIGN_IN_WITH, form).await["error"]["message"].is_string());
 }
+
+/// A site opened to be read: only with what the owner approved, only while
+/// it shows their account, one at a time, and never past the owner's own
+/// wish for it. Whatever ends it, the browser is closed.
+#[tokio::test(start_paused = true)]
+async fn a_site_is_read_until_it_ends_or_the_owner_wants_it() {
+    use crate::reading::Read;
+    use crate::site::Step;
+    let tmp = tempfile::tempdir().unwrap();
+    let script = crate::site::view::tests::Script::default();
+    let opener = scripted(&script);
+    let site = site_with(tmp.path(), |d| d.opener = Some(opener)).await;
+    let service = &site.service;
+    let open = || service.read_site("acme");
+    let of = |answer: proto::Response| match answer {
+        proto::Response::Read { read } => read,
+        other => panic!("{other:?}"),
+    };
+    let refused = |answer: proto::Response| matches!(answer, proto::Response::Refused { .. });
+    let turn_of = |read: Read| match read {
+        Read::Page { turn, page, .. } => (turn, page),
+        other => panic!("{other:?}"),
+    };
+    let why = |read: Read| match read {
+        Read::Over { why } => why,
+        other => panic!("{other:?}"),
+    };
+    let closed = || script.closed.swap(false, Ordering::SeqCst);
+
+    assert!(refused(open().await), "no such site");
+    let acme = crate::enrolled::tests::acme();
+    service
+        .with_store(|s, _, _| s.enrol_site(acme, None))
+        .unwrap();
+    site.add("me@example.org");
+    assert!(why(of(open().await)).contains("approve"));
+    assert!(script.asked.lock().unwrap().is_empty(), "it was opened");
+    let handle = Handle::new("acme", Kind::Password).unwrap();
+    service.with_store(|store, _, now| {
+        let listed = crate::service::listed_only();
+        store.approve(&handle, &listed, now).unwrap();
+    });
+    assert_eq!(of(open().await), Read::SignedOut);
+    assert!(closed());
+
+    script.signed.store(true, Ordering::SeqCst);
+    *script.words.lock().unwrap() = "Two orders".into();
+    let (turn, page) = turn_of(of(open().await));
+    assert!(page.contains("Two orders"), "{page}");
+    // It is the reading's own browser, with the rule on it.
+    assert!(!script
+        .was_asked("Network.setBypassServiceWorker")
+        .is_empty());
+    assert!(refused(open().await), "one at a time");
+    assert!(refused(service.sign_in("acme").await));
+    let read = |turn: String| async move { of(service.read_step(&turn, &Step::Read).await) };
+    assert!(why(read("another".into()).await).contains("over"));
+    turn_of(read(turn.clone()).await);
+    service.signings.give_way("other").await;
+    assert!(!closed());
+
+    // The owner opens the site while a page is being waited for.
+    script.hangs.store(true, Ordering::SeqCst);
+    let began = tokio::time::Instant::now();
+    let give_way = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        service.signings.give_way("acme").await;
+        assert!(closed(), "given way to before it was closed");
+    };
+    let (answer, ()) = tokio::join!(read(turn.clone()), give_way);
+    assert!(why(answer).contains("the owner"));
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "it was waited for"
+    );
+    script.hangs.store(false, Ordering::SeqCst);
+    assert!(why(read(turn).await).contains("over"));
+
+    // The password on a page, as it is or as JSON writes it, ends it.
+    let (turn, _) = turn_of(of(open().await));
+    let secret = service.with_store(|s, _, _| {
+        let listed = crate::service::listed_only();
+        let taken = s.take(&handle, &listed, 1).unwrap().1;
+        String::from_utf8(taken.expose().to_vec()).unwrap()
+    });
+    *script.words.lock().unwrap() = format!("your password is {secret}.");
+    let ended = why(read(turn).await);
+    assert!(ended.contains("stored password") && !ended.contains(&secret));
+    assert!(closed());
+    *script.words.lock().unwrap() = "Two orders".into();
+
+    // Asked to end, left alone, and gone on with for too long.
+    let (turn, _) = turn_of(of(open().await));
+    service.read_end("another").await;
+    assert!(!closed());
+    service.read_end(&turn).await;
+    assert!(closed());
+    let (turn, _) = turn_of(of(open().await));
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_secs(4 * 60)).await;
+        turn_of(read(turn.clone()).await);
+    }
+    tokio::time::sleep(Duration::from_secs(6 * 60)).await;
+    assert!(closed(), "left alone");
+    assert!(why(read(turn).await).contains("over"));
+    let (turn, _) = turn_of(of(open().await));
+    for _ in 0..7 {
+        tokio::time::sleep(Duration::from_secs(4 * 60)).await;
+        turn_of(read(turn.clone()).await);
+    }
+    tokio::time::sleep(Duration::from_secs(3 * 60)).await;
+    assert!(closed(), "read without end");
+}

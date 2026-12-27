@@ -51,9 +51,11 @@ impl View {
     pub async fn step(&self, step: &Step) -> Result<String> {
         self.refused()?;
         let mut driven = self.page().lock().await;
-        // Back is the way off a page that is not the site's.
-        if !matches!(step, Step::Back) {
-            self.on_top(&mut driven).await?;
+        // Back and an address are the ways off a page that is not the site's.
+        match step {
+            Step::Back => {}
+            Step::Open { .. } => drop(self.tab(&mut driven, self.top()?).await?),
+            _ => drop(self.on_top(&mut driven).await?),
         }
         let done = match (step, &mut driven.0) {
             (Step::Read, _) => Ok(()),
@@ -98,6 +100,10 @@ impl View {
     /// The newest page, if it is one of the site's own.
     async fn on_top<'a>(&self, driven: &'a mut Driven) -> Result<&'a mut Page> {
         let session = self.driven().await?;
+        self.tab(driven, session).await
+    }
+
+    async fn tab<'a>(&self, driven: &'a mut Driven, session: String) -> Result<&'a mut Page> {
         if driven.0.as_ref().is_none_or(|(on, _)| *on != session) {
             driven.0 = Some((session.clone(), self.page_of(session).await?));
         }

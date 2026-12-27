@@ -211,7 +211,8 @@ where
     site.came(&[]).await;
 
     let mut late = BTreeSet::new();
-    for _ in 0..4 {
+    // The last two are dropped, as when the vault itself goes.
+    for ending in 0..6 {
         let view = open(true).await;
         let came = site.came(&["home-ran", "frame-ran"]).await;
         let ran: BTreeSet<String> = ["home-ran", "frame-ran"].map(String::from).into();
@@ -227,7 +228,9 @@ where
                 "{name}: {refused:?}"
             );
         }
-        view.end().await.unwrap();
+        if ending < 4 {
+            view.end().await.unwrap();
+        }
         drop(view);
         late.extend(site.came(&[]).await);
     }

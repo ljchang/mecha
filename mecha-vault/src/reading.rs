@@ -1,0 +1,313 @@
+//! Reading an enrolled site with nobody there (docs/BROWSER-DESIGN.md §4,
+//! §6): the vault opens it in a browser that can send nothing but reads, and
+//! gives its pages as words to mecha, whose model says what to do next.
+//!
+//! - *The browser is not the one that signed in.* It starts with the rule on
+//!   and nothing filled in, so no page that was given a secret is read.
+//! - *A page that shows the stored password is not handed over*, and ends the
+//!   reading.
+//! - *The owner comes first, and at once.* The live view of a site stops a
+//!   reading in the middle of an act, where a sign-in is waited for.
+//! - *It ends by itself*: when nobody has asked for a while, and after a time
+//!   whoever asks.
+//! - *Every way out closes the browser* and does not kill it, as `signing.rs`
+//!   has it.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use crate::proto::{RefusalKind, Response};
+use crate::service::Service;
+use crate::site::reads::Refused;
+use crate::site::signin::Form;
+use crate::site::view::{View, Visit};
+use crate::site::Step;
+
+/// How long one act may take, under what the client waits with room for
+/// closing the site.
+const WORK: Duration = Duration::from_secs(80);
+/// How long a model may think between two.
+const IDLE: Duration = Duration::from_secs(5 * 60);
+/// How long a site is read at all.
+const WHOLE: Duration = Duration::from_secs(30 * 60);
+
+/// How long the slot is waited for before it is said to be taken.
+const MOMENT: Duration = Duration::from_secs(1);
+
+/// Where a reading is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "at", rename_all = "snake_case")]
+pub enum Read {
+    /// The page as it now is. `turn` names the reading. `refused` is what the
+    /// site tried to send so far.
+    Page {
+        turn: String,
+        page: String,
+        refused: Vec<Refused>,
+    },
+    /// The site does not show the enrolled account: sign in, and ask again.
+    SignedOut,
+    /// It is over, and why.
+    Over { why: String },
+}
+
+struct Open {
+    turn: String,
+    view: View,
+    began: Instant,
+    last: Instant,
+}
+
+/// Whose site is open, and how it is told to stop. Apart from the reading,
+/// which is held for as long as an act takes.
+type Now = Option<(String, CancellationToken)>;
+
+/// The reading there is, one at a time.
+#[derive(Default, Clone)]
+pub(crate) struct Readings {
+    one: Arc<tokio::sync::Mutex<Option<Open>>>,
+    now: Arc<Mutex<Now>>,
+}
+
+impl Readings {
+    fn now(&self) -> std::sync::MutexGuard<'_, Now> {
+        self.now.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The slot, once whoever has it for a moment has let go, as the watch in
+    /// [`Readings::end_in_time`] does. `None` while an act is at work in it.
+    async fn slot(&self) -> Option<tokio::sync::MutexGuard<'_, Option<Open>>> {
+        tokio::time::timeout(MOMENT, self.one.lock()).await.ok()
+    }
+
+    /// Whether `site` is open to be read, or being opened.
+    pub(crate) fn has(&self, site: &str) -> bool {
+        self.now().as_ref().is_some_and(|(of, _)| of == site)
+    }
+
+    /// Stops a reading of `site`, in the middle of an act if it is in one,
+    /// and waits until it is closed.
+    pub(crate) async fn give_way(&self, site: &str) {
+        let stop = {
+            let now = self.now();
+            let of = now.as_ref().filter(|(of, _)| of == site);
+            of.map(|(_, stop)| stop.clone())
+        };
+        let Some(stop) = stop else { return };
+        stop.cancel();
+        let mut one = self.one.lock().await;
+        // Between the two, the act may have ended it, and another begun.
+        if !self.has(site) {
+            return;
+        }
+        if let Some(open) = one.take() {
+            self.close(open).await;
+        }
+    }
+
+    /// Closes it, with the slot still held, so that the next waits.
+    async fn close(&self, open: Open) {
+        let _ = open.view.end().await;
+        self.now().take();
+    }
+
+    /// Ends it once nobody has asked for [`IDLE`], or after [`WHOLE`].
+    fn end_in_time(&self, turn: String) {
+        let readings = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let until = {
+                    let mut one = readings.one.lock().await;
+                    let Some(open) = one.as_ref().filter(|o| o.turn == turn) else {
+                        return;
+                    };
+                    let until = (open.last + IDLE).min(open.began + WHOLE);
+                    if until <= Instant::now() {
+                        if let Some(open) = one.take() {
+                            readings.close(open).await;
+                        }
+                        return;
+                    }
+                    until
+                };
+                tokio::time::sleep_until(until).await;
+            }
+        });
+    }
+}
+
+fn read(read: Read) -> Response {
+    Response::Read { read }
+}
+
+fn over(why: impl Into<String>) -> Response {
+    read(Read::Over { why: why.into() })
+}
+
+fn busy() -> Response {
+    Response::refused(
+        RefusalKind::Full,
+        "the vault is already reading or signing in to a site",
+    )
+}
+
+impl Service {
+    /// Opens a site to be read and gives the page it starts at.
+    pub(crate) async fn read_site(&self, name: &str) -> Response {
+        let readings = &self.signings.readings;
+        let Some(mut one) = readings.slot().await else {
+            return busy();
+        };
+        if one.is_some() || self.signings.has(name) {
+            return busy();
+        }
+        let site = self.with_store(|store, _, _| store.sites());
+        let site = match site.map(|all| all.into_iter().find(|s| s.name == name)) {
+            Ok(Some(site)) => site,
+            Ok(None) => {
+                return Response::refused(
+                    RefusalKind::NoSuchEntry,
+                    "no site of that name is set up",
+                )
+            }
+            Err(e) => return e.into(),
+        };
+        let Some(opener) = self.site_opener() else {
+            return Response::refused(RefusalKind::Invalid, "the vault has no browser here");
+        };
+        // As for signing in: nothing is opened that the owner has not approved.
+        if let Err(why) = self.login(&site, &Form::default(), false) {
+            return over(why);
+        }
+        let turn = match crate::page::a_token() {
+            Ok(turn) => turn,
+            Err(why) => return over(why),
+        };
+        let stop = CancellationToken::new();
+        *readings.now() = Some((site.name.clone(), stop.clone()));
+        let began = Instant::now();
+        // Not given up on half way: what it opened has to be closed.
+        let view = match opener(Visit::reading(&site)).await {
+            Ok(view) => view,
+            Err(e) => {
+                readings.now().take();
+                return over(format!("the site did not open: {e:#}"));
+            }
+        };
+        let open = Open {
+            turn,
+            view,
+            began,
+            last: began,
+        };
+        let looked = tokio::select! {
+            _ = stop.cancelled() => Err(TAKEN.to_string()),
+            looked = tokio::time::timeout_at(began + WORK, open.view.check()) => match looked {
+                Ok(Ok(looked)) => Ok(looked),
+                Ok(Err(e)) => Err(format!("the site stopped answering: {e:#}")),
+                Err(_) => Err("the site took too long to answer".into()),
+            },
+        };
+        match looked {
+            Ok(None) => {
+                readings.end_in_time(open.turn.clone());
+                self.go_on(&mut one, name, open, &Step::Read, &stop).await
+            }
+            Ok(Some(_)) => {
+                readings.close(open).await;
+                read(Read::SignedOut)
+            }
+            Err(why) => {
+                readings.close(open).await;
+                over(why)
+            }
+        }
+    }
+
+    /// One act on the page of the reading `turn` was given for.
+    pub(crate) async fn read_step(&self, turn: &str, step: &Step) -> Response {
+        let readings = &self.signings.readings;
+        let Some(mut one) = readings.slot().await else {
+            return busy();
+        };
+        let now = readings.now().clone();
+        let (Some(open), Some((name, stop))) = (one.take_if(|o| o.turn == turn), now) else {
+            return over(ENDED);
+        };
+        self.go_on(&mut one, &name, open, step, &stop).await
+    }
+
+    pub(crate) async fn read_end(&self, turn: &str) -> Response {
+        let readings = &self.signings.readings;
+        let mut one = readings.one.lock().await;
+        if let Some(open) = one.take_if(|o| o.turn == turn) {
+            readings.close(open).await;
+        }
+        over("it was closed")
+    }
+
+    /// Does the act, and keeps the reading or closes it.
+    async fn go_on(
+        &self,
+        slot: &mut Option<Open>,
+        name: &str,
+        mut open: Open,
+        step: &Step,
+        stop: &CancellationToken,
+    ) -> Response {
+        let now = Instant::now();
+        let done = tokio::select! {
+            // Asked first, so that one told to stop does not begin.
+            biased;
+            _ = stop.cancelled() => Err(TAKEN),
+            done = tokio::time::timeout_at(now + WORK, open.view.step(step)) => Ok(done),
+        };
+        let page = match done {
+            Err(why) => Err(why.to_string()),
+            // The page may come yet, and is there to be read again.
+            Ok(Err(_)) => Ok("(not done: the site took too long to answer)".to_string()),
+            Ok(Ok(Err(e))) => Ok(format!("(not done: {e:#})")),
+            Ok(Ok(Ok(page))) => Ok(page),
+        };
+        let page = page.and_then(|page| match self.shows_the_password(name, &page) {
+            Ok(false) => Ok(page),
+            Ok(true) => Err("its page shows the stored password, so it is not read".into()),
+            Err(why) => Err(format!("the page could not be checked: {why}")),
+        });
+        // Asked last: a rule that no longer holds is the end of it.
+        let kept = page.and_then(|page| match open.view.refused() {
+            Ok(refused) => Ok((page, refused)),
+            Err(e) => Err(format!("{e:#}")),
+        });
+        match kept {
+            Ok((page, refused)) => {
+                let turn = open.turn.clone();
+                open.last = Instant::now();
+                *slot = Some(open);
+                read(Read::Page {
+                    turn,
+                    page,
+                    refused,
+                })
+            }
+            Err(why) => {
+                self.signings.readings.close(open).await;
+                over(why)
+            }
+        }
+    }
+
+    fn shows_the_password(&self, name: &str, page: &str) -> Result<bool, String> {
+        let handle = crate::entry::Handle::new(name, crate::entry::Kind::Password);
+        let handle = handle.map_err(|e| e.to_string())?;
+        self.with_store(|store, _, _| store.shown_in(&handle, page))
+            .map_err(|e| e.to_string())
+    }
+}
+
+const TAKEN: &str = "the owner opened this site, and has it now";
+const ENDED: &str = "that reading is over";
