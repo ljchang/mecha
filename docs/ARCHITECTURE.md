@@ -4942,8 +4942,7 @@ the vault then runs from boot.
 ### A site's browser (`mecha-vault/src/site`)
 
 `docs/SITE-SESSIONS-DESIGN.md` is the design; this is what a change must
-not break. The live view, a sign-in and the look for a new site open one; mecha has no
-tool for it yet.
+not break. The live view, a sign-in, a reading and the look for a new site open one.
 
 - **Signing in is a reading, a choice and a fill** (`site/signin.rs`). The
   reading is what a page has to fill and press, and none is taken of a
@@ -4976,7 +4975,23 @@ tool for it yet.
   number not on the page, one field given two jobs, or a password aimed at a
   field that shows its text is no answer, and then an empty choice is sent,
   so the vault closes the site at once. `mecha sites sign-in <site>` is the
-  owner's way to run it. No run starts one yet.
+  owner's way to run it, and `browse_site` starts one when a site turns out
+  to be signed out.
+- **`reading.rs` opens a site for mecha to read** (`Request::ReadSite`,
+  `ReadStep`, `ReadEnd`). It is never the browser that signed in, so no
+  document that was given a secret is read, and the reading rule
+  (`site/reads.rs`) is on from its first tab. One at a time, and never beside
+  a sign-in to the same site. The owner's live view stops it in the middle of
+  an act, where a sign-in is waited for. A page showing the stored password,
+  as it is or re-encoded (`Store::shown_in`), ends it and is not handed over.
+  Left alone for five minutes, or after thirty, it closes.
+- **mecha's half is `mecha-core/src/tool/browse_site.rs`**, by relay methods
+  that are no tools. The interlock's exemption is `tool::site_bound`: a mark
+  only code in `tool/` can make. `Agent::is_site_driver` passes the site's
+  browser while it is its run's only tool, and `Agent::forecast_for` judges
+  `browse_site` on everything but its own private pages. The site's names go
+  into the tool's schema when the agent is built, so a new site is in the next
+  chat and not in one that is open.
 - **A code from a seed** is `totp.rs`: a setup key or an `otpauth://totp/`
   address, checked against RFC 6238's own table.
 - **The browser modules are compiled, not linked.** `site/mod.rs` names

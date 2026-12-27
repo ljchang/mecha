@@ -23,6 +23,8 @@ use super::{Browser, Lock, Process, SiteId, Wall, ENDED_WELL, READY};
 
 /// Where systemd listens. The installer's unit names the same path.
 pub const SOCKET: &str = "/run/mecha-vault-site/site.sock";
+/// In the unit's own `/tmp`, beside [`PROFILE`].
+const HOME: &str = "/tmp/home";
 /// The vault's instructions are Chrome's flags and a few small fields.
 const MAX_TOLD: usize = 64 * 1024;
 /// For a browser somewhere of its own: `Environment=` in a drop-in of the
@@ -171,6 +173,7 @@ pub fn inside() -> Result<i32> {
     let profile = profile(&state, &site)?;
     std::os::unix::fs::symlink(&profile, PROFILE).context("placing the site's profile")?;
     shut_out_of_everything_but(&profile)?;
+    home_at(Path::new(HOME))?;
 
     std::env::set_var(INSIDE_ENV, serde_json::to_string(&told)?);
     let runtime = tokio::runtime::Runtime::new()?;
@@ -235,6 +238,22 @@ fn browser() -> Result<String> {
         .find(|at| Path::new(at).is_file())
         .map(|at| at.to_string())
         .context("there is no Chrome on this machine")
+}
+
+/// Gives the browser a home of its own. This user has none, and Google's
+/// Chrome does not start without one: its crash reporter has nowhere to
+/// write. What it writes can hold a page, so it is not kept beside the
+/// profile: it goes with the unit's own `/tmp`.
+fn home_at(home: &Path) -> Result<()> {
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(home)
+        .context("making the browser's home")?;
+    std::env::set_var("HOME", home);
+    for elsewhere in ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"] {
+        std::env::remove_var(elsewhere);
+    }
+    Ok(())
 }
 
 /// The site's folder, made if there is none, and in either case this

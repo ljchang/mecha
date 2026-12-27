@@ -53,6 +53,10 @@ pub struct BrowseRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_id: Option<String>,
     pub task: String,
+    /// The owner's site it reads, in the vault's browser. There is no live
+    /// view of one here, and no picture (V16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
     pub started_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<DateTime<Utc>>,
@@ -168,6 +172,18 @@ impl Recorder {
         task: &str,
         now: DateTime<Utc>,
     ) -> Result<Recorder> {
+        Recorder::start_on(root, session_id, call_id, None, task, now)
+    }
+
+    /// [`Recorder::start`], for a browse of `site`.
+    pub fn start_on(
+        root: &Path,
+        session_id: &str,
+        call_id: Option<&str>,
+        site: Option<&str>,
+        task: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Recorder> {
         ensure!(!session_id.is_empty(), "a browse record names its session");
         crate::create_private_dir(root).with_context(|| format!("creating {}", root.display()))?;
         sweep(root, now);
@@ -176,6 +192,7 @@ impl Recorder {
             session_id: session_id.into(),
             call_id: call_id.map(String::from),
             task: short(task),
+            site: site.map(String::from),
             started_at: now,
             ended_at: None,
         };

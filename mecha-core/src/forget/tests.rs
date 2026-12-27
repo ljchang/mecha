@@ -1329,7 +1329,14 @@ fn a_conversations_proposed_browses_go_with_it() {
     let store = BrowseProposalStore::open(&roots.browse_proposals).unwrap();
     let propose = |task: &str, session: &str| {
         store
-            .propose(task.into(), session, "call-1", Default::default(), now)
+            .propose(
+                task.into(),
+                None,
+                session,
+                "call-1",
+                Default::default(),
+                now,
+            )
             .unwrap()
     };
     let gone = propose(CANARY, GONE);

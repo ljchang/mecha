@@ -7289,7 +7289,7 @@ impl Agent {
                     call,
                     events,
                     trace,
-                    turn_taint,
+                    self.forecast_for(cx, *taint, &calls, i, turn_taint),
                     taint,
                     blocked_sends,
                     run_pictures,
@@ -7899,6 +7899,44 @@ impl Agent {
         turn_taint
     }
 
+    /// What call `i` of `calls` is judged against: `whole`, the batch's
+    /// forecast, for every tool but `browse_site`
+    /// ([`crate::tool::site_bound`]). That one is judged on everything but
+    /// the private pages it is itself about to bring back, which come from
+    /// the only place its run can send to. What is left of its own reach is
+    /// outside content, so a conversation that holds anything private is
+    /// armed, and one that does not is not.
+    fn forecast_for(
+        &self,
+        cx: &RunContext,
+        taint: Taint,
+        calls: &[(String, String, Value)],
+        i: usize,
+        whole: Taint,
+    ) -> Taint {
+        let tool = calls
+            .get(i)
+            .and_then(|(_, name, _)| self.registry.get(name));
+        if !tool.is_some_and(|t| t.site_bound().is_some_and(|b| b.is_parent())) {
+            return whole;
+        }
+        let others = calls.iter().enumerate().filter(|(j, _)| *j != i);
+        let mut without = self.turn_taint(cx, taint, others.map(|(_, call)| call));
+        without.untrusted = true;
+        without
+    }
+
+    /// Whether this run is a site's driver calling the site's browser: the
+    /// instance the harness built, and the run's only tool. A second tool
+    /// ends the exemption for both.
+    fn is_site_driver(&self, name: &str) -> bool {
+        self.registry.len() == 1
+            && self
+                .registry
+                .get(name)
+                .is_some_and(|t| t.site_bound().is_some_and(|b| b.is_driver()))
+    }
+
     /// How a result of `name` is armed and rendered: `cap` bytes, the tool's
     /// declared reach, the spill directory, and whether an outside result
     /// is wrapped (`[security] mark_untrusted_output`).
@@ -7978,7 +8016,7 @@ impl Agent {
                 call,
                 events,
                 trace,
-                turn_taint,
+                self.forecast_for(cx, *taint, std::slice::from_ref(call), 0, turn_taint),
                 taint,
                 blocked_sends,
                 run_pictures,
@@ -8620,7 +8658,7 @@ impl Agent {
         // conversation's taint so the review can say "possibly an
         // attacker's words" out loud.
         let mut send_cause = None;
-        if !routed && (injection_risk || leak_risk) {
+        if !routed && (injection_risk || leak_risk) && !self.is_site_driver(name) {
             // The leak guard remains binding when both risks are present.
             let cause = if leak_risk {
                 DenialCause::Leak
@@ -15331,6 +15369,7 @@ justification = "echo is off on this box"
                         "(never called)".into(),
                     )),
                     Arc::new(crate::clock::SystemClock),
+                    Vec::new(),
                 )));
             }
             let (mut agent, _) = agent_with_tools(
@@ -15756,6 +15795,244 @@ justification = "echo is off on this box"
         let second = agent.run(&mut convo, None).await.unwrap();
         assert!(convo.taint.trifecta_armed());
         assert_eq!(second.blocked_sends, 1);
+    }
+
+    /// `browse_site` over a scripted vault, whose driver makes `steps` and
+    /// holds `also` beside the site's browser.
+    #[cfg(target_os = "linux")]
+    fn scripted_site(
+        dir: &std::path::Path,
+        steps: Vec<Value>,
+        also: Option<Arc<dyn crate::tool::Tool>>,
+    ) -> crate::tool::browse_site::BrowseSite {
+        use crate::tool::browse_site::{driver_profile, tests::scripted, BrowseSite, SITE_BROWSER};
+        let build: crate::tool::browse_site::BuildDriver = Arc::new(move |browser| {
+            let mut turns: Vec<_> = steps
+                .iter()
+                .map(|step| {
+                    let call = Block::ToolUse {
+                        id: "s".into(),
+                        name: SITE_BROWSER.into(),
+                        input: step.clone(),
+                    };
+                    assistant(vec![call], StopReason::ToolUse)
+                })
+                .collect();
+            turns.push(assistant(
+                vec![Block::text("two orders")],
+                StopReason::EndTurn,
+            ));
+            let tools = [Some(browser), also.clone()];
+            let tools = tools.into_iter().flatten().collect();
+            let (mut child, _) = agent_with_tools(turns, tools, PermissionMode::Allow);
+            child.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+            child.ctx_mut().security.block_sends_after_private = true;
+            crate::subagent::Subagent::new(driver_profile(), Arc::new(child))
+        });
+        BrowseSite::new(build, scripted(dir), vec!["acme".into()]).unwrap()
+    }
+
+    /// A parent that makes `calls`, one turn each, with `browse_site`, a
+    /// reader and a sender.
+    #[cfg(target_os = "linux")]
+    async fn with_a_site(
+        dir: &std::path::Path,
+        taint: Taint,
+        turns: Vec<Vec<(&str, Value)>>,
+        also: Option<Arc<dyn crate::tool::Tool>>,
+    ) -> (Taint, u32, Vec<String>) {
+        use crate::tool::browse_site::tests::asked_of;
+        let mut said: Vec<_> = turns
+            .into_iter()
+            .map(|calls| {
+                let calls = calls.into_iter().enumerate();
+                let blocks = calls.map(|(i, (name, input))| Block::ToolUse {
+                    id: format!("c{i}"),
+                    name: name.into(),
+                    input,
+                });
+                assistant(blocks.collect(), StopReason::ToolUse)
+            })
+            .collect();
+        said.push(assistant(vec![Block::text("done")], StopReason::EndTurn));
+        let steps = vec![
+            json!({ "action": "read" }),
+            json!({ "action": "click", "ref": "e1" }),
+        ];
+        let site = scripted_site(dir, steps, also);
+        let (mut agent, _) = agent_with_tools(
+            said,
+            vec![Arc::new(site), Arc::new(PrivateTool), Arc::new(SendTool)],
+            PermissionMode::Allow,
+        );
+        agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+        let mut convo = Conversation::user("what did I order");
+        convo.taint = taint;
+        let run = agent.run(&mut convo, None).await.unwrap();
+        (convo.taint, run.blocked_sends, asked_of(dir))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn site_call(site: &str) -> (&'static str, Value) {
+        (
+            "browse_site",
+            json!({ "site": site, "task": "read the orders" }),
+        )
+    }
+
+    /// Its driver reads and acts on private pages from outside with nothing
+    /// refused; the answer arms the parent, which then sends nothing, to that
+    /// site or any other.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_site_is_read_once_and_nothing_is_sent_after_it() {
+        for untrusted in [false, true] {
+            let tmp = crate::testdir::TestDir::new("site");
+            let began = Taint {
+                private: false,
+                untrusted,
+            };
+            let turns = vec![
+                vec![site_call("acme")],
+                vec![site_call("acme")],
+                vec![("send", json!({}))],
+            ];
+            let (taint, blocked, asked) = with_a_site(&tmp, began, turns, None).await;
+            assert!(taint.trifecta_armed());
+            assert_eq!(blocked, 2, "the second reading and the send");
+            let once = ["read", "sign-in", "read", "read/step", "read/end"];
+            assert_eq!(asked, once);
+        }
+    }
+
+    /// Whatever else would bring private data in refuses it: what the
+    /// conversation holds, and another call beside it, a second reading too.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_conversation_with_private_data_is_refused_a_site() {
+        let clean = Taint::default();
+        let private = Taint {
+            private: true,
+            untrusted: false,
+        };
+        for (taint, beside, blocked) in [
+            (private, vec![], 1),
+            (clean, vec![("read_private", json!({}))], 1),
+            (clean, vec![site_call("acme")], 2),
+        ] {
+            let tmp = crate::testdir::TestDir::new("site");
+            let mut calls = vec![site_call("acme")];
+            calls.extend(beside);
+            let (_, refused, asked) = with_a_site(&tmp, taint, vec![calls], None).await;
+            assert_eq!(refused, blocked);
+            assert!(asked.is_empty(), "{asked:?}");
+        }
+        // A send beside it is judged on what it brings back, and it is not
+        // judged on the send.
+        let tmp = crate::testdir::TestDir::new("site");
+        let calls = vec![site_call("acme"), ("send", json!({}))];
+        let (_, refused, asked) = with_a_site(&tmp, clean, vec![calls], None).await;
+        assert_eq!((refused, asked.is_empty()), (1, false));
+    }
+
+    /// The exemption is for a run of one tool, and is lost with a second.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_site_driver_with_a_second_tool_is_refused_its_browser() {
+        let tmp = crate::testdir::TestDir::new("site");
+        let turns = vec![vec![site_call("acme")]];
+        let also: Arc<dyn crate::tool::Tool> = Arc::new(PrivateTool);
+        let (_, _, asked) = with_a_site(&tmp, Taint::default(), turns, Some(also)).await;
+        assert_eq!(asked, ["read", "sign-in", "read", "read/end"], "it acted");
+    }
+
+    /// A job still out may bring private data into this conversation, and one
+    /// whose tool is gone may bring anything.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_site_is_refused_beside_a_job_that_may_bring_private_data() {
+        struct Out(&'static str);
+        impl crate::jobs::JobSink for Out {
+            fn submit(
+                &self,
+                _: &str,
+                _: &str,
+                _: Arc<crate::jobs::DeferredJob>,
+            ) -> std::result::Result<crate::jobs::Submitted, crate::jobs::Busy> {
+                Err(crate::jobs::Busy)
+            }
+            fn idle(&self) -> futures::future::BoxFuture<'static, ()> {
+                Box::pin(async {})
+            }
+            fn stops(&self) -> u64 {
+                0
+            }
+            fn pending_tools(&self) -> Vec<String> {
+                vec![self.0.into()]
+            }
+        }
+        for (tool, refused) in [("read_private", 1), ("gone", 1), ("fetch_page", 0)] {
+            let tmp = crate::testdir::TestDir::new("site");
+            let site = scripted_site(&tmp, vec![], None);
+            let (name, input) = site_call("acme");
+            let call = Block::ToolUse {
+                id: "a".into(),
+                name: name.into(),
+                input,
+            };
+            let turns = vec![
+                assistant(vec![call], StopReason::ToolUse),
+                assistant(vec![Block::text("done")], StopReason::EndTurn),
+            ];
+            let (mut agent, _) = agent_with_tools(
+                turns,
+                vec![
+                    Arc::new(site),
+                    Arc::new(PrivateTool),
+                    Arc::new(UntrustedTool),
+                ],
+                PermissionMode::Allow,
+            );
+            agent.ctx_mut().security.trifecta = TrifectaPolicy::Block;
+            let mut cx = agent.context().as_ref().clone();
+            cx.jobs = Some(Arc::new(Out(tool)));
+            let mut convo = Conversation::user("what did I order");
+            let run = agent.run_in(&cx, &mut convo, None).await.unwrap();
+            assert_eq!(run.blocked_sends, refused, "{tool}");
+        }
+    }
+
+    /// Stopped while the site is being opened, it stops then.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_site_being_opened_is_given_up_when_the_run_is_stopped() {
+        use crate::tool::browse_site::tests::{closed, slow};
+        let tmp = crate::testdir::TestDir::new("site");
+        let site = scripted_site(&tmp, vec![], None);
+        slow(&tmp);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let ctx = crate::tool::ToolCtx {
+            cancel: Some(cancel.clone()),
+            ..Default::default()
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            cancel.cancel();
+        });
+        let out = site.call(site_call("acme").1, &ctx).await.unwrap();
+        assert!(out.is_error && out.content.contains("the run was stopped"));
+        closed(&tmp).await;
+    }
+
+    /// A name that is not set up brings nothing back, so it costs nothing.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_wrong_site_does_not_use_up_the_one_reading() {
+        let tmp = crate::testdir::TestDir::new("site");
+        let turns = vec![vec![site_call("nowhere")], vec![site_call("acme")]];
+        let (taint, refused, asked) = with_a_site(&tmp, Taint::default(), turns, None).await;
+        assert_eq!(refused, 0);
+        assert!(taint.trifecta_armed() && asked.contains(&"read/step".to_string()));
     }
 
     #[tokio::test]

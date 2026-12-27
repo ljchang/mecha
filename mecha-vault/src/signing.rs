@@ -227,16 +227,28 @@ pub(crate) struct Signings {
     one: Arc<tokio::sync::Mutex<Option<Held>>>,
     /// The entries whose value did not sign in, with what, and when.
     failed: Arc<std::sync::Mutex<Vec<(Digest, Stored, Instant)>>>,
+    /// The site open to be read. Here because it stands in the owner's way as
+    /// a sign-in does, and gives way with it.
+    pub(crate) readings: crate::reading::Readings,
 }
 
 impl Signings {
     /// Ends a sign-in to `site` that is waiting for a choice, and waits for
     /// one that is at work: the owner wants the site.
     pub(crate) async fn give_way(&self, site: &str) {
+        self.readings.give_way(site).await;
         let held = self.one.lock().await.take_if(|h| h.site.name == site);
         if let Some(held) = held {
             let _ = held.attempt.end().await;
         }
+    }
+
+    /// Whether `site` is being signed in to. One at work counts, whichever it is.
+    pub(crate) fn has(&self, site: &str) -> bool {
+        let one = self.one.try_lock();
+        one.map_or(true, |held| {
+            held.as_ref().is_some_and(|h| h.site.name == site)
+        })
     }
 
     fn rests(&self, entry: &Digest, stored: &Stored) -> bool {
@@ -279,7 +291,7 @@ impl Service {
     /// The entry that signs in to `site`, as approved, and its values that
     /// `form` has a place for. One that failed rests from mecha, and not from
     /// the owner, who is there to see it.
-    fn login(&self, site: &Site, form: &Form, by_owner: bool) -> Result<Login, String> {
+    pub(crate) fn login(&self, site: &Site, form: &Form, by_owner: bool) -> Result<Login, String> {
         let words = |e: &dyn std::fmt::Display| e.to_string();
         let handle = site.signs_in_with().map_err(|e| words(&e))?;
         let (mut login, handle, approved) = self.with_store(|store, definitions, _| {
@@ -393,7 +405,7 @@ impl Service {
         let Ok(mut held) = self.signings.one.try_lock() else {
             return busy();
         };
-        if held.is_some() {
+        if held.is_some() || self.signings.readings.has(name) {
             return busy();
         }
         let site = self.with_store(|store, _, _| store.sites());

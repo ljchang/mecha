@@ -5,7 +5,9 @@
 //! directory `scripts/vault/build-disks-macos.sh` was given in
 //! `$MECHA_VAULT_DISKS`. On Linux, the installed service: `--features
 //! linux-site-tests`, as the user `mecha-vault`, whose socket it is. What is
-//! missing fails.
+//! missing fails. `$MECHA_SITE_SOCKET` names another socket, for a service
+//! with no unit around it: that is no wall, and shows only that the browser
+//! runs.
 //!
 //! They are unit tests because they serve pages on this machine's loopback,
 //! which takes the proxy's waiver, and that exists only under `cfg(test)`.
@@ -61,7 +63,9 @@ impl Walls {
     async fn wall(&self, id: &str) -> anyhow::Result<super::Wall> {
         // The service keeps its profiles, so each run brings its own names.
         let id = SiteId::parse(&format!("test-{id}-{}", std::process::id())).unwrap();
-        let stream = tokio::net::UnixStream::connect(super::linux::SOCKET).await?;
+        let at = std::env::var("MECHA_SITE_SOCKET");
+        let at = at.as_deref().unwrap_or(super::linux::SOCKET);
+        let stream = tokio::net::UnixStream::connect(at).await?;
         Ok(super::linux::wall(stream, &id))
     }
 }
@@ -1011,4 +1015,45 @@ addEventListener('mousedown', (e) => fetch('/down-' + e.clientX + ',' + e.client
     for said in ["/ticked-true", "/down-30,30-in-300x100"] {
         assert!(asked.iter().any(|a| a == said), "{said}: {asked:?}");
     }
+}
+
+/// `reads_tests`, in the wall: nothing but a read leaves a site opened to be
+/// read, and nothing is left from the owner's own look at it that could.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reading_sends_only_reads() {
+    use super::view::{Place, View};
+    let site = super::reads_tests::Writer::start().await;
+    let at = site.at;
+    let walls = Walls::new();
+    let open = |reads: bool| {
+        let (walls, home) = (&walls, site.home());
+        async move {
+            let policy = Policy::only(|h| ["bank.localhost", "other.localhost"].contains(&h))
+                .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+            let wall = walls.wall("reads").await.unwrap();
+            let browser = Browser::start_with(wall, policy).await.unwrap();
+            let place = Place::served(&home, "me@example.org").opened(reads);
+            View::of(browser, place).await.unwrap()
+        }
+    };
+    let late = super::reads_tests::a_reading_sends_only_reads(&site, open).await;
+    assert!(late.is_empty(), "closing a reading let out {late:?}");
+}
+
+/// What keeps WebTransport in, which the reading rule does not: there is no
+/// device in the VM for it to leave by. On Linux it is the service's own
+/// network namespace.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_vm_has_no_device_but_its_own_loopback() {
+    let (at, _) = site().await;
+    let browser = Walls::new().open("devices", at).await.unwrap();
+    let listed = text_of(&browser, "file:///sys/class/net/").await;
+    let devices: Vec<&str> = listed
+        .lines()
+        .skip_while(|l| !l.contains("Date Modified"))
+        .skip(1)
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert_eq!(devices, ["lo/"], "{listed}");
 }

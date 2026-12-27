@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
 
 use super::cdp::{Cdp, Event};
+use super::reads::{Reads, Refused};
 use super::Browser;
 use crate::enrolled::Site;
 use crate::HostPattern;
@@ -45,6 +46,8 @@ pub struct Place {
     opens: Opens,
     /// In a private window, of which nothing is kept.
     private: bool,
+    /// To be read and not acted on: it sends nothing but reads.
+    reads: bool,
 }
 
 /// The hosts a look at a site came by: those a page was opened on, and
@@ -88,6 +91,13 @@ impl Visit {
         }
     }
 
+    /// The site opened to be read: `reads.rs` holds what it sends.
+    pub fn reading(site: &Site) -> Visit {
+        let mut visit = Visit::of(site);
+        visit.place.reads = true;
+        visit
+    }
+
     /// A look at an address the owner typed, with nothing of the owner's.
     pub(crate) fn looking(start: &str) -> (Visit, Arc<Mutex<Seen>>) {
         let seen: Arc<Mutex<Seen>> = Arc::default();
@@ -96,6 +106,7 @@ impl Visit {
             start: start.to_string(),
             account: String::new(),
             private: true,
+            reads: false,
             opens: Arc::new(move |url| {
                 let host = url.host_str().filter(|_| url.scheme() == "https");
                 if let Some(host) = host {
@@ -141,6 +152,7 @@ impl Place {
             start: format!("{}{}", site.start, site.path),
             account: site.account.clone(),
             private: false,
+            reads: false,
             opens: Arc::new(move |url| {
                 url.scheme() == "https" && url.host_str().is_some_and(|host| own.may_open(host))
             }),
@@ -148,19 +160,15 @@ impl Place {
     }
 
     /// A site a test serves on this machine, where there is no https.
-    #[cfg(all(
-        test,
-        any(
-            all(target_os = "macos", feature = "macos-vm-tests"),
-            all(target_os = "linux", feature = "linux-site-tests")
-        )
-    ))]
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn served(start: &str, account: &str) -> Place {
         let own = reqwest::Url::parse(start).unwrap();
         Place {
             start: start.to_string(),
             account: account.to_string(),
             private: false,
+            reads: false,
             opens: Arc::new(move |url| url.origin() == own.origin()),
         }
     }
@@ -174,6 +182,14 @@ impl Place {
     ))]
     pub(crate) fn in_private(mut self) -> Place {
         self.private = true;
+        self
+    }
+
+    /// The same, opened to be read.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn opened(mut self, reads: bool) -> Place {
+        self.reads = reads;
         self
     }
 
@@ -252,6 +268,9 @@ pub struct View {
     signing: Mutex<super::signin::State>,
     /// Hosts the site asked for that are not on its list.
     unlisted: Mutex<BTreeSet<String>>,
+    /// The rule of a view opened to read.
+    reads: Option<Arc<Reads>>,
+    page: tokio::sync::Mutex<super::drive::Driven>,
     /// How long a test's browser takes to close, and that it has.
     #[cfg(test)]
     closing: Option<(Duration, Arc<std::sync::atomic::AtomicBool>)>,
@@ -269,7 +288,14 @@ impl View {
     pub(crate) async fn over(cdp: Arc<Cdp>, place: Place) -> Result<View> {
         let tabs: Tabs = Arc::default();
         let events = cdp.events();
-        let guard = tokio::spawn(watch(cdp.clone(), events, place.clone(), tabs.clone()));
+        let reads = place.reads.then(Arc::<Reads>::default);
+        let guard = tokio::spawn(watch(
+            cdp.clone(),
+            events,
+            place.clone(),
+            tabs.clone(),
+            reads.clone(),
+        ));
         let view = View {
             cdp,
             place,
@@ -278,6 +304,8 @@ impl View {
             browser: Mutex::new(None),
             signing: Mutex::default(),
             unlisted: Mutex::default(),
+            reads,
+            page: Default::default(),
             #[cfg(test)]
             closing: None,
         };
@@ -339,6 +367,34 @@ impl View {
         Ok(view)
     }
 
+    /// What a view opened to read has refused to send. An error once its
+    /// rule can no longer be held, or if it has none.
+    pub fn refused(&self) -> Result<Vec<Refused>> {
+        let reads = self.reads.as_ref();
+        let reads = reads.context("this view was not opened to read")?;
+        reads.whole()?;
+        Ok(reads.refused())
+    }
+
+    pub(super) fn page(&self) -> &tokio::sync::Mutex<super::drive::Driven> {
+        &self.page
+    }
+
+    /// The tab of `session`, to be read and acted on.
+    pub(super) async fn page_of(&self, session: String) -> Result<super::page::Page> {
+        let target = held(&self.tabs)
+            .iter()
+            .find(|t| t.session == session)
+            .map(|t| t.target.clone())
+            .context("the site closed its page")?;
+        super::page::Page::over(self.cdp.clone(), session, target).await
+    }
+
+    /// Whether a page may be opened at `address`: only the site's own.
+    pub(super) fn may_open(&self, address: &str) -> bool {
+        address != "about:blank" && self.place.shows(address)
+    }
+
     pub(super) fn signing(&self) -> std::sync::MutexGuard<'_, super::signin::State> {
         self.signing.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -369,7 +425,7 @@ impl View {
     }
 
     /// The tab on top: the newest, as a pop-up is.
-    fn top(&self) -> Result<String> {
+    pub(super) fn top(&self) -> Result<String> {
         held(&self.tabs)
             .iter()
             .rfind(|t| t.ruled)
@@ -646,7 +702,14 @@ impl View {
             .unwrap_or_else(|e| e.into_inner())
             .take();
         let ended = match browser {
-            Some(browser) => browser.end().await,
+            Some(browser) => {
+                // Closing lets go of the service worker that was kept from
+                // running, and it writes. So the way out is shut first.
+                if self.reads.is_some() {
+                    browser.proxy.shut();
+                }
+                browser.end().await
+            }
             None => Ok(()),
         };
         #[cfg(test)]
@@ -672,11 +735,17 @@ async fn watch(
     mut events: tokio::sync::broadcast::Receiver<Event>,
     place: Place,
     tabs: Tabs,
+    reads: Option<Arc<Reads>>,
 ) {
     loop {
         let event = match events.recv().await {
             Ok(event) => event,
-            Err(RecvError::Lagged(_)) => continue,
+            Err(RecvError::Lagged(_)) => {
+                if let Some(reads) = &reads {
+                    reads.missed();
+                }
+                continue;
+            }
             Err(RecvError::Closed) => return,
         };
         let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
@@ -684,16 +753,22 @@ async fn watch(
             "Target.attachedToTarget" => {
                 let session = text(&event.params["sessionId"]);
                 let info = &event.params["targetInfo"];
-                let (target, page) = (text(&info["targetId"]), info["type"] == "page");
-                let (cdp, tabs) = (cdp.clone(), tabs.clone());
+                let (target, kind) = (text(&info["targetId"]), text(&info["type"]));
+                let (cdp, tabs, reads) = (cdp.clone(), tabs.clone(), reads.clone());
                 // Not awaited here: the answers come with the events.
                 tokio::spawn(async move {
-                    let ready = match page {
-                        true => hold(&cdp, &session, &target, &tabs).await,
-                        false => Ok(()),
+                    let ready = match (kind == "page", &reads) {
+                        (true, reads) => {
+                            let reads = reads.as_deref();
+                            hold(&cdp, &session, &target, &tabs, reads).await
+                        }
+                        (false, Some(reads)) => reads.hold(&cdp, &session, &kind).await,
+                        (false, None) => Ok(true),
                     };
                     let next = match ready {
-                        Ok(()) => {
+                        // Left waiting, which is not running.
+                        Ok(false) => return,
+                        Ok(true) => {
                             cdp.call(Some(&session), "Runtime.runIfWaitingForDebugger", json!({}))
                                 .await
                         }
@@ -709,9 +784,12 @@ async fn watch(
             "Target.detachedFromTarget" => {
                 let session = text(&event.params["sessionId"]);
                 held(&tabs).retain(|t| t.session != session);
+                if let Some(reads) = &reads {
+                    reads.gone(&session);
+                }
             }
             "Fetch.requestPaused" => {
-                let Some(session) = event.session else {
+                let Some(session) = event.session.clone() else {
                     continue;
                 };
                 // A tab's main frame has the tab's own id.
@@ -723,9 +801,17 @@ async fn watch(
                 // One from a tab or a frame not known is not guessed to be a
                 // frame's: it is held to the same rule as a main page.
                 let framed = of.is_some_and(|target| !frame.is_empty() && target != frame);
+                let framed = framed || reads.as_ref().is_some_and(|r| r.is_frame(&session));
                 let may = framed || place.shows(&text(&event.params["request"]["url"]));
                 let id = event.params["requestId"].clone();
                 let cdp = cdp.clone();
+                if let Some(reads) = reads.clone() {
+                    // A failure leaves it paused, which is stopped.
+                    tokio::spawn(async move {
+                        let _ = reads.answer(&cdp, &event, framed, may).await;
+                    });
+                    continue;
+                }
                 tokio::spawn(async move {
                     let (method, params) = match may {
                         true => ("Fetch.continueRequest", json!({"requestId": id})),
@@ -738,13 +824,30 @@ async fn watch(
                     let _ = cdp.call(Some(&session), method, params).await;
                 });
             }
-            _ => {}
+            _ => {
+                // Nobody is there to press a page's box, and the first can come
+                // before the page is ever read.
+                let answer = super::page::answer_to(&event).filter(|_| reads.is_some());
+                if let (Some(answer), Some(session)) = (answer, event.session.clone()) {
+                    let cdp = cdp.clone();
+                    tokio::spawn(async move {
+                        let method = "Page.handleJavaScriptDialog";
+                        let _ = cdp.call(Some(&session), method, answer).await;
+                    });
+                }
+            }
         }
     }
 }
 
 /// Puts a tab under the rules, before it runs.
-async fn hold(cdp: &Cdp, session: &str, target: &str, tabs: &Tabs) -> Result<()> {
+async fn hold(
+    cdp: &Cdp,
+    session: &str,
+    target: &str,
+    tabs: &Tabs,
+    reads: Option<&Reads>,
+) -> Result<bool> {
     {
         let mut tabs = held(tabs);
         if tabs.len() >= TABS {
@@ -760,12 +863,13 @@ async fn hold(cdp: &Cdp, session: &str, target: &str, tabs: &Tabs) -> Result<()>
         });
     }
     let on = Some(session);
-    cdp.call(
-        on,
-        "Fetch.enable",
-        json!({"patterns": [{"urlPattern": "*", "resourceType": "Document"}]}),
-    )
-    .await?;
+    match reads {
+        Some(reads) => drop(reads.hold(cdp, session, "page").await?),
+        None => {
+            let documents = json!({"patterns": [{"urlPattern": "*", "resourceType": "Document"}]});
+            cdp.call(on, "Fetch.enable", documents).await?;
+        }
+    }
     cdp.call(on, "Page.enable", json!({})).await?;
     // A chooser that is intercepted never opens, and nothing answers it.
     cdp.call(
@@ -777,7 +881,7 @@ async fn hold(cdp: &Cdp, session: &str, target: &str, tabs: &Tabs) -> Result<()>
     if let Some(tab) = held(tabs).iter_mut().find(|t| t.session == session) {
         tab.ruled = true;
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -797,6 +901,10 @@ pub(crate) mod tests {
         pub(crate) at: Arc<Mutex<Option<String>>>,
         /// What is found on its page to fill in, when that is asked.
         pub(crate) page: Arc<Mutex<Option<Value>>>,
+        /// What its page says, when it is read.
+        pub(crate) words: Arc<Mutex<String>>,
+        /// It never answers when its page is read.
+        pub(crate) hangs: Arc<AtomicBool>,
         /// What it says unasked, after its next answer.
         pub(crate) says: Arc<Mutex<Vec<Value>>>,
         /// How long it takes to close.
@@ -855,6 +963,12 @@ pub(crate) mod tests {
                 "Page.getNavigationHistory" => json!({"currentIndex": 1, "entries": [
                     {"id": 1, "url": "about:blank"},
                     {"id": 2, "url": at.unwrap_or(start.to_string())},
+                ]}),
+                "Accessibility.getFullAXTree" if self.hangs.load(Ordering::SeqCst) => return vec![],
+                "Accessibility.getFullAXTree" => json!({"nodes": [
+                    {"nodeId": "1", "role": {"value": "RootWebArea"}, "childIds": ["2"]},
+                    {"nodeId": "2", "role": {"value": "StaticText"},
+                     "name": {"value": *self.words.lock().unwrap()}},
                 ]}),
                 "Page.getLayoutMetrics" => {
                     json!({"cssVisualViewport": {"clientWidth": 400, "clientHeight": 600}})
@@ -997,6 +1111,165 @@ pub(crate) mod tests {
             let stopped = ids("Fetch.failRequest").contains(&json!(id));
             assert_eq!((let_go, stopped), (*may, !*may), "{id}");
         }
+    }
+
+    /// The reading rule, where no real browser is. The real one's part is in
+    /// `wall_tests`.
+    #[tokio::test]
+    async fn a_view_opened_to_read_lets_only_reads_out() {
+        let script = Script::default();
+        let site = crate::enrolled::tests::acme();
+        let view = script.view(Visit::reading(&site).place).await.unwrap();
+        assert_eq!(view.refused().unwrap(), []);
+        let attached = |session: &str, kind: &str| {
+            json!({"method": "Target.attachedToTarget", "params": {
+                "sessionId": session, "targetInfo": {"targetId": session, "type": kind},
+            }})
+        };
+        let own = "https://app.acme.example/save?secret=1";
+        let asset = "https://img.cdn.example/x";
+        let asked = [
+            (
+                "read",
+                "S",
+                "T",
+                "GET",
+                "Document",
+                own,
+                "Fetch.continueRequest",
+            ),
+            (
+                "off",
+                "S",
+                "T",
+                "GET",
+                "Document",
+                asset,
+                "Fetch.failRequest",
+            ),
+            (
+                "picture",
+                "S",
+                "T",
+                "GET",
+                "Image",
+                asset,
+                "Fetch.continueRequest",
+            ),
+            ("write", "S", "T", "POST", "Fetch", own, "Fetch.failRequest"),
+            (
+                "delete",
+                "S",
+                "T",
+                "DELETE",
+                "XHR",
+                own,
+                "Fetch.failRequest",
+            ),
+            (
+                "frame",
+                "F",
+                "F",
+                "GET",
+                "Document",
+                asset,
+                "Fetch.continueRequest",
+            ),
+            (
+                "frame's write",
+                "F",
+                "F",
+                "POST",
+                "Document",
+                asset,
+                "Fetch.failRequest",
+            ),
+            (
+                "worker's write",
+                "W",
+                "",
+                "PUT",
+                "Fetch",
+                own,
+                "Fetch.failRequest",
+            ),
+            (
+                "not known",
+                "X",
+                "X",
+                "GET",
+                "Document",
+                asset,
+                "Fetch.failRequest",
+            ),
+        ];
+        let settled = |method: &'static str, n: usize| {
+            let script = script.clone();
+            async move {
+                for _ in 0..200 {
+                    if script.was_asked(method).len() >= n {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                panic!("{method} was not asked {n} times");
+            }
+        };
+        script.says.lock().unwrap().extend([
+            attached("F", "iframe"),
+            attached("W", "shared_worker"),
+            attached("V", "service_worker"),
+        ]);
+        view.look((400, 600)).await.unwrap();
+        // The tab, the frame and the shared worker run; the service worker
+        // is neither run nor closed.
+        settled("Runtime.runIfWaitingForDebugger", 3).await;
+        assert_eq!(script.was_asked("Fetch.enable").len(), 3);
+        assert!(script.was_asked("Target.closeTarget").is_empty());
+        for (id, session, frame, method, kind, url, _) in &asked {
+            script.says.lock().unwrap().push(json!({
+                "method": "Fetch.requestPaused", "sessionId": session,
+                "params": {"requestId": id, "frameId": frame, "resourceType": kind,
+                    "request": {"url": url, "method": method}},
+            }));
+        }
+        let paused = |id: &str, status: u64| {
+            json!({
+                "method": "Fetch.requestPaused", "sessionId": "S",
+                "params": {"requestId": id, "frameId": "T", "resourceType": "Document",
+                    "responseStatusCode": status, "request": {"url": own, "method": "GET"},
+                    "responseHeaders": [
+                        {"name": "Content-Encoding", "value": "gzip"},
+                        {"name": "content-security-policy", "value": "img-src x"},
+                    ]},
+            })
+        };
+        script
+            .says
+            .lock()
+            .unwrap()
+            .extend([paused("page", 200), paused("moved", 302)]);
+        view.look((400, 600)).await.unwrap();
+        settled("Fetch.fulfillRequest", 1).await;
+        settled("Fetch.failRequest", 6).await;
+        settled("Fetch.continueRequest", 4).await;
+        for (id, .., answer) in &asked {
+            let ids = script.was_asked(answer);
+            assert!(ids.iter().any(|p| p["requestId"] == json!(id)), "{id}");
+        }
+        let page = &script.was_asked("Fetch.fulfillRequest")[0];
+        assert_eq!(page["requestId"], "page");
+        assert_eq!(
+            page["responseHeaders"],
+            json!([
+                {"name": "content-security-policy", "value": "img-src x"},
+                {"name": "Content-Security-Policy", "value": "connect-src http: https:"},
+            ])
+        );
+        let refused = view.refused().unwrap();
+        let methods: Vec<&str> = refused.iter().map(|r| r.method.as_str()).collect();
+        assert_eq!(methods, ["DELETE", "POST", "POST", "PUT"]);
+        assert!(refused.iter().all(|r| !r.path.contains("secret")));
     }
 
     /// The owner's word is asked of the same page by the same rule.

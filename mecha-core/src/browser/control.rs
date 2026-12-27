@@ -31,7 +31,9 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::browser::page::Hands;
+use super::act::key_code;
+pub use super::act::Act;
+use super::page::Hands;
 
 const SOCKET: &str = "live";
 /// How long a paused or taken browse waits for the owner's next act. A run
@@ -59,18 +61,6 @@ pub enum Mode {
     Paused,
     /// The owner does.
     Yours,
-}
-
-/// One act of the owner's. A place is a fraction of the picture's width and
-/// height, so the page showing it need not know the browser's size.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind")]
-pub enum Act {
-    Click { x: f64, y: f64 },
-    Scroll { x: f64, y: f64, dy: f64 },
-    Text { text: String },
-    Key { key: String },
-    Back,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -364,27 +354,6 @@ fn check(acts: &[Act]) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// The keys the view sends that are not text: name to Windows key code,
-/// which is what the page's own handlers read.
-pub(super) fn key_code(key: &str) -> Option<u32> {
-    Some(match key {
-        "Backspace" => 8,
-        "Tab" => 9,
-        "Enter" => 13,
-        "Escape" => 27,
-        "PageUp" => 33,
-        "PageDown" => 34,
-        "End" => 35,
-        "Home" => 36,
-        "ArrowLeft" => 37,
-        "ArrowUp" => 38,
-        "ArrowRight" => 39,
-        "ArrowDown" => 40,
-        "Delete" => 46,
-        _ => return None,
-    })
 }
 
 /// Ask the browse whose record is `dir`. `None`: it is not running, or runs

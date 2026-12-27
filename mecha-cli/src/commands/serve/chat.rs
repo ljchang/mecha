@@ -4785,8 +4785,12 @@ fn land_browse_answer(
         output,
         terms: mecha_core::jobs::Terms {
             cap,
-            // `browse`'s own reach: pages, and nothing of the owner's.
-            caps: Some(mecha_core::tool::Capabilities::default().untrusted()),
+            // `browse`'s own reach: pages, and nothing of the owner's. A site
+            // of theirs is both.
+            caps: Some(mecha_core::tool::Capabilities {
+                private_data: p.site.is_some(),
+                ..mecha_core::tool::Capabilities::default().untrusted()
+            }),
             spill_dir: None,
             // Whatever `[security] mark_untrusted_output` says: this chat
             // holds private data, and the answer is from pages.
@@ -11897,7 +11901,7 @@ mod wake_tests {
         let store = BrowseProposalStore::open_default().unwrap();
         let now = chrono::Utc::now();
         let p = store
-            .propose("read a page".into(), &id, "b1", private, now)
+            .propose("read a page".into(), None, &id, "b1", private, now)
             .unwrap();
         // Undecided, it lands nothing, however long it waits.
         chat.land_browse_answers().await;
@@ -11999,7 +12003,7 @@ mod wake_tests {
             untrusted: false,
         };
         let p = store
-            .propose("a page".into(), &id, "gone", private, now)
+            .propose("a page".into(), None, &id, "gone", private, now)
             .unwrap();
         store.reject(&p.id, "not this one", now).unwrap();
         {

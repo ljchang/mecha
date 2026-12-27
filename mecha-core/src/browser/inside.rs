@@ -385,7 +385,7 @@ mod imp {
         // EOF on either debugging pipe means there is no browser left to
         // drive. Do not wait for the other direction, even if it is blocked.
         tokio::select! {
-            status = child.wait() => Ok(status?.code().unwrap_or(1)),
+            status = child.wait() => Ok(ended_with(status?)),
             result = driver.run() => { result?; bail!("browser relay stopped") }
             result = connections => result,
             result = tokio::io::copy(&mut calls, &mut to) => { result?; bail!("browser CDP input closed") }
@@ -394,11 +394,20 @@ mod imp {
                 // A browser that was asked to close lets go of this first
                 // and is still writing its profile. Ending here kills it.
                 match tokio::time::timeout(LAST_WRITES, child.wait()).await {
-                    Ok(status) => Ok(status?.code().unwrap_or(1)),
+                    Ok(status) => Ok(ended_with(status?)),
                     Err(_) => bail!("browser CDP output closed, and the browser did not end"),
                 }
             }
         }
+    }
+
+    /// The browser's exit code, with an end that was not its own said on
+    /// standard error: its own words go nowhere.
+    fn ended_with(status: std::process::ExitStatus) -> i32 {
+        if !status.success() {
+            eprintln!("the browser ended with {status}");
+        }
+        status.code().unwrap_or(1)
     }
 
     /// How long a browser that let go of its pipe has to end by itself.

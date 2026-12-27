@@ -11,6 +11,7 @@
 //! - [`control`] is the owner's hand on a running browse.
 //! - [`record`] keeps each step for the owner to look at.
 
+mod act;
 pub mod cdp;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod chrome;
@@ -19,6 +20,8 @@ pub mod control;
 pub(crate) mod flags;
 pub mod inside;
 pub mod page;
+#[cfg(all(test, target_os = "linux"))]
+mod page_real_tests;
 pub mod proxy;
 pub mod record;
 pub mod relay;

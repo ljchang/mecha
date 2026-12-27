@@ -505,6 +505,38 @@ impl Client {
         self.step(&Request::SignInWith { turn, form })
     }
 
+    /// The names of the sites that are set up.
+    pub fn sites(&mut self) -> Result<Vec<String>, Refused> {
+        match self.ask(&Request::Sites, None)? {
+            Response::Sites { names } => Ok(names),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn read_site(&mut self, site: &str) -> Result<crate::reading::Read, Refused> {
+        self.read(&Request::ReadSite { site: site.into() })
+    }
+
+    pub fn read_step(
+        &mut self,
+        turn: &str,
+        step: crate::site::Step,
+    ) -> Result<crate::reading::Read, Refused> {
+        let turn = turn.into();
+        self.read(&Request::ReadStep { turn, step })
+    }
+
+    pub fn read_end(&mut self, turn: &str) -> Result<crate::reading::Read, Refused> {
+        self.read(&Request::ReadEnd { turn: turn.into() })
+    }
+
+    fn read(&mut self, request: &Request) -> Result<crate::reading::Read, Refused> {
+        self.with_files(SIGNING, |client| match client.ask(request, None)? {
+            Response::Read { read } => Ok(read),
+            other => Err(unexpected(other)),
+        })
+    }
+
     fn step(&mut self, request: &Request) -> Result<crate::signing::Step, Refused> {
         // A site opens, answers and closes in this one request.
         self.with_files(SIGNING, |client| match client.ask(request, None)? {

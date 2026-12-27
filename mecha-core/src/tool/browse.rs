@@ -110,7 +110,7 @@ struct Live {
 }
 
 /// The line of `outline` that carries `[reference]`, without it.
-fn line_of(outline: &str, reference: &str) -> String {
+pub(super) fn line_of(outline: &str, reference: &str) -> String {
     let mark = format!("[{}]", reference.trim());
     outline
         .lines()
@@ -120,7 +120,7 @@ fn line_of(outline: &str, reference: &str) -> String {
 }
 
 /// What a call does, for the owner's record, before the page has answered.
-fn step_of(action: &str, input: &Value, outline: &str) -> Step {
+pub(super) fn step_of(action: &str, input: &Value, outline: &str) -> Step {
     Step {
         action: action.into(),
         on: match action {
@@ -180,7 +180,7 @@ impl BrowserTool {
     }
 }
 
-fn arg<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn arg<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
     input.get(key).and_then(Value::as_str)
 }
 
@@ -216,6 +216,40 @@ fn refused(refusals: &[Refusal]) -> String {
     )
 }
 
+/// What a driver's one tool takes, for either browser.
+pub(super) fn action_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["open", "read", "click", "type", "choose", "back"],
+            },
+            "address": {
+                "type": "string",
+                "description": "For `open`: an http or https address.",
+            },
+            "ref": {
+                "type": "string",
+                "description": "For `click`, `type` and `choose`: a reference from the latest reading, like e4.",
+            },
+            "text": {
+                "type": "string",
+                "description": "For `type`: what to type. It replaces what the field held.",
+            },
+            "submit": {
+                "type": "boolean",
+                "description": "For `type`: press Enter after the text.",
+            },
+            "option": {
+                "type": "string",
+                "description": "For `choose`: the option's label.",
+            },
+        },
+        "required": ["action"],
+    })
+}
+
 #[async_trait]
 impl Tool for BrowserTool {
     // A literal, so the replay inventory can name it (`replay_run`).
@@ -230,36 +264,7 @@ impl Tool for BrowserTool {
     }
 
     fn input_schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["open", "read", "click", "type", "choose", "back"],
-                },
-                "address": {
-                    "type": "string",
-                    "description": "For `open`: an http or https address.",
-                },
-                "ref": {
-                    "type": "string",
-                    "description": "For `click`, `type` and `choose`: a reference from the latest reading, like e4.",
-                },
-                "text": {
-                    "type": "string",
-                    "description": "For `type`: what to type. It replaces what the field held.",
-                },
-                "submit": {
-                    "type": "boolean",
-                    "description": "For `type`: press Enter after the text.",
-                },
-                "option": {
-                    "type": "string",
-                    "description": "For `choose`: the option's label.",
-                },
-            },
-            "required": ["action"],
-        })
+        action_schema()
     }
 
     /// Read-only with respect to the owner's data, as `http_fetch` is: the
@@ -466,13 +471,14 @@ impl Tool for BrowserTool {
 
 /// The owner's record of this browse, where the run says whose it is. A
 /// record that cannot be started is a warning, never a browse refused.
-fn record_for(input: &Value, ctx: &ToolCtx) -> Option<Arc<Recorder>> {
+pub(super) fn record_for(input: &Value, ctx: &ToolCtx) -> Option<Arc<Recorder>> {
     let session = ctx.browse_session.as_deref()?;
     let started = crate::work::mecha_home().and_then(|home| {
-        Recorder::start(
+        Recorder::start_on(
             &crate::browser::record::root_under(&home),
             session,
             ctx.call_id.as_deref(),
+            arg(input, "site"),
             arg(input, "task").unwrap_or_default(),
             chrono::Utc::now(),
         )
@@ -555,9 +561,7 @@ async fn answer(driver: &dyn Tool, input: Value, ctx: &ToolCtx) -> Result<ToolOu
         look_again(driver, &input, ctx, control, &mut out),
     );
     // Out of time, the last answer there was stands.
-    if let Ok(done) = after.await {
-        done?;
-    }
+    let _ = after.await;
     Ok(out)
 }
 
@@ -568,7 +572,7 @@ async fn look_again(
     ctx: &ToolCtx,
     control: &Control,
     out: &mut ToolOutput,
-) -> Result<()> {
+) {
     for round in 0.. {
         // An error is a stopped run, or an owner who never came back: the
         // answer there is stands.
@@ -591,7 +595,6 @@ async fn look_again(
         }
         *out = next;
     }
-    Ok(())
 }
 
 #[async_trait]

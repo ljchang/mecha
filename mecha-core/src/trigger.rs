@@ -522,7 +522,11 @@ impl Trigger {
 
     /// An empty allowlist includes every tool, including a newly enabled browser.
     fn includes_browse(&self) -> bool {
-        self.tools.is_empty() || self.tools.iter().any(|name| name == "browse")
+        self.tools.is_empty()
+            || self
+                .tools
+                .iter()
+                .any(|name| matches!(name.as_str(), "browse" | "browse_site"))
     }
 
     /// Decide before building the registry, even on the first fire. Auto

@@ -677,6 +677,21 @@ impl Store {
         self.opens(&self.load(handle)?)
     }
 
+    /// Whether `text` has the entry's value in it: as it is, as JSON writes it,
+    /// which is how a page is shown to a model, or in one of the forms an
+    /// address or a script puts a value in. The value is opened, looked for
+    /// and dropped, so it is not counted as a use.
+    pub(crate) fn shown_in(&self, handle: &Handle, text: &str) -> Result<bool, Refusal> {
+        let file = self.load(handle)?;
+        let secret = seal::unseal(&self.key, &file.entry.binding(), &file.sealed)
+            .map_err(|_| Refusal::SealBroken(handle.clone()))?;
+        let Ok(value) = std::str::from_utf8(secret.expose()) else {
+            return Ok(false);
+        };
+        let forms = written_as(value);
+        Ok(forms.iter().any(|form| text.contains(form.as_str())))
+    }
+
     fn opens(&self, file: &EntryFile) -> Result<(), Refusal> {
         seal::unseal(&self.key, &file.entry.binding(), &file.sealed)
             .map(drop)
@@ -862,6 +877,69 @@ fn read_capped(path: &Path) -> io::Result<String> {
     Ok(text)
 }
 
+/// `value` in the forms a page can show it in. Not every one there is: a page
+/// that sets out to hide it from this can.
+fn written_as(value: &str) -> Vec<zeroize::Zeroizing<String>> {
+    use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+    use base64::Engine;
+    use std::fmt::Write;
+    use zeroize::Zeroizing;
+    // With room for the longest there is, six for one: a string that grows
+    // leaves what it held behind.
+    let each = |write: &dyn Fn(&mut String, u8)| {
+        let mut out = Zeroizing::new(String::with_capacity(value.len() * 6));
+        value.bytes().for_each(|b| write(&mut out, b));
+        out
+    };
+    let hex = |upper: bool| {
+        each(&|out, b| {
+            let _ = match upper {
+                true => write!(out, "{b:02X}"),
+                false => write!(out, "{b:02x}"),
+            };
+        })
+    };
+    let in_an_address = |upper: bool| {
+        each(&|out, b| {
+            let _ = match b {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    out.write_char(char::from(b))
+                }
+                b if upper => write!(out, "%{b:02X}"),
+                b => write!(out, "%{b:02x}"),
+            };
+        })
+    };
+    let mut html = Zeroizing::new(String::with_capacity(value.len() * 6));
+    for c in value.chars() {
+        match c {
+            '&' => html.push_str("&amp;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '"' => html.push_str("&quot;"),
+            c => html.push(c),
+        }
+    }
+    let mut backwards = Zeroizing::new(String::with_capacity(value.len()));
+    backwards.extend(value.chars().rev());
+    let mut json = Zeroizing::new(Vec::with_capacity(value.len() * 6 + 2));
+    let _ = serde_json::to_writer(&mut *json, value);
+    let json = std::str::from_utf8(&json).ok();
+    let json = json.and_then(|s| s.strip_prefix('"')?.strip_suffix('"'));
+    vec![
+        Zeroizing::new(value.to_string()),
+        Zeroizing::new(json.unwrap_or(value).to_string()),
+        html,
+        in_an_address(true),
+        in_an_address(false),
+        hex(true),
+        hex(false),
+        Zeroizing::new(STANDARD_NO_PAD.encode(value)),
+        Zeroizing::new(URL_SAFE_NO_PAD.encode(value)),
+        backwards,
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -898,6 +976,32 @@ mod tests {
 
     const DEFINITION: Digest = Digest([0xd1; 32]);
     const OTHER_DEFINITION: Digest = Digest([0xd2; 32]);
+
+    #[test]
+    fn a_value_is_seen_on_a_page_however_it_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store(tmp.path());
+        let value = "p\"a<ss w&rd/7é";
+        store
+            .add(token(), Secret::new(value.into()).unwrap(), 1)
+            .unwrap();
+        let shown = |page: &str| store.shown_in(&handle(), page).unwrap();
+        for form in [
+            "say p\"a<ss w&rd/7é.",
+            r#"text "p\"a<ss w&rd/7é""#,
+            "p&quot;a&lt;ss w&amp;rd/7é",
+            "https://acme.example/?q=p%22a%3Css%20w%26rd%2F7%C3%A9&x=1",
+            "?q=p%22a%3css%20w%26rd%2f7%c3%a9",
+            "7022613C73732077267264\u{32}F37C3A9",
+            "7022613c737320772672642f37c3a9",
+            "cCJhPHNzIHcmcmQvN8Op",
+            "é7/dr&w ss<a\"p",
+        ] {
+            assert!(shown(form), "{form}");
+        }
+        assert!(!shown("a page that says password, 7é and no more"));
+        assert_eq!(store.list().unwrap().entries[0].counters.uses, 0);
+    }
 
     /// Every file under a directory, hidden ones included, as text.
     fn everything_on_disk(dir: &Path) -> String {

@@ -445,6 +445,26 @@ with every unrouted sending tool withheld, and a woken turn's own proposals
 are never accepted automatically (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md`
 §Step 3).
 
+## A site read signed in — the interlock's one exemption
+
+`browse_site` reads a site in the owner's own account, so its driver holds
+private data, a site's words and a browser that names addresses from its
+first page. The interlock passes that one tool (`tool::site_bound`,
+`BROWSER-DESIGN.md` §8) because its run can send nowhere but that site, and
+to that site nothing but `GET` and `HEAD`. The mark is made in code: no
+config, name or MCP server can claim it, and a second tool in the run ends
+it.
+
+The conversation gets no exemption. One holding private data is refused
+`browse_site`, and once it answers, the conversation holds both legs and
+every `Chosen` tool is refused, a second reading included. A private
+conversation asks by `propose_browse` with a `site`, which the owner
+releases.
+
+What it leaves open is in `BROWSER-DESIGN.md` §8.1: another person's words
+inside the owner's account can make the answer false, though they cannot
+send it anywhere, and a site that acts on a `GET` is acted on.
+
 ## A proposed browse — a task written beside private data
 
 `browse` is refused in a conversation holding private data, because the task
