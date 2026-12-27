@@ -5054,6 +5054,10 @@ not break. The live view, a sign-in, a reading and the look for a new site open 
   does for the open browser's: mounts, loopback up, no capability, power
   off after the profile is written out. The disks' pins and the open
   browser image's are held together by a test.
+- **`screen.rs`, `inside.rs` and `relay.rs` are compiled a second time, into
+  that program**, so they name nothing of the vault's. CI compiles it from
+  `lay-out-init.sh`: a line naming `crate::site` reached main and no new disk
+  could be built.
 - **A browser the vault fetched is trusted for where it came from and what
   it did** (`site/updates.rs`), since no hash of mecha's is over it. Two
   hosts named in the code, no redirect, the vetted hop; unpacked in a VM
