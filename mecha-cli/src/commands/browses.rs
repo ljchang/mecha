@@ -122,7 +122,8 @@ fn show(p: &BrowseProposal) -> String {
                 .to_string(),
             Some(site) => format!(
                 "if accepted      {site} is opened, signed in as you, to do exactly the task \
-                 below. It can read your account there and not change it\n\n\
+                 below. It can read your account there and cannot submit a form. A link that \
+                 acts when it is opened, as some unsubscribe links do, would still act\n\n\
                  ⚠ The conversation that wrote this holds your private data. What it types on \
                  {site} is seen by {site} and by no other website.\n"
             ),

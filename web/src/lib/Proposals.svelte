@@ -262,7 +262,7 @@
           anything it would send in Drafts. Edit, pause or delete it in Tasks → Schedules.
         {:else if store === 'browses' && reading.site}
           Accepting opens {reading.site}, signed in as you, for exactly this task. It can read
-          your account and not change anything. The answer goes back to the chat that asked.
+          your account and cannot submit a form; a link that acts when opened would still act. The answer goes back to the chat that asked.
         {:else if store === 'browses'}
           Accepting sends exactly this task to a new browser, signed in nowhere. The websites it
           visits can see these words. The answer goes back to the chat that asked.
