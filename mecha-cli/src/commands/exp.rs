@@ -1202,6 +1202,9 @@ async fn run_lifetimes(
         let ChildInvocation {
             flags, passthrough, ..
         } = mecha_core::experiment::child_invocation(&world.config, arm, first.seed)?;
+        // The first position whose notes were never written. Everything after
+        // it lacks that experience, which is not the arm its rows name.
+        let mut notes_lost_at = None;
         for planned_trial in rows.iter().copied() {
             let position = planned_trial
                 .position
@@ -1245,19 +1248,19 @@ async fn run_lifetimes(
                     // render that failed only inside `run_one` left the
                     // stages running against a home with no config for the
                     // position (found on review).
-                    if let Err(e) = render_home(
-                        store, manifest, world, arm, trial.seed, &home, false,
-                    )
-                    .and_then(|r| {
-                        manifest.fixtures.apply_clock(&home, &case.id)?;
-                        Ok(r)
-                    }) {
+                    let ready = match notes_lost_at {
+                        Some(at) => Err(anyhow::anyhow!(
+                            "the work notes of position {at} were not written"
+                        )),
+                        None => render_home(store, manifest, world, arm, trial.seed, &home, false)
+                            .and_then(|_| manifest.fixtures.apply_clock(&home, &case.id))
+                            .context("the home could not be rendered"),
+                    };
+                    if let Err(e) = ready {
                         world_ready = false;
                         world_error = format!("{e:#}");
                         trial.status = TrialStatus::Failed;
-                        trial.error = Some(format!(
-                            "the home could not be rendered for this position: {e:#}"
-                        ));
+                        trial.error = Some(format!("position {position} was not run: {e:#}"));
                         trial.finished_at = Some(chrono::Utc::now().to_rfc3339());
                         eprintln!("  failed: {e:#}");
                         // The refusal is a record, not a local: a resumed
@@ -1339,6 +1342,9 @@ async fn run_lifetimes(
                     );
                     break;
                 }
+            }
+            if notes_lost_at.is_none() && notes_lost(arm, &trial) {
+                notes_lost_at = Some(position);
             }
             // The principal after the task: it judges what the run left and
             // closes what gold closes. Due while the task has finished and
@@ -1424,12 +1430,9 @@ async fn run_lifetimes(
                     let mut run =
                         skipped_line(&lifetime, &trial.arm, stage, position, attempt, None);
                     run.error = Some(format!(
-                        "the home could not be rendered for position {position}, so the stage was not run: {world_error}"
+                        "position {position} was not run, so neither was the stage: {world_error}"
                     ));
-                    eprintln!(
-                        "  ↳ {} · skipped: the home could not be rendered for this position",
-                        stage.as_str()
-                    );
+                    eprintln!("  ↳ {} · skipped: {world_error}", stage.as_str());
                     store.record_stage(&run)?;
                     ledger.push(run);
                     continue;
@@ -1496,8 +1499,16 @@ fn skipped_line(
     }
 }
 
-/// The principal's line for a position whose home could not be rendered:
-/// skipped, with the render's error, at both points — so `principal_done`
+/// Whether a finished position of a notes arm left no notes behind it. A row
+/// that failed after its notes were written has lost nothing.
+fn notes_lost(arm: &mecha_core::experiment::Arm, trial: &Trial) -> bool {
+    arm.memory == Some(ArmMemory::RecallNotes)
+        && trial.status == TrialStatus::Failed
+        && !trial.notes_write.as_ref().is_some_and(|w| w.completed)
+}
+
+/// The principal's line for a position that was not run, its home not
+/// rendered or an earlier one's notes lost: skipped, with why, at both points — so `principal_done`
 /// holds on every later pass and no owner act is ever asked for at a
 /// position that never had its world.
 fn unrendered_line(
@@ -1517,7 +1528,7 @@ fn unrendered_line(
         Some(point),
     );
     run.error = Some(format!(
-        "the home could not be rendered for position {position}, so the principal was not asked: {error}"
+        "position {position} was not run, so the principal was not asked: {error}"
     ));
     run
 }
@@ -2690,13 +2701,6 @@ async fn run_one(
             // in this process until the writer has exited.
             store.save_trial(trial)?;
         }
-    } else if arm.memory.is_none()
-        && manifest
-            .arms
-            .values()
-            .any(|a| matches!(a.memory, Some(ArmMemory::Recall | ArmMemory::RecallNotes)))
-    {
-        trial.recall = Some(Default::default());
     }
 
     let mut graded = mecha_core::eval::grade(case, &result);
@@ -2852,6 +2856,9 @@ async fn run_one(
         trial.notes_write = Some(mecha_core::experiment::NotesWrite {
             seconds: started.elapsed().as_secs_f64(),
             usage: written.as_ref().ok().map(|r| r.usage.clone()),
+            completed: written
+                .as_ref()
+                .is_ok_and(|r| r.failed == 0 && r.selected == 1 && r.completed == 1),
         });
         let report = written.context("writing the trial's work notes")?;
         anyhow::ensure!(
@@ -3599,6 +3606,7 @@ memory = "recall"
             r#"#!/bin/sh
 set -eu
 if [ "$1" = run ]; then
+    echo ran >> "$MECHA_HOME/ran"
     echo '{"id":"item","ok":true,"text":"done","turns":1,"elapsed_ms":1,"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"session":"fresh","provider":"local","model":"fixture","recall":{"unanswered":0,"notes":1,"passages":0,"bytes":42,"note_ids":["a"]}}'
     exit
 fi
@@ -3629,7 +3637,48 @@ echo '{"selected":1,"failed":1,"completed":0,"entries":0,"unreadable":0,"error":
         );
         assert_eq!(row.passed, Some(false));
         assert_eq!(row.recall.unwrap().note_ids, ["a"]);
-        assert_eq!(row.notes_write.unwrap().usage.unwrap().input_tokens, 20);
+        let write = row.notes_write.unwrap();
+        assert!(!write.completed);
+        assert_eq!(write.usage.unwrap().input_tokens, 20);
+
+        // The rest of the lifetime would run without those notes, so it is
+        // failed unrun: on this pass, and on one that resumes it.
+        manifest.tasks.ids.push("next".into());
+        let case = |id: &str| -> Result<_> {
+            serde_json::from_value::<SourceTask>(serde_json::json!({
+                "id": id, "prompt": "read", "expect": {"verify": "touch checked && false"}
+            }))?
+            .into_case()
+        };
+        let cases = [case("item")?, case("next")?];
+        let mut rows = manifest.trials(&manifest.tasks.ids, "local", "fixture");
+        rows.retain(|t| t.arm == "notes");
+        assert_eq!(rows.len(), 2);
+        let ran = || {
+            std::fs::read_to_string(home.join("ran"))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        let worlds = [("notes".to_string(), world)].into();
+        let before = ran();
+        for resumed in [false, true] {
+            run_lifetimes(&store, &manifest, &child, &worlds, &cases, &rows, None).await?;
+            assert_eq!(ran(), before + 1, "resumed: {resumed}");
+            let (saved, _) = store.trials()?;
+            let next = &saved[&rows[1].id];
+            assert_eq!(next.status, TrialStatus::Failed);
+            assert_eq!(next.passed, None);
+            assert!(
+                next.error
+                    .as_deref()
+                    .unwrap()
+                    .contains("position 1 were not written"),
+                "{next:?}"
+            );
+            // As a driver stopped between the two would leave it.
+            rows[0] = saved[&rows[0].id].clone();
+        }
         Ok(())
     }
 
@@ -4049,11 +4098,7 @@ echo '{"selected":1,"failed":1,"completed":0,"entries":0,"unreadable":0,"error":
             let run = unrendered_line("full__r1", "full", 3, 1, point, "seed missing");
             assert_eq!(run.status, mecha_core::experiment::StageStatus::Skipped);
             assert_eq!(run.point, Some(point));
-            assert!(run
-                .error
-                .as_deref()
-                .unwrap()
-                .contains("could not be rendered"));
+            assert!(run.error.as_deref().unwrap().contains("was not run"));
             assert!(run.acts.is_empty());
             ledger.push(run);
         }

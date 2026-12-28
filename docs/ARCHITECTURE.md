@@ -16388,7 +16388,10 @@ comparison over a chosen set**, with the design written before the run.
   fails its row, asks the principal at neither point, and skips every
   stage due after it — all as ledger lines carrying the render's reason,
   so a resumed driver, which starts with no memory of the failure, reads
-  them as done and the judge holds (found on review, twice). **The home is rendered before position 0's
+  them as done and the judge holds (found on review, twice). A `recall_notes`
+  lifetime does the same after a position whose notes were not written
+  (`notes_lost`): the rest would run without that experience under the arm's
+  name. **The home is rendered before position 0's
   `before_task` call** (`render_home`), or the first verb the principal
   asked for ran against a home with no `config.toml` — no board, no
   server — at the one position the fixtures were meant to be reachable

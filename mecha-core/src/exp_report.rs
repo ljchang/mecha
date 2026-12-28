@@ -336,6 +336,7 @@ rationale = "r"
                 output_tokens: 3,
                 ..Default::default()
             }),
+            completed: false,
         });
         let mut failed = t.clone();
         failed.status = TrialStatus::Failed;

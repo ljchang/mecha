@@ -2646,6 +2646,10 @@ pub struct Trial {
 pub struct NotesWrite {
     pub seconds: f64,
     pub usage: Option<crate::message::Usage>,
+    /// The session was read through and its notes stored. A lifetime does
+    /// not go on past a write that was not.
+    #[serde(default)]
+    pub completed: bool,
 }
 
 impl Trial {

@@ -58,10 +58,12 @@ Compare notes against `recall`. The older `spans` arm admits outside material
 that a clean web chat would pass over. The row's `recall` records notes,
 passages, note ids and bytes of search results before the host adds its
 introduction and envelope. A zero distinguishes a miss from a delivery the
-model ignored. `notes_write` records the writer's seconds and token usage.
+model ignored; an arm that does not search has no `recall` at all. `notes_write` records the writer's seconds and token usage.
 The arm pays for both. A failed write fails the row, and so does a search
 that was not answered (`recall.unanswered`): a run that could not look is not
-one that looked and found nothing. The report's pass rate covers graded rows
+one that looked and found nothing. Once a position's notes are not written,
+the rest of that lifetime is failed without being run, because it would lack
+that experience and still carry the arm's name. The report's pass rate covers graded rows
 only, so both kinds of failure leave it, and only the arms with recall can
 have them. §5 keeps every planned task in the denominator: read the failed
 rows per arm beside the rate, and count them as not passed when comparing arms.
