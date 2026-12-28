@@ -1558,7 +1558,7 @@ pub(super) async fn finish_local(
     };
     let _ticket = store.capture_ticket(&item.thread)?;
     close_delivery(global, store, item, id, surface).await?;
-    println!("Task done.");
+    println!("Job done.");
     Ok(true)
 }
 
@@ -1757,7 +1757,7 @@ async fn set(
                     .latest_with_readout(task)?
                     .context("Missing task closure.")?;
                 anyhow::ensure!(
-                    last.surface == delivery.surface
+                    [delivery.surface, Surface::Outbox].contains(&last.surface)
                         && last.to == "done"
                         && delivery
                             .item
@@ -1834,6 +1834,9 @@ async fn set(
                 super::actor::acting_actor() == mecha_core::closure::Actor::Owner,
                 "Only the owner can change an owed reply."
             );
+            // A report or decision ends its own job. Like any other finished
+            // work, it leaves a reply that is still owed on the board.
+            let local = observed.is_some_and(|d| d.surface != Surface::Outbox);
             anyhow::ensure!(link.linked, "Refresh Mail to finish linking the task.");
             let unique = triage
                 .list()?
@@ -1859,10 +1862,9 @@ async fn set(
                     .or_else(|| sent_item.as_ref().map(|_| Finish::Sent))
                     .or(requested)
             };
-            if let Some(delivery) = observed {
+            if let Some(delivery) = observed.filter(|_| !local) {
                 anyhow::ensure!(
-                    delivery.surface == Surface::Outbox
-                        && outcome == Some(Finish::Sent)
+                    outcome == Some(Finish::Sent)
                         && sent_item.as_ref().map(|d| d.id.as_str()) == Some(delivery.id),
                     "The linked reply is still owed."
                 );
@@ -1937,10 +1939,10 @@ async fn set(
     // of which may refuse it with nothing changed.
     let begun = match (moving, status.as_deref(), before.as_ref()) {
         (Some(kind), Some(to), Some(b)) => {
-            let surface = if let Some(delivery) = observed {
-                Some(delivery.surface)
-            } else if outcome == Some(Finish::Sent) {
+            let surface = if outcome == Some(Finish::Sent) {
                 Some(mecha_core::closure::Surface::Outbox)
+            } else if let Some(delivery) = observed {
+                Some(delivery.surface)
             } else {
                 flagged
             };

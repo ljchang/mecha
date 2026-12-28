@@ -958,7 +958,7 @@ mod tests {
         };
         use std::fs;
 
-        for (kind, done, actor, surface) in [
+        for (kind, done, actor, surface, owed) in [
             ("report", "report_saved", Actor::Harness, Surface::Report),
             (
                 "decision",
@@ -966,7 +966,11 @@ mod tests {
                 Actor::Owner,
                 Surface::Decision,
             ),
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|job| [(job, false), (job, true)])
+        .map(|((kind, done, actor, surface), owed)| (kind, done, actor, surface, owed))
+        {
             let home = HomeGuard::new("row-delivery");
             let graph =
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../eval/fixtures/board_server.py");
@@ -1062,6 +1066,24 @@ mod tests {
                 guard.run_id(),
                 Some(&asker),
             )?;
+            // The owner chose Reply after while the job was running.
+            let triage = TriageStore::open(TriageStore::default_root()?)?;
+            if owed {
+                use mecha_core::mail_triage::reply::Reply;
+                let mut r = serde_json::from_value(json!({
+                    "account":"desk","thread_id":"leaf","state":"classified",
+                    "verdict":{"bucket":"respond","urgency":"week","proposed":"reply"}
+                }))?;
+                let mut link = Reply::new(
+                    &r,
+                    None,
+                    mecha_core::capture::Lane::Yours,
+                    None,
+                    chrono::Utc::now(),
+                )?;
+                (link.task, link.linked) = (Some(task.into()), true);
+                triage.lock()?.save(&mut r, &link)?;
+            }
             if let Some(report) = report {
                 flows.finish_task(
                     task,
@@ -1143,6 +1165,14 @@ mod tests {
             assert_eq!(Progress::default().of(&end)?["state"], "done");
             assert!(!tasks::finish_local(&global, &store, &end).await?);
             let board: Value = serde_json::from_slice(&fs::read(board)?)?;
+            if owed {
+                // The job is over and the task waits for the reply.
+                use mecha_core::mail_triage::reply::Return;
+                assert_eq!(board["tasks"][0]["status"], "waiting");
+                let link = triage.get("desk", "leaf").unwrap().reply()?.unwrap();
+                assert_eq!((link.returned, link.closing), (Some(Return::Done), None));
+                continue;
+            }
             assert_eq!(board["tasks"][0]["status"], "done");
             assert_eq!(board["events"][0]["actor"], actor.as_str());
             let moves = ClosureStore::open(ClosureStore::default_root()?)?.transitions()?;

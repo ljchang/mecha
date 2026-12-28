@@ -11251,6 +11251,10 @@ uses the existing task runner and the owner's reviewed version.
   As for a confirmed send, run the close hooks and skip closure appraisal.
   Recheck the evidence on retry. A matching closure already on the board
   needs only the binding.
+- **A reply still owed never holds a report or decision open.** The owner
+  can choose Reply after while a decision waits. The job ends and the task
+  stays for the reply, as for any other finished work. Refusing the close
+  spent the owner's answer and left the job stuck.
 - **One door writes** (`Store::record`, also used by `Store::apply`). It takes an act, not a record, and
   validates the whole item before it saves. A refusal names the field and
   its limit. A provider's id never becomes a path.

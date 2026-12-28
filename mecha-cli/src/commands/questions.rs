@@ -536,6 +536,11 @@ async fn answer_and_resume(
                 && item.runs.iter().any(|r| r.session_id == meta.id),
             "This question does not belong to the running brief."
         );
+        // The first read of the brief failed. Never turn a decision into a run.
+        anyhow::ensure!(
+            !item.asks_decision(&q),
+            "Couldn't read this job a moment ago. Answer again."
+        );
         super::tasks::check_brief(&mut prepared.agent, item)?;
     }
 
