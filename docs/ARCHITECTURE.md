@@ -15498,7 +15498,10 @@ the file with either switch off.
   So `Spans::retraced` waits on the attempts the search before a turn handed
   over. It says each verdict once more, after the call by which this run has
   used every tool that attempt had used by then. The search alone decides
-  what is relevant. The verdict is read again from the file at that moment,
+  what is relevant: an attempt needs likeness and two uncommon shared words
+  (`relevance::uncommon_for_attempts`), and an attached file's name is not a
+  word. By likeness alone, a replay over earlier messages handed one
+  picture's correction to nearly any other picture request (2026-12-28). The verdict is read again from the file at that moment,
   so a forgotten chat's words are not said. The first three hand-overs in
   real use all came at this point.
 - **One count per attempt.** `mecha corrections` counts an attempt once for

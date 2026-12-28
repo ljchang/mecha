@@ -1536,6 +1536,13 @@ fn choose_for(
             .zip(&held)
             .map(|(c, words)| (c.span.session.as_str(), words)),
     );
+    let telling_attempts = crate::relevance::uncommon_for_attempts(
+        &asked_words,
+        spans
+            .iter()
+            .zip(&held)
+            .map(|(c, words)| (c.span.session.as_str(), words)),
+    );
     // A note is a line under a topic's name: it has few words to share, and
     // the transcripts hold most of them often. Held to the passages' rule,
     // one of 197 of the owner's past messages was handed a note. So a note's
@@ -1562,7 +1569,7 @@ fn choose_for(
         // too, counted over every conversation, with the lower floor.
         if let Some(Memory::Attempt { .. }) = &spans[at].memory {
             return likeness >= note_floor.unwrap_or(floor)
-                && telling.intersection(&held[at]).count() >= crate::relevance::SHARED;
+                && telling_attempts.intersection(&held[at]).count() >= crate::relevance::SHARED;
         }
         if let (Some(Memory::Note(work)), Some(least)) = (&spans[at].memory, note_floor) {
             // Likeness alone, only where a stricter floor was measured for

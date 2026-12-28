@@ -594,8 +594,10 @@ It is off until you turn it on.
   With `recall` also on, chats and board tasks can find attempts you
   corrected. These include steers, denials, draft edits or rejections
   and later messages read as corrections. Drafts are checked when the
-  index refreshes. Each attempt appears once per conversation, with all
-  its corrections. It counts as private and carries no draft text.
+  index refreshes. An attempt comes up when your message is close to it in
+  meaning and shares two uncommon words with it. It appears once per
+  conversation, with all its corrections. If the run then uses the same
+  tools, each correction is repeated once at that point. It counts as private and carries no draft text.
   `mecha corrections` shows what was kept and how often it was shared.
 - With `memory` and `work_notes` also enabled, web chats search current
   work notes. Notes and attempts rank together ahead of passages.
