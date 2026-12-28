@@ -548,6 +548,11 @@ async fn mails() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
                     "/by-code" | "/by-link" if head.contains("signed=yes") => {
                         ("200 OK", "", "<p>Signed in as me@example.org</p>".to_string())
                     }
+                    "/by-link" if head.contains("signed=other") => (
+                        "200 OK",
+                        "",
+                        "<p>Signed in as other@example.org</p>".to_string(),
+                    ),
                     "/by-code" | "/by-link" => (
                         "200 OK",
                         "",
@@ -565,6 +570,11 @@ async fn mails() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
                     "/in?ticket=good" => (
                         "302 Found",
                         "Location: /by-link\r\nSet-Cookie: signed=yes; Path=/\r\n",
+                        String::new(),
+                    ),
+                    "/in?ticket=theirs" => (
+                        "302 Found",
+                        "Location: /by-link\r\nSet-Cookie: signed=other; Path=/\r\n",
                         String::new(),
                     ),
                     _ => ("200 OK", "", "<p>That link is not good.</p>".into()),
@@ -594,6 +604,8 @@ where
         (false, "918372"),
         (true, "/in?ticket=good"),
         (true, "/in?ticket=spent"),
+        // Someone else's own link, mailed to the owner.
+        (true, "/in?ticket=theirs"),
     ] {
         let (at, asked) = mails().await;
         let base = format!("http://bank.localhost:{}", at.port());
@@ -645,8 +657,11 @@ where
             attempt.choose(&page, &code, &login(Some(value))).await
         };
         match end {
-            Next::SignedIn => assert_ne!(value, "/in?ticket=spent"),
-            Next::Owner(why) => assert_eq!(value, "/in?ticket=spent", "{why}"),
+            Next::SignedIn => assert!(["918372", "/in?ticket=good"].contains(&value), "{value}"),
+            Next::Owner(why) => {
+                let bad = ["/in?ticket=spent", "/in?ticket=theirs"];
+                assert!(bad.contains(&value), "{value}: {why}");
+            }
             _ => panic!("{value} asked for something more"),
         }
         let opened = asked.lock().unwrap().iter().filter(|p| *p == value).count();
