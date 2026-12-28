@@ -14,6 +14,37 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### mecha reads a site signed in as the owner, and asks before it acts there (2026-12-27 to 12-28)
+
+#1274, #1276, #1278, #1279, #1292, #1297 and #1300, on the vault's own page
+and sign-in of the week before (#1239 to #1263). A chat's browse can be
+approved in the chat; `browse_site` reads an enrolled site through the
+vault's browser; the owner can sign in by hand in an ordinary window; a
+request that is not a plain read is held until the owner's passkey sends it
+or allows its kind; and the vault finishes a sign-in with a code or link
+mailed to a linked Gmail address. mecha's half is live at `b3cfbecc5`. No
+real site has been read yet; HANDOFF has what is open.
+
+- **The tests passed in every place but the one that runs.** Chrome under the
+  installed units died without a home folder, and the sign-in window's Xvfb
+  crashed in NVIDIA's driver, which its GLX extension loads with no device to
+  open (`-extension GLX` turns it off). Neither showed before the installed
+  units were run on this machine.
+- **A new tab answers nothing until it runs.** Chrome holds `Network.enable`
+  in an attached tab until the tab is let go, so waiting for the answer first
+  closed every ordinary link to a new tab. The calls are now sent in order
+  with the one that lets it run, and the first repair still closed a tab whose
+  form was held past 30 s; only a test that held one for 33 s showed it.
+- **Whether a page shows an account took four tries** (`account.js`). A plain
+  search took `some@` for `me@`. A whole match on `innerText` then missed a
+  "Log out" link right beside the address, since nothing is put between
+  inline elements. Judging by the gap that is seen was fooled by characters
+  that are not (U+200B, a soft hyphen). Each was found by a second session
+  trying to break it, not by the tests written with the code.
+- **Not trusted: Outlook's headers.** A sign-in mail counts only when the
+  receiving server vouches for the sender. Graph cannot show that its header
+  list is whole, so Outlook ends with the owner.
+
 ### Agent memory gets a backup that can be read (2026-12-28)
 
 #1293, installed at `da26aaef3`. `memory-session backup` refused anything

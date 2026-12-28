@@ -18,7 +18,8 @@ the statement mark and its panel in the mail reader are on main;
 `HISTORY.md` says which pull request holds what, and `ARCHITECTURE.md`
 §The vault says what each holds. It was installed on 2026-12-14 and a
 real invoice has been fetched by the owner's own command, but not in a
-chat; nothing of step 2 is built. `HANDOFF.md` has what the gate needs.
+chat. Of step 2, the browser service and the fill are built, for signed-in
+sites; no invoice recipe is. `HANDOFF.md` has what the gate needs.
 §9 is the order; §11 holds one question, O12; §12 is the vault on a
 Mac. This is the design
 `GITHUB-DASHBOARD-DESIGN.md` G9 and §8 were waiting for, and that file's
