@@ -841,8 +841,8 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
 **Work notes and past attempts (handed to web chats and board tasks).**
 #1272, #1282, #1290 and #1291 are merged and live since the install of
 `63ffa6b9d` on 2026-12-28; HISTORY has the entries and
-`WORK-NOTES-DESIGN.md` the design. Its §12.3 step C is built, apart from the
-deletion below. Open work:
+`WORK-NOTES-DESIGN.md` the design. Its §12.3 step C is built; deleting the
+episode and concept hand-overs is separate and waits (below). Open work:
 - **No live hand-over has been seen**, in a web chat or a task: no real one
   had run on these builds by 21:00Z on 2026-12-28. A serve log line `could
   not read work notes` means a search failed.
@@ -850,8 +850,8 @@ deletion below. Open work:
   instrument, design in `MEMORY-BENCHMARK-DESIGN.md` on its branch: arms
   `none`, `recall` and `recall_notes`, and a development family of made-up
   tasks. It has never been run on a model, and the held-out family is not
-  written. A failed note write drops its trial from the pass rate, so count
-  failed rows per arm before reading one.
+  written. A failed note write or search drops trials from the pass rate, and
+  only the recall arms can lose them, so count failed rows per arm first.
 - **The episode and concept hand-overs stay until that is read.** They look
   unused and are not: they are the memory experiments' arms
   (`eval/memory-*.toml`), and `work_notes/writer.rs`, `attempts.rs` and
@@ -3283,9 +3283,11 @@ the build of `b3cfbecc5`; nothing under `web/` changed after it.
 (`20261228T205853Z`: 448 files, 29,901 rows, 20 MB) opened and matched its
 digests. What each install replaced is in `~/.mecha/deploy-backups/`; before
 going back past `b3cfbecc5`, clear any schedule's `project` line, because an
-older build skips a schedule that has one. The vault's programs still wait
-for the owner's password. This replaces the `mecha`, web and service lines
-below.
+older build skips a schedule that has one. The mail programs were installed
+at 19:03Z from `b3cfbecc5` and hold #1300's sign-in mail check (`strings`);
+`mecha-mail/` has not changed since. The vault's programs still wait
+for the owner's password. This replaces the `mecha`, mail, web and service
+lines below.
 
 **2026-12-27, what was installed then:** `mecha --version` read `mecha 0.1.25
 (git e49cc09a7)`, installed at 19:59Z with `--features memory-prototype`.

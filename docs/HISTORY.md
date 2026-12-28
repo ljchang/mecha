@@ -31,9 +31,10 @@ its key and authority folder, so the live store had no backup at all.
 - **The clock was guarded one way.** A copy made with the clock behind is
   not pruned as the oldest; one made with it ahead is never pruned. The last
   review found it, and it is in HANDOFF.
-- **A watcher waited on a flag that does not exist.** This machine's
-  `gh pr checks` has no `--json`; the script hid the error and read it as
-  "still pending", so it would have waited forever on checks that had passed.
+- **A watcher waited on a flag that was not there.** This machine's `gh` is
+  2.45.0, whose `pr checks` has no `--json` (newer ones do); the script hid
+  the error and read it as "still pending", so it would have waited forever
+  on checks that had passed.
   Let a poll tell "not yet" from "I could not ask".
 
 ### Past attempts come through the shared search (2026-12-28)
