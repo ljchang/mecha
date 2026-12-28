@@ -891,6 +891,8 @@ export const taskOffers = {
   'assemble-and-draft': 'mecha can gather the material and write a draft, after you approve its plan.',
   'look-up': 'mecha can look this up and say where it found the answer.',
   'reach-someone': 'mecha can find the contact details or draft the message for you to send.',
+  'decide': 'mecha can lay out the options and what each one means for you. You choose.',
+  'wait-for': 'mecha can watch for this and tell you when it happens.',
 };
 
 export const projects = [
@@ -978,6 +980,14 @@ export const tasks = {
       id: 'tsk-3403', ...projectFields('p-lamp'), name: 'Ask about the lamp order', status: 'next',
       shape: 'reach-someone', lane: 'shared', offer: taskOffers['reach-someone'],
       notes: null, now: false, session: null, waiting_on: null,
+    },
+    {
+      id: 'tsk-3409', ...projectFields('p-room'), name: 'Pick a room for the workshop', status: 'next',
+      shape: 'decide', lane: 'shared', offer: taskOffers.decide,
+    },
+    {
+      id: 'tsk-3410', ...projectFields('p-room'), name: 'Wait for the room booking email', status: 'next',
+      shape: 'wait-for', lane: 'shared', offer: taskOffers['wait-for'],
     },
     {
       id: 'tsk-3298',

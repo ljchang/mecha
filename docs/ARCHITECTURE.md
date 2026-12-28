@@ -7334,8 +7334,8 @@ graph dropped the reading. For other names, including earlier mail captures,
 `capture::read_shape` asks one quarantined question about the name alone,
 with no tools or history. Only a closed shape survives. An unknown shape
 defaults to Yours and an unknown lane always means Yours. `capture::lane_of`
-gives a non-mail look-up to mecha and makes `ReachSomeone` and
-`AssembleAndDraft` Shared. For mail, only a name matching
+gives a non-mail look-up to mecha and makes `ReachSomeone`,
+`AssembleAndDraft`, `Decide` and `WaitFor` Shared. For mail, only a name matching
 `capture::is_harness_mail_name` can be shared.
 Older names may carry sender prose into the opening instruction. Mail
 look-ups and all other shapes stay Yours. For a non-mail task the owner
@@ -7355,6 +7355,11 @@ makes the call or sends the message. For `AssembleAndDraft`, mecha
 offers to gather material and write a draft after the owner approves
 the plan. Only a run with `propose_plan` in its registry gets the
 instruction to call it first. The draft still goes through the outbox.
+`Decide` asks the owner to choose with `ask_user` only after finding at
+least two real options. The run gives sources and gaps and takes no action
+on the choice. `WaitFor` uses `wait_for` or asks what to watch if it cannot
+save a check. Suppress that offer while the status is `waiting`, a wait
+is open (`waiting` or `expired`), or `waiting_on` names someone.
 A refused or cut-off reply is read as `unknown`, not retried: asking
 the same name again gets the same answer, and it would hold every
 later task behind it. A provider error, or a graph read or write
@@ -7417,8 +7422,10 @@ against the harness application it replaces.
 **Only the owner can turn an offer into an automatic start** (W1).
 `capture::auto::AutoStarts` keeps the time each kind was turned on in
 `task-auto.json` under the mecha home. A project must never supply it.
-Unknown keys survive edits. An unreadable file stops starts and reaches
-doctor. The card and the sweep both use `tasks::offer_for`. A reply owed
+Only `reach-someone`, `assemble-and-draft` and `look-up` can start this way.
+Keep `AutoStarts::kinds` separate from offers so a saved key cannot turn
+on a new offer. Unknown keys survive edits. An unreadable file stops starts
+and reaches doctor. The card and the sweep both use `tasks::offer_for`. A reply owed
 has its own manual Start. The ordinary offer checks the actual mail name
 even when a stale lane says Shared.
 
@@ -7513,8 +7520,9 @@ Notes travel on stdin and stay out of the receipt and the child's arguments.
 After creation the web handler calls `task_work` for mecha or Together.
 A refusal is part of a successful capture response so the form closes and
 the owner sees why the task did not start. Editing a lane never starts work.
-A shared lane asks for the plan by itself in `work_prompt`: a task just
-added has no shape yet, and Together says the owner has a part in it.
+When the shape has no instruction of its own, a shared lane asks for a plan
+in `work_prompt`. A task just added may have no shape yet, and Together says
+the owner has a part in it.
 
 **A filing changes no status.** `TaskBoard` uses one pointer capture and
 edge scroller for Projects and Board. A folded project keeps its drop target.

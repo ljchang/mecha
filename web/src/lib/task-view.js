@@ -63,20 +63,23 @@ export const SHAPES = [
   ['unknown', 'Unsure'],
 ];
 
+const replyOwed = t => t.captured_from?.kind === 'mail' && t.reply_owed?.task && t.reply_owed.task === t.id;
+
 // Mirror capture::lane_of for moves and as a second check on server offers.
 export function defaultLane(t) {
   const mail = t.captured_from?.kind === 'mail';
-  if (mail && t.reply_owed?.task && t.reply_owed.task === t.id) {
+  if (replyOwed(t)) {
     if (t.reply_owed.closing === 'unknown') return 'yours';
     const waiting = !t.reply_owed.returned || (t.reply_owed.returned === 'late' && !t.reply_owed.ready);
     return waiting && ['mecha', 'shared'].includes(t.lane) ? t.lane : 'yours';
   }
   if (t.shape === 'look-up' && !mail) return 'mecha';
-  if (['reach-someone', 'assemble-and-draft'].includes(t.shape) && (!mail || isHarnessMailName(t.name))) return 'shared';
+  if (['reach-someone', 'assemble-and-draft', 'decide', 'wait-for'].includes(t.shape) && (!mail || isHarnessMailName(t.name))) return 'shared';
   return 'yours';
 }
 
 export function canOffer(t, lane = defaultLane(t)) {
+  if (t.shape === 'wait-for' && !replyOwed(t) && (t.status === 'waiting' || t.waiting_on || waitOf(t))) return false;
   return lane !== 'yours' && t.lane === lane
     && ['working', 'next', 'inbox', 'scheduled', 'waiting'].includes(t.status)
     && t.session == null && t.run == null && t.waiting_on !== AGENT;

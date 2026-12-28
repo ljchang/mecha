@@ -2120,10 +2120,26 @@ mod tests {
         let lookup = "mecha can look this up and say where it found the answer.";
         let contact = "mecha can find the contact details or draft the message for you to send.";
         let draft = "mecha can gather the material and write a draft, after you approve its plan.";
+        let decide = "mecha can lay out the options and what each one means for you. You choose.";
+        let wait = "mecha can watch for this and tell you when it happens.";
         for (shape, lane, mail_name, words) in [
             ("look-up", "mecha", None, lookup),
             ("reach-someone", "shared", None, contact),
             ("assemble-and-draft", "shared", None, draft),
+            ("decide", "shared", None, decide),
+            ("wait-for", "shared", None, wait),
+            (
+                "decide",
+                "shared",
+                Some("Mail from parts@example.com"),
+                decide,
+            ),
+            (
+                "wait-for",
+                "shared",
+                Some("Mail from parts@example.com"),
+                wait,
+            ),
             (
                 "assemble-and-draft",
                 "shared",
@@ -2157,7 +2173,8 @@ mod tests {
                 ),
                 ("lane", json!("yours")),
                 ("lane", json!("future")),
-                ("shape", json!("decide")),
+                ("shape", json!("owner-only")),
+                ("shape", json!("list-item")),
                 ("shape", json!("future")),
                 ("shape", json!(null)),
             ] {
@@ -2180,11 +2197,34 @@ mod tests {
             ("reach-someone", "shared", None),
             ("assemble-and-draft", "shared", Some("Open the crates")),
             ("assemble-and-draft", "shared", None),
+            ("decide", "shared", Some("Open the crates")),
+            ("wait-for", "shared", Some("Open the crates")),
+            ("decide", "shared", None),
+            ("wait-for", "shared", None),
         ] {
             let mut task = json!({"status":"next","shape":shape,"lane":lane,"offer":"untrusted",
                                   "name":name,"captured_from":{"kind":"mail"}});
             super::attach_reading(&mut task);
             assert!(task.get("offer").is_none(), "{task}");
+        }
+    }
+
+    #[test]
+    fn a_wait_offer_ends_when_the_task_is_already_waiting() {
+        use serde_json::json;
+        let task = json!({"status":"next","lane":"shared","shape":"wait-for","waiting_on":""});
+        for (field, value, offered) in [
+            ("status", json!("waiting"), false),
+            ("waiting_on", json!("Pip"), false),
+            ("wait", json!({"state":"waiting"}), false),
+            ("wait", json!({"state":"expired"}), false),
+            ("wait", json!({"state":"cancelled"}), true),
+            ("wait", json!({"state":"fired"}), true),
+        ] {
+            let mut row = task.clone();
+            row[field] = value;
+            super::attach_reading(&mut row);
+            assert_eq!(row["offer"].is_string(), offered, "{row}");
         }
     }
 

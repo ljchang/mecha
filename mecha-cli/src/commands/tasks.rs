@@ -1133,6 +1133,13 @@ pub(super) fn offer_for(row: &Value) -> Option<&'static str> {
             .then_some("mecha can do the work and stage a reply for you to review.");
     }
     let shape = serde_json::from_value(row["shape"].clone()).ok()?;
+    if shape == Shape::WaitFor
+        && (row["status"] == "waiting"
+            || matches!(row["wait"]["state"].as_str(), Some("waiting" | "expired"))
+            || (!row["waiting_on"].is_null() && row["waiting_on"] != ""))
+    {
+        return None;
+    }
     if eligible && lane == Some(capture::lane_of(shape, mail_name(row))) {
         capture::offer(shape)
     } else {
@@ -5752,6 +5759,7 @@ pub(crate) struct Reach {
     mail_thread: Option<String>,
     /// Whether this run can ask the owner to approve a plan before drafting.
     propose_plan: bool,
+    wait_for: bool,
     /// The graph lookups present, in the order a run would reach for them.
     graph: Vec<String>,
     /// The tools this run may call without asking although nobody is at it,
@@ -5768,6 +5776,7 @@ impl Reach {
         Self {
             mail_thread: named("mail_get_thread"),
             propose_plan: registry.get(mecha_core::tool::plan::NAME).is_some(),
+            wait_for: registry.get(mecha_core::tool::wait_for::NAME).is_some(),
             graph: ["kg_search", "kg_entity", "kg_related", "kg_timeline"]
                 .iter()
                 .filter_map(|bare| named(bare))
@@ -6265,6 +6274,9 @@ fn work_prompt(
         Some("assemble-and-draft") if reach.propose_plan => p.push_str("This is a task to gather material and write a draft. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait. After the answer, do your steps and stage the draft for the owner. Send nothing.\n"),
         Some("look-up") => p.push_str("This is a look-up: find the answer and say where you found it.\n"),
         Some("reach-someone") => p.push_str("This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n"),
+        Some("decide") => p.push_str("Gather real options from what you can read. Explain what each means for the owner, where each fact came from and what is unknown. If you cannot find at least two real options, say so and stop. Otherwise ask the owner to choose with `ask_user`, giving the choices in `options`. Never choose or act on an option, even after the owner answers. Send nothing.\n"),
+        Some("wait-for") if reach.wait_for => p.push_str("Find what you can read that would show the event. Call `wait_for` alone to save the wait. In `then`, say to tell the owner when it happens. If nothing you can read would show it or the wait cannot be saved, say so plainly and use `ask_user` to ask what to watch. Never claim to be watching without a saved wait.\n"),
+        Some("wait-for") => p.push_str("You cannot save a wait here. Say so plainly and do not claim to be watching.\n"),
         // Together means the owner has a part in it. A task just added has
         // no shape yet, so the lane alone must ask for the plan.
         _ if field("lane") == Some("shared") && reach.propose_plan => p.push_str("The owner wants to do this together with you. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait.\n"),
@@ -6411,8 +6423,11 @@ fn work_prompt(
     // finding that put the whole intervention on the user turn (2026-08-04).
     // Reading order now matches the run's: here is what you can find out for
     // yourself, and *then* ask about what is left.
-    p.push_str(
-        "- Before you start, work out what you actually need from the owner, and ask it \
+    // Decisions and waits need evidence before a question.
+    let look_first = matches!(field("shape"), Some("decide" | "wait-for"));
+    if !look_first {
+        p.push_str(
+            "- Before you start, work out what you actually need from the owner, and ask it \
          FIRST — in one `ask_user` call covering everything. Not one sentence: list every \
          unknown in the one question. The run ENDS on your question and resumes later with \
          their answer as the next turn, so three questions asked one at a time are three \
@@ -6425,8 +6440,11 @@ fn work_prompt(
          otherwise guess at.\n\
          - If something unexpected comes up later, ask then too; this is about not \
          discovering halfway through that you assumed wrong. Say where you got to in your \
-         last words, because they are what you will be reading when you come back.\n\
-         - If this takes more than a few steps, keep a `todo` list. The owner can watch it, \
+         last words, because they are what you will be reading when you come back.\n",
+        );
+    }
+    p.push_str(
+        "- If this takes more than a few steps, keep a `todo` list. The owner can watch it, \
          and it survives into the conversation if they pick this up later.\n",
     );
     // **`TodoTool::description` already says to pass `serves` when work
@@ -6458,8 +6476,13 @@ fn work_prompt(
     let serves = field("id")
         .map(|id| format!(", with `serves: \"task:{id}\"`"))
         .unwrap_or_default();
+    let opening = if look_first {
+        "If you ask the owner, open the question"
+    } else {
+        "Open that one question"
+    };
     p.push_str(&format!(
-        "- Open that one question with what you take the goal of this task to be: pass it \
+        "- {opening} with what you take the goal of this task to be: pass it \
          as the call's `goal`, one sentence{serves}. The owner confirms or corrects the \
          goal in the same reply as the rest — never ask about the goal on its own.\n"
     ));
@@ -7159,6 +7182,7 @@ mod tests {
         Reach {
             mail_thread: Some("mail__mail_get_thread".into()),
             propose_plan: true,
+            wait_for: true,
             graph: vec!["graph__kg_search".into(), "graph__kg_entity".into()],
             unasked: Vec::new(),
         }
@@ -7419,7 +7443,8 @@ mod tests {
             ("reach-someone", "This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n"),
             ("assemble-and-draft", "This is a task to gather material and write a draft. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait. After the answer, do your steps and stage the draft for the owner. Send nothing.\n"),
             ("assemble-and-draft with extra words", ""),
-            ("decide", ""),
+            ("decide with extra words", ""),
+            ("wait-for with extra words", ""),
             ("unknown", ""),
             ("look-up with extra words", ""),
             ("reach-someone with extra words", ""),
@@ -7434,9 +7459,25 @@ mod tests {
     }
 
     #[test]
+    fn decisions_and_waits_look_first_and_leave_the_choice_to_the_owner() {
+        for (shape, words) in [
+            ("decide", "Gather real options from what you can read. Explain what each means for the owner, where each fact came from and what is unknown. If you cannot find at least two real options, say so and stop. Otherwise ask the owner to choose with `ask_user`, giving the choices in `options`. Never choose or act on an option, even after the owner answers. Send nothing."),
+            ("wait-for", "Find what you can read that would show the event. Call `wait_for` alone to save the wait. In `then`, say to tell the owner when it happens. If nothing you can read would show it or the wait cannot be saved, say so plainly and use `ask_user` to ask what to watch. Never claim to be watching without a saved wait."),
+        ] {
+            let mut task = from_mail();
+            task["shape"] = json!(shape);
+            task["lane"] = json!("shared");
+            let p = work_prompt(&task, "", None, true, &reach());
+            assert!(p.contains(words), "{p}");
+            assert!(!p.contains("propose_plan") && !p.contains("ask it FIRST"), "{p}");
+            assert!(p.contains("mail__mail_get_thread"));
+        }
+    }
+
+    #[test]
     fn a_task_done_together_opens_with_a_plan_before_it_has_a_shape() {
         let together = "The owner wants to do this together with you. Before anything else, call `propose_plan`";
-        for shape in [Value::Null, json!("unknown"), json!("decide")] {
+        for shape in [Value::Null, json!("unknown"), json!("owner-only")] {
             for (lane, asks) in [("shared", true), ("mecha", false), ("yours", false)] {
                 let task = json!({"name":"lamp","shape":shape,"lane":lane});
                 let p = work_prompt(&task, "", None, true, &reach());
@@ -7460,6 +7501,9 @@ mod tests {
         let plain = work_prompt(&task, "", None, false, &reach);
         task["shape"] = json!("assemble-and-draft");
         assert_eq!(work_prompt(&task, "", None, false, &reach), plain);
+        task["shape"] = json!("wait-for");
+        let p = work_prompt(&task, "", None, false, &reach);
+        assert!(p.contains("cannot save a wait") && !p.contains("wait_for"));
     }
 
     /// D4: the seed is the record, and every field of it reaches the run.
@@ -8934,12 +8978,14 @@ mod tests {
         register_questions(&mut registry, None, None, asker.clone(), &session, false).unwrap();
         assert!(registry.get("ask_user").is_some());
         assert!(!Reach::of(&registry).propose_plan);
+        assert!(!Reach::of(&registry).wait_for);
         assert!(registry.get("wait_for").is_none());
 
         let input = json!({"steps":[{"text":"Count lamps","by":"mecha"}],"questions":[]});
         for id in ["crates", "lamps"] {
             register_questions(&mut registry, None, None, asker.clone(), &session, true).unwrap();
             assert!(Reach::of(&registry).propose_plan);
+            assert!(Reach::of(&registry).wait_for);
             assert!(registry.get("wait_for").is_some());
             let plan = registry.get("propose_plan").unwrap();
             let result = plan.call(input.clone(), &ToolCtx::default()).await.unwrap();
