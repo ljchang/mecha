@@ -5,6 +5,7 @@
 use crate::accounts::Provider;
 use crate::types::{Email, MailError};
 use crate::unified::{with_token, Account};
+use mecha_core::site_signin::why;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -97,9 +98,9 @@ impl Query {
             .iter()
             .any(|l| matches!(l.as_str(), "SPAM" | "TRASH"));
         let why = if spam || m.is_draft != Some(false) {
-            Some("the message was in spam or trash, a draft, or missing folder information")
+            Some(why::FOLDER)
         } else if provider == Provider::Google && m.headers_complete != Some(true) {
-            Some("the message headers were incomplete")
+            Some(why::HEADERS)
         } else {
             crate::authenticated::authenticated(
                 &m.from_address,

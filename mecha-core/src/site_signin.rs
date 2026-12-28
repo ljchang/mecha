@@ -11,6 +11,23 @@
 
 pub(crate) mod emailed;
 
+/// Why a message was not trusted, as the mail server says it and the owner is
+/// told. Nothing else it says is passed on.
+pub mod why {
+    pub const FOLDER: &str =
+        "the message was in spam or trash, a draft, or missing folder information";
+    pub const HEADERS: &str = "the message headers were incomplete";
+    pub const OUTLOOK: &str = "Outlook did not prove the headers were read whole";
+    pub const INVALID: &str = "the authentication results could not be read";
+    pub const CLAIM: &str = "the first authentication result was not the provider's only claim";
+    pub const ALIGN: &str = "DMARC did not pass for the sender's domain";
+    pub const SENDER: &str = "there was no single sender";
+    pub const ABSENT: &str = "there were no authentication results";
+    pub(crate) const ALL: [&str; 8] = [
+        FOLDER, HEADERS, OUTLOOK, INVALID, CLAIM, ALIGN, SENDER, ABSENT,
+    ];
+}
+
 use crate::config::Config;
 use crate::message::StopReason;
 use crate::provider::Provider;

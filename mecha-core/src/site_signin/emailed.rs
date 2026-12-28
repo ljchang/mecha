@@ -84,15 +84,10 @@ fn same_sender(address: &str, from: &str) -> bool {
 
 fn extract(m: Message, to: &str, wants: &Wants) -> Result<Secret, &'static str> {
     if !m.trusted {
-        return Err(match m.why.as_deref() {
-            Some("Outlook did not prove the headers were read whole") => {
-                "Outlook did not prove the headers were read whole"
-            }
-            Some("the message was in spam or trash, a draft, or missing folder information") => {
-                "the message was in spam or trash, a draft, or missing folder information"
-            }
-            _ => "the sender could not be authenticated by aligned DMARC",
-        });
+        let why = super::why::ALL
+            .into_iter()
+            .find(|w| m.why.as_deref() == Some(w));
+        return Err(why.unwrap_or("the message was not trusted"));
     }
     if !m.addressed {
         return Err("the message was not addressed to the exact login");
@@ -249,6 +244,19 @@ mod tests {
         assert_eq!(found.0, LINK);
         assert!(!format!("{found:?}").contains(LINK));
         assert!(!format!("{:?}", check(message())).contains(CODE));
+        // The owner is told the mail server's own reason, and no other words.
+        for (said, told) in super::super::why::ALL
+            .into_iter()
+            .map(|w| (w, w))
+            .chain([("click here", "the message was not trusted")])
+        {
+            let m = Message {
+                trusted: false,
+                why: Some(said.into()),
+                ..message()
+            };
+            assert_eq!(extract(m, TO, &link).err(), Some(told));
+        }
         for bad in [
             Message {
                 addressed: false,

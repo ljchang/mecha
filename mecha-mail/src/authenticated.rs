@@ -5,10 +5,7 @@
 use crate::accounts::Provider;
 use crate::types::AuthenticationResults;
 
-const INVALID: &str = "the authentication results could not be read";
-const CLAIM: &str = "the first authentication result was not the provider's only claim";
-const ALIGN: &str = "DMARC did not pass for the sender's domain";
-pub(crate) const OUTLOOK: &str = "Outlook did not prove the headers were read whole";
+pub(crate) use mecha_core::site_signin::why::{ABSENT, ALIGN, CLAIM, INVALID, OUTLOOK, SENDER};
 
 pub(crate) fn authenticated(
     from: &str,
@@ -19,12 +16,8 @@ pub(crate) fn authenticated(
         return Err(OUTLOOK);
     }
     let (_, address) = crate::google::gmail::parse_email_address(from);
-    let (_, domain) = address
-        .split_once('@')
-        .ok_or("there was no single sender")?;
-    let (first, rest) = results
-        .and_then(|r| r.split_first())
-        .ok_or("no authentication results")?;
+    let (_, domain) = address.split_once('@').ok_or(SENDER)?;
+    let (first, rest) = results.and_then(|r| r.split_first()).ok_or(ABSENT)?;
     let provider = |r: &AuthenticationResults| {
         r.authserv_id
             .as_deref()
