@@ -50,6 +50,7 @@ const NO_SOCKETS: &str = "connect-src http: https:";
 const MOST: usize = 40;
 /// The most of a path told.
 const PATH: usize = 200;
+const METHOD: usize = 20;
 
 /// A request the site made and was refused: its method and where it was
 /// going. Not what it carried, and not its search, which may be long.
@@ -112,9 +113,10 @@ impl Candidate {
         let w = &self.write;
         Row {
             id: self.id.clone(),
-            method: w.method.clone(),
+            // The page's own words, and listed at every reading.
+            method: w.method.chars().take(METHOD).collect(),
             host: w.host.clone(),
-            path: w.path.clone(),
+            path: w.path.chars().take(PATH).collect(),
             size: w.body.len(),
         }
     }
@@ -177,6 +179,8 @@ pub(crate) type Check =
 pub struct Reads {
     writes: Mutex<Writes>,
     holding: tokio::sync::Notify,
+    /// The step led to a page that is not the site's.
+    off: std::sync::atomic::AtomicBool,
     check: Option<Check>,
 
     refused: Mutex<BTreeSet<Refused>>,
@@ -202,6 +206,7 @@ impl Reads {
     }
 
     pub(super) fn acting(&self, step: &Step) -> Acting<'_> {
+        self.led_off();
         locked(&self.writes).active = matches!(
             step,
             Step::Click { .. } | Step::Choose { .. } | Step::Type { submit: true, .. }
@@ -233,6 +238,10 @@ impl Reads {
         let taken = all.held.remove(at);
         all.gone.extend(taken.exchange.clone());
         Some(taken)
+    }
+
+    pub(super) fn led_off(&self) -> bool {
+        self.off.swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Whether the next page of the tab of `session` is held.
@@ -456,6 +465,7 @@ impl Reads {
             };
         }
         if params["resourceType"] == "Document" && !framed && !may_open {
+            self.off.store(true, std::sync::atomic::Ordering::SeqCst);
             return stop(cdp, on, id).await;
         }
         go_on(cdp, on, id).await
@@ -468,7 +478,7 @@ impl Reads {
         let mut refused = locked(&self.refused);
         if refused.len() < MOST {
             refused.insert(Refused {
-                method: method.chars().take(20).collect(),
+                method: method.chars().take(METHOD).collect(),
                 host: host.to_string(),
                 path: path.chars().take(PATH).collect(),
             });
@@ -535,6 +545,22 @@ mod tests {
                 "requestId":n.to_string(),"request":{"method":"POST","url":address}
             }),
         }
+    }
+
+    /// A page writes what it asks for, and every reading lists it again.
+    #[test]
+    fn a_long_request_is_named_in_short() {
+        let reads = Reads::default();
+        let mut long = event(
+            1,
+            &format!("https://app.acme.example/{}", "a".repeat(60_000)),
+        );
+        long.params["request"]["method"] = "P".repeat(5000).into();
+        assert!(matches!(reads.decide(&long, true), Decision::Stop));
+        let row = reads.rows().1.remove(0);
+        assert_eq!((row.method.len(), row.path.len()), (METHOD, PATH));
+        // The owner is shown all of it.
+        assert!(reads.candidate(&row.id).unwrap().write.address.len() > 60_000);
     }
 
     #[tokio::test]

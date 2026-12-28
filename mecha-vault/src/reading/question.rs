@@ -185,7 +185,13 @@ impl Open {
                 }
             };
             if !self.finish_request(can, said).await {
-                return Err("the send could not be confirmed".into());
+                return Err(match permission {
+                    Permission::Send => "the send could not be confirmed",
+                    Permission::Allow => {
+                        "the kind is allowed from now on, but this send could not be confirmed"
+                    }
+                }
+                .into());
             }
             return Ok(json!({"done":said}));
         }

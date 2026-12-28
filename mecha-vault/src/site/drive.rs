@@ -20,6 +20,8 @@ const MAX_TYPED: usize = 2000;
 /// How long a press has to finish once what it sent is held.
 const LET_UP: std::time::Duration = std::time::Duration::from_millis(300);
 
+const OFF: &str = "it leads to a page that is not one of this site's own, which is not opened";
+
 const LEAVING: &str = "(done. The page is waiting on the request held below, and can be read \
                        again once that is answered. Any other action drops it)";
 
@@ -128,7 +130,9 @@ impl View {
         // It may have gone on by itself between the two.
         self.driven().await?;
         self.refused()?;
+        let off = self.reads.as_ref().is_some_and(|r| r.led_off());
         Ok(match done {
+            Ok(()) if off => format!("(not done: {OFF})\n{reading}"),
             Ok(()) => reading,
             Err(why) => format!("(not done: {why:#})\n{reading}"),
         })
