@@ -250,7 +250,7 @@ pub enum Lane {
 pub fn lane_of(shape: Shape, mail_name: Option<&str>) -> Lane {
     match shape {
         Shape::LookUp if mail_name.is_none() => Lane::Mecha,
-        Shape::ReachSomeone | Shape::AssembleAndDraft
+        Shape::ReachSomeone | Shape::AssembleAndDraft | Shape::Decide | Shape::WaitFor
             if mail_name.is_none_or(is_harness_mail_name) =>
         {
             Lane::Shared
@@ -268,6 +268,10 @@ pub fn offer(shape: Shape) -> Option<&'static str> {
         Shape::AssembleAndDraft => {
             Some("mecha can gather the material and write a draft, after you approve its plan.")
         }
+        Shape::Decide => {
+            Some("mecha can lay out the options and what each one means for you. You choose.")
+        }
+        Shape::WaitFor => Some("mecha can watch for this and tell you when it happens."),
         _ => None,
     }
 }
@@ -717,8 +721,8 @@ mod tests {
             (ReachSomeone, Shared, Shared),
             (AssembleAndDraft, Shared, Shared),
             (ListItem, Yours, Yours),
-            (Decide, Yours, Yours),
-            (WaitFor, Yours, Yours),
+            (Decide, Shared, Shared),
+            (WaitFor, Shared, Shared),
             (OwnerOnly, Yours, Yours),
             (Unknown, Yours, Yours),
         ] {
@@ -751,8 +755,14 @@ mod tests {
                 ),
             ),
             (ListItem, None),
-            (Decide, None),
-            (WaitFor, None),
+            (
+                Decide,
+                Some("mecha can lay out the options and what each one means for you. You choose."),
+            ),
+            (
+                WaitFor,
+                Some("mecha can watch for this and tell you when it happens."),
+            ),
             (OwnerOnly, None),
             (Unknown, None),
         ] {

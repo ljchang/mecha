@@ -868,7 +868,10 @@ fn correcting_the_shape_resets_the_lane_and_stamps_the_owner() {
         ("shape", "look-up"),
         ("lane", "yours"),
         ("shape", "reach-someone"),
+        ("lane", "yours"),
         ("shape", "decide"),
+        ("lane", "yours"),
+        ("shape", "wait-for"),
     ] {
         ok(&f.command(&["tasks", verb, "task-1", word, "--surface", "web"], None));
     }
@@ -881,8 +884,12 @@ fn correcting_the_shape_resets_the_lane_and_stamps_the_owner() {
             "yours",
             "reach-someone",
             "shared",
+            "yours",
             "decide",
-            "yours"
+            "shared",
+            "yours",
+            "wait-for",
+            "shared"
         ]
     );
     assert!(events.iter().all(|e| e.4 == "owner" && e.5 == "web"));
@@ -1383,10 +1390,12 @@ fn only_the_owner_changes_automatic_starts_and_unknown_kinds_survive() {
     assert!(choices["look-up"].is_string() && choices["future"].is_string());
     ok(&f.command(&on, None));
     assert_eq!(saved, std::fs::read(&path).unwrap());
-    refused(
-        &f.command(&["tasks", "auto", "decide", "on"], None),
-        "cannot start",
-    );
+    for shape in ["decide", "wait-for"] {
+        refused(
+            &f.command(&["tasks", "auto", shape, "on"], None),
+            "cannot start",
+        );
+    }
     let off = ["tasks", "auto", "look-up", "off"];
     for posture in [
         RunPosture::Interactive,
