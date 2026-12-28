@@ -916,6 +916,28 @@ async fn a_sign_in_in_steps_ends_signed_in_or_with_the_owner() {
     }
 }
 
+/// `reads_tests`, in the wall. Each case is a site of its own, since the one
+/// before may be signed in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_or_a_link_from_the_mail_signs_in() {
+    use super::view::{Place, View};
+    let walls = Walls::new();
+    let opened = std::sync::atomic::AtomicUsize::new(0);
+    super::reads_tests::an_emailed_sign_in(|at, start| {
+        let n = opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let walls = &walls;
+        async move {
+            let wall = walls.wall(&format!("mailed{n}")).await.unwrap();
+            let policy = Policy::only(|h| h == "bank.localhost")
+                .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+            let browser = Browser::start_with(wall, policy).await.unwrap();
+            let place = Place::served(&start, "me@example.org");
+            View::of(browser, place).await.unwrap()
+        }
+    })
+    .await;
+}
+
 /// The look follows the link to the sign-in in a private window, types
 /// nothing, and writes down the hosts it met.
 #[tokio::test]

@@ -499,3 +499,151 @@ async fn a_write_and_its_307_in_a_bare_chrome() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(arrivals(), ["/list", "/once", "/move"]);
 }
+
+/// A site that emails a code or a link, and what was asked of it.
+async fn mails() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let at = listener.local_addr().unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut head = vec![0; 8192];
+                let n = stream.read(&mut head).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&head[..n]).into_owned();
+                let path = head.split(' ').nth(1).unwrap_or("/").to_string();
+                log.lock().unwrap().push(path.clone());
+                let (status, more, body) = match path.as_str() {
+                    "/by-code" | "/by-link" if head.contains("signed=yes") => {
+                        ("200 OK", "", "<p>Signed in as me@example.org</p>".to_string())
+                    }
+                    "/by-code" | "/by-link" => (
+                        "200 OK",
+                        "",
+                        format!(
+                            r#"<input id=i type=email><button onclick="if (i.value === 'me@example.org') fetch('/send').then(() => location = '{}')">Next</button>"#,
+                            if path == "/by-code" { "/code" } else { "/sent" }
+                        ),
+                    ),
+                    "/code" => (
+                        "200 OK",
+                        "",
+                        r#"<p>We emailed you a code</p><input id=i autocomplete=one-time-code><button onclick="if (i.value === '918372') { document.cookie = 'signed=yes'; location = '/by-code'; }">Go</button>"#.into(),
+                    ),
+                    "/sent" => ("200 OK", "", "<p>Check your email for a link.</p>".into()),
+                    "/in?ticket=good" => (
+                        "302 Found",
+                        "Location: /by-link\r\nSet-Cookie: signed=yes; Path=/\r\n",
+                        String::new(),
+                    ),
+                    _ => ("200 OK", "", "<p>That link is not good.</p>".into()),
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: text/html\r\n{more}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    (at, asked)
+}
+
+/// Mail is waited for only after a press of ours, and the value then signs in
+/// in the same view, or ends with the owner. `open` is given the site's
+/// address and the page to start at.
+pub(super) async fn an_emailed_sign_in<F, V>(open: F)
+where
+    F: Fn(SocketAddr, String) -> V,
+    V: std::future::Future<Output = View>,
+{
+    use super::signin::Form;
+    use crate::signing::{Attempt, Login, Next};
+    for (link, value) in [
+        (false, "918372"),
+        (true, "/in?ticket=good"),
+        (true, "/in?ticket=spent"),
+    ] {
+        let (at, asked) = mails().await;
+        let base = format!("http://bank.localhost:{}", at.port());
+        let start = if link { "/by-link" } else { "/by-code" };
+        let mut attempt = Attempt::of(open(at, format!("{base}{start}")).await);
+        attempt.link = link;
+        let login = |code: Option<&str>| Login {
+            entries: vec![],
+            origins: vec![base.clone()],
+            name: "me@example.org".into(),
+            password: None,
+            code: code.map(|c| c.to_string().into()),
+        };
+        let Next::Choose(first) = attempt.begin().await else {
+            panic!("no sign-in was read at {start}")
+        };
+        let name = Form {
+            name: Some(0),
+            press: Some(0),
+            ..Form::default()
+        };
+        assert!(!asked.lock().unwrap().iter().any(|p| p == "/send"));
+        let next = attempt.choose(&first, &name, &login(None)).await;
+        assert_eq!(
+            asked
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| *p == "/send")
+                .count(),
+            1
+        );
+        let end = if link {
+            assert!(
+                matches!(next, Next::Emailed(..)),
+                "the mail page was not seen"
+            );
+            attempt.open_mail(&format!("{base}{value}")).await
+        } else {
+            let Next::Choose(page) = next else {
+                panic!("the code's page was not read")
+            };
+            let code = Form {
+                code: Some(0),
+                press: Some(0),
+                ..Form::default()
+            };
+            attempt.emailed = true;
+            attempt.choose(&page, &code, &login(Some(value))).await
+        };
+        match end {
+            Next::SignedIn => assert_ne!(value, "/in?ticket=spent"),
+            Next::Owner(why) => assert_eq!(value, "/in?ticket=spent", "{why}"),
+            _ => panic!("{value} asked for something more"),
+        }
+        let opened = asked.lock().unwrap().iter().filter(|p| *p == value).count();
+        assert_eq!(opened, usize::from(link), "{value}");
+        attempt.end().await.unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MECHA_TEST_CHROME"]
+async fn an_emailed_sign_in_in_a_bare_chrome() {
+    use super::view::Place;
+    let kept: Mutex<Vec<(tempfile::TempDir, tokio::process::Child)>> = Mutex::default();
+    an_emailed_sign_in(|_, start| {
+        let kept = &kept;
+        async move {
+            let profile = tempfile::tempdir().unwrap();
+            let (cdp, child) = bare(profile.path());
+            kept.lock().unwrap().push((profile, child));
+            View::over(cdp, Place::served(&start, "me@example.org"))
+                .await
+                .unwrap()
+        }
+    })
+    .await;
+}

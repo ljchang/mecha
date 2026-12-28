@@ -99,8 +99,8 @@ pub(crate) struct Attempt {
     steps: usize,
     password_given: bool,
     code_given: bool,
-    link: bool,
-    emailed: bool,
+    pub(crate) link: bool,
+    pub(crate) emailed: bool,
 }
 
 impl Attempt {
@@ -211,6 +211,14 @@ impl Attempt {
             "its sign-in did not go on from there"
         })
         .await
+    }
+
+    pub(crate) async fn open_mail(&mut self, link: &str) -> Next {
+        self.emailed = true;
+        if self.view.open_link(link).await.is_err() {
+            return Next::Owner("the emailed link did not open".into());
+        }
+        self.after_mail().await
     }
 
     // After mail only the account check is read. Even a redirect can
@@ -660,13 +668,7 @@ impl Service {
                 attempt.emailed = true;
                 attempt.choose(&held.reading, &form, &login).await
             }
-            Wants::Link { .. } => {
-                attempt.emailed = true;
-                if attempt.view.open_link(text).await.is_err() {
-                    return Next::Owner("the emailed link did not open".into());
-                }
-                attempt.after_mail().await
-            }
+            Wants::Link { .. } => attempt.open_mail(text).await,
         }
     }
 
