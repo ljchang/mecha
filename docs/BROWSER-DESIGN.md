@@ -17,9 +17,10 @@ a private conversation and from an already armed one separately.
 `web/src/lib/BrowserView.svelte`): the live view and the step record, §7.
 `[features] browser` remains off by default.
 **Not built** — the `download` action, whose cap check in §10 is held
-with it and measured before the action ships. Steps 4 and 5, signed-in
-sites and held writes, were built 2026-12-27 and 12-28; `HANDOFF.md` has
-what is open.
+with it and measured before the action ships, and step 6, a browse-only
+schedule carrying its last answer (`carry_last_answer` and `browse` are
+still exclusive on one schedule). Steps 4 and 5, signed-in sites and held
+writes, were built 2026-12-27 and 12-28; `HANDOFF.md` has what is open.
 
 The owner's words (2026-12-14): "I want to allow general browsing I think.
 It will make the system more flexible and resilient to different ways to

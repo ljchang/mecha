@@ -866,7 +866,8 @@ Open work, in the order it has to happen:
   `emailed::wait` drops the mail server instead of closing it; no test
   covers a save that fails between enrolling a site and removing its unused
   password.
-- **Not built:** `download` in the open browser, a screenshot on a held
+- **Not built:** `download` in the open browser, a browse-only schedule
+  carrying its last answer (`BROWSER-DESIGN.md` §10, step 6), a screenshot on a held
   request's card, unattended writes waiting in Needs you, and a weekly count
   of holds.
 
