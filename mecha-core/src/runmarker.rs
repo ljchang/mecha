@@ -177,7 +177,9 @@ impl RunMarkers {
         checking: bool,
     ) -> Result<()> {
         crate::create_private_dir(&self.dir)?;
-        let _lock = self.lock()?;
+        // The lock only guards the display line. A filesystem without locks
+        // loses that line, never the run.
+        let _lock = self.lock().ok();
         // **A run starts uncancelled, whatever was left lying around.**
         // `clear` removes both files, but a cancel written in the window
         // between `request_cancel`'s liveness check and the previous run's
@@ -258,7 +260,8 @@ impl RunMarkers {
     }
 
     fn set_live(&self, name: &str, session: &str, live: Option<Live>) -> Result<()> {
-        self.update(name, |m| {
+        let _lock = self.lock()?;
+        self.rewrite(name, |m| {
             if m.session.as_deref() == Some(session) {
                 m.live = live;
             }
@@ -266,7 +269,11 @@ impl RunMarkers {
     }
 
     fn update(&self, name: &str, change: impl FnOnce(&mut RunMarker)) -> Result<()> {
-        let _lock = self.lock()?;
+        let _lock = self.lock().ok();
+        self.rewrite(name, change)
+    }
+
+    fn rewrite(&self, name: &str, change: impl FnOnce(&mut RunMarker)) -> Result<()> {
         let path = self.marker_path(name);
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("reading the run marker {}", path.display()))?;
@@ -296,7 +303,7 @@ impl RunMarkers {
 
     /// Clear the marker and any unclaimed cancel request.
     pub fn clear(&self, name: &str) {
-        let Ok(_lock) = self.lock() else { return };
+        let _lock = self.lock().ok();
         if self.peek(name).is_some_and(|m| m.pid != std::process::id()) {
             return;
         }
