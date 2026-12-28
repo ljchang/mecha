@@ -114,6 +114,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Agent memory can be backed up every night.** `mecha memory-session
+  backup-home` copies the store with its key, checks that the copy opens and
+  keeps the newest seven; `restore-home` puts one back. Install
+  `scripts/mecha-memory-backup.timer` to run it nightly. `mecha doctor` says
+  when the newest is missing or old.
 - Board tasks with recall and work notes enabled receive earlier notes
   for the task even when embeddings are down. Fresh tasks of every shape
   search by name. The first outside read can bring in quarantined notes.

@@ -364,6 +364,21 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
              `mecha memory-session forget-session {id}`."
         ));
     }
+    // Its nightly copies are whole and sealed: nothing is taken out of one,
+    // so they are said, with when the last of them goes.
+    match crate::memory_home::backups(&roots.home) {
+        Ok(kept) if kept.is_empty() => {}
+        Ok(kept) => report.residue.push(format!(
+            "{} nightly backup(s) of agent memory ({}) may still hold what it kept of this \
+             session; each is deleted once {} newer ones exist",
+            kept.len(),
+            crate::memory_home::backups_dir(&roots.home).display(),
+            crate::memory_home::BACKUPS_KEPT,
+        )),
+        Err(e) => report
+            .errors
+            .push(format!("agent memory's backups could not be listed: {e}")),
+    }
     // The episode file a home without the store keeps instead.
     report.attempt(
         "episodes",

@@ -331,6 +331,20 @@ pub(super) fn credentials(
         storage,
     ))
 }
+/// The instance an authority directory names, when it is `r`'s: for a copy,
+/// whose identity names the store it was copied from.
+pub(super) fn validate_identity(authority: &Path, r: &SessionMemoryRequest) -> Result<String> {
+    private(authority, true)?;
+    let path = authority.join("identity");
+    private(&path, false)?;
+    let i: Identity = serde_json::from_slice(&read(&path, 65536)?)?;
+    ensure!(
+        i.request == *r,
+        "the store belongs to another mecha home ({})",
+        i.request.db.display()
+    );
+    Ok(i.instance)
+}
 impl Authority {
     pub fn validate(&self) -> Result<()> {
         validate_request(&self.request)?;

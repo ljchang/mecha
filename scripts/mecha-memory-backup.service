@@ -1,0 +1,21 @@
+# Copy agent memory (~/.mecha/memory: database, key and authority together) into
+# ~/.mecha/memory-backups, and keep the newest seven. Installed as a user unit:
+#   cp scripts/mecha-memory-backup.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now mecha-memory-backup.timer
+# Needs a build with `--features memory-prototype`. No model runs here, so it is
+# not a line of ruminate.sh: that script skips the night when the model server
+# is down. A copy that fails fails the unit, and `mecha doctor` says when the
+# newest is over a day and a half old.
+[Unit]
+Description=mecha memory backup (a checked copy of agent memory)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h
+Environment=PATH=%h/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=%h/.cargo/bin/mecha memory-session backup-home
+# Type=oneshot has no start timeout by default, and a run that never ends would
+# hold its timer.
+TimeoutStartSec=600s
+Nice=10

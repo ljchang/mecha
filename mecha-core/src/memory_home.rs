@@ -5,6 +5,7 @@
 //! memory/store/agent.memory-prototype.sqlite   the encrypted database
 //! memory/key/agent.key                         its key, in a directory of its own
 //! memory/authority/                            the store's identity and per-run seals
+//! memory-backups/<time>/                       nightly copies of all three
 //! ```
 //!
 //! The key is beside the store rather than inside it because the key policy
@@ -22,6 +23,7 @@
 //! say what a build without the store would need; opening one is the cargo
 //! feature `memory-prototype`'s ([`BUILT`]).
 
+use chrono::{DateTime, NaiveDateTime, Utc};
 use std::path::{Path, PathBuf};
 
 /// Whether this binary can open a memory store at all: the cargo feature
@@ -53,6 +55,65 @@ pub fn key_file(home: &Path) -> PathBuf {
 /// The authority directory: the store's identity, and what each run sealed.
 pub fn authority(home: &Path) -> PathBuf {
     dir(home).join("authority")
+}
+
+/// How many nightly copies of the store are kept. What the owner forgets
+/// stays in the older ones until this many more have been made.
+pub const BACKUPS_KEPT: usize = 7;
+
+/// The file that names what a backup holds.
+pub(crate) const BACKUP_LIST: &str = "backup.json";
+
+/// The command that copies the store, as every surface prints it.
+pub const BACKUP_COMMAND: &str = "mecha memory-session backup-home";
+
+const BACKUP_NAME: &str = "%Y%m%dT%H%M%SZ";
+
+/// `<home>/memory-backups`: beside the store and never in it, so moving a
+/// damaged `memory/` aside leaves them where they are.
+pub fn backups_dir(home: &Path) -> PathBuf {
+    home.join("memory-backups")
+}
+
+/// A copy of the store, named for when it was made.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Backup {
+    pub name: String,
+    pub at: DateTime<Utc>,
+}
+
+pub fn backup_name(at: DateTime<Utc>) -> String {
+    at.format(BACKUP_NAME).to_string()
+}
+
+/// The backups there are, oldest first. Anything else in the directory is
+/// not one: this list is also what may be deleted. In every build, so the
+/// doctor can say how old the newest is.
+pub fn backups(home: &Path) -> std::io::Result<Vec<Backup>> {
+    let dir = match std::fs::read_dir(backups_dir(home)) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut out = Vec::new();
+    for found in dir {
+        let found = found?;
+        let Ok(name) = found.file_name().into_string() else {
+            continue;
+        };
+        let Ok(at) = NaiveDateTime::parse_from_str(&name, BACKUP_NAME) else {
+            continue;
+        };
+        let at = at.and_utc();
+        if backup_name(at) == name
+            && found.file_type()?.is_dir()
+            && entry(&found.path().join(BACKUP_LIST))? == Some(true)
+        {
+            out.push(Backup { name, at });
+        }
+    }
+    out.sort_by_key(|b| b.at);
+    Ok(out)
 }
 
 /// What `home` holds of a memory store, from one read of its three paths.
@@ -122,7 +183,7 @@ pub fn initialized(home: &Path) -> bool {
 /// What a row says to do about a [`Store::Partial`] store.
 pub const REPAIR: &str =
     "restore the missing file under the mecha home's memory/, or move memory/ aside and run \
-     `mecha memory-session init`";
+     `mecha memory-session restore-home` for a backup or `mecha memory-session init` to start empty";
 
 /// What a row says to do about a [`Store::Unreadable`] store.
 pub const READABLE: &str =

@@ -2,6 +2,7 @@
 //! This host API never executes an action or a provider; retry only admits a seal.
 mod appraisal;
 mod authority;
+pub mod backup;
 pub mod chat;
 mod inline_notes;
 pub mod learning;

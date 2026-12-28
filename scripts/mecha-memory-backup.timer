@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up agent memory nightly
+
+[Timer]
+# After mecha-ruminate's nightly writing, which starts at 03:30 in the same zone.
+# Named, because the machine runs UTC.
+OnCalendar=*-*-* 06:00 America/New_York
+# A night the machine was off is copied when it next starts.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
