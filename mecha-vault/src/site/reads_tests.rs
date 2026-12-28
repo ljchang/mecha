@@ -48,6 +48,7 @@ const SOCKETS: [&str; 5] = [
 pub(super) struct Writer {
     pub(super) at: SocketAddr,
     came: Arc<Mutex<BTreeSet<String>>>,
+    posts: Arc<Mutex<Vec<String>>>,
 }
 
 impl Writer {
@@ -58,9 +59,12 @@ impl Writer {
         let at = listener.local_addr().unwrap();
         let came: Arc<Mutex<BTreeSet<String>>> = Arc::default();
         let log = came.clone();
+        let posts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let received = posts.clone();
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let log = log.clone();
+                let received = received.clone();
                 tokio::spawn(async move {
                     let mut head = vec![0; 8192];
                     let n = stream.read(&mut head).await.unwrap_or(0);
@@ -71,6 +75,13 @@ impl Writer {
                     let (path, name) = path.split_once('?').unwrap_or((path, ""));
                     if method == "POST" || path == "/ws" || path == "/said" {
                         log.lock().unwrap().insert(name.to_string());
+                    }
+                    if method == "POST" {
+                        received.lock().unwrap().push(path.into());
+                        if path == "/move" {
+                            let _=stream.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                            return;
+                        }
                     }
                     let (kind, body) = page(path, at.port());
                     // Kept by the browser, all but what says it was asked:
@@ -92,7 +103,7 @@ impl Writer {
                 });
             }
         });
-        Writer { at, came }
+        Writer { at, came, posts }
     }
 
     pub(super) fn home(&self) -> String {
@@ -142,6 +153,16 @@ fetch('/said?home-ran');
                 page_ws = ws("bank", "page-ws"),
             ),
         ),
+        "/writes"=>("text/html",r#"
+<button onclick="fetch('/once',{method:'POST',body:'one'}).then(()=>document.title='Done')">Once</button>
+<button onclick="fetch('/move',{method:'POST',body:'two'})">Move</button>
+<button onclick="fetch('/end',{method:'POST',body:'three'})">End</button>
+<script>
+navigator.sendBeacon('/background','beacon');
+for (const name of ['read','miss']) {
+  fetch('/list',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name,n:2})});
+}
+</script>"#.into()),
         "/shop" => (
             "text/html",
             format!(
@@ -342,8 +363,7 @@ async fn a_site_is_gone_through_in_a_bare_chrome() {
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let refused = view.refused().unwrap();
-    assert!(refused.iter().any(|r| r.path == "/w/save"), "{refused:?}");
+    assert_eq!(view.reads.as_ref().unwrap().rows().0[0].path, "/w/save");
 
     // Off the site by a link, and by an address: the page there was stays.
     let home = view.step(&Step::Read).await.unwrap();
@@ -393,4 +413,89 @@ async fn a_site_is_gone_through_in_a_bare_chrome() {
     let (cdp, _child) = bare(owners.path());
     let view = View::over(cdp, place(false)).await.unwrap();
     assert!(view.step(&Step::Read).await.is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MECHA_TEST_CHROME"]
+async fn a_write_and_its_307_in_a_bare_chrome() {
+    use super::{request::Write, view::Place, Step};
+    use base64::Engine;
+    use serde_json::json;
+    let site = Writer::start().await;
+    let profile = tempfile::tempdir().unwrap();
+    let (cdp, _child) = bare(profile.path());
+    let mut events = cdp.events();
+    let home = site.home().replace("/home", "/writes");
+    let mut place = Place::served(&home, "me").opened(true);
+    let allowed=Write::read(&json!({"method":"POST","url":home.replace("/writes","/list"),
+        "headers":{"Content-Type":"application/json"},"hasPostData":true,
+        "postDataEntries":[{"bytes":base64::engine::general_purpose::STANDARD.encode(br#"{"name":"read","n":1}"#)}]})).unwrap().kind().unwrap();
+    place.check = Some(Arc::new(move |_| Some(vec![allowed.clone()])));
+    let view = View::over(cdp.clone(), place).await.unwrap();
+    let reads = view.reads.as_ref().unwrap();
+    let arrivals = || site.posts.lock().unwrap().clone();
+    let click = |name: &'static str| {
+        let view = &view;
+        async move {
+            let page = view.step(&Step::Read).await.unwrap();
+            let line = page
+                .lines()
+                .find(|l| l.contains(name) && l.contains("button"))
+                .unwrap();
+            let reference = line
+                .rsplit_once('[')
+                .unwrap()
+                .1
+                .trim_end_matches(']')
+                .to_string();
+            view.step(&Step::Click { reference }).await.unwrap();
+        }
+    };
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(arrivals(), ["/list"]);
+    let (_, failed, _) = reads.rows();
+    assert!(failed.iter().any(|r| r.path == "/background"));
+    let miss = failed.iter().find(|r| r.path == "/list").unwrap();
+    assert_eq!(
+        reads.candidate(&miss.id).unwrap().write.body,
+        r#"{"name":"miss","n":2}"#
+    );
+    click("Once").await;
+    assert_eq!(arrivals(), ["/list"]);
+    let first = reads.take("w1").unwrap();
+    assert_eq!(first.write.body, "one");
+    first.settle(&cdp, true).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(arrivals(), ["/list", "/once"]);
+    assert!(view.step(&Step::Read).await.unwrap().contains("Done"));
+    click("Move").await;
+    reads.take("w2").unwrap().settle(&cdp, true).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut moved = None;
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.method != "Fetch.requestPaused" {
+                continue;
+            }
+            let p = &event.params;
+            let url = p["request"]["url"].as_str().unwrap();
+            if url.ends_with("/move") {
+                moved = Some(p["requestId"].clone());
+            }
+            if url.ends_with("/again") {
+                assert_eq!(p["request"]["method"], "POST");
+                assert!(p["redirectedRequestId"].is_string());
+                assert_eq!(p["redirectedRequestId"], moved.unwrap());
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    click("End").await;
+    assert_eq!(reads.rows().0[0].path, "/end");
+    view.end().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(arrivals(), ["/list", "/once", "/move"]);
 }

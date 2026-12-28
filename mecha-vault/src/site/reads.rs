@@ -1,5 +1,5 @@
-//! What a browser opened to *read* a signed-in site may send: a `GET` or a
-//! `HEAD`, and nothing else (docs/BROWSER-DESIGN.md §6). Which hosts it may
+//! What a browser opened to *read* a signed-in site may send: a read or
+//! what the owner signed (docs/BROWSER-DESIGN.md §6). Which hosts it may
 //! reach is the proxy's (`view::Reach::policy`), but for the page itself. A
 //! `GET` that acts is not told from one that reads, and goes.
 //! Held on the request and not on the click, from every tab, frame and
@@ -33,6 +33,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::cdp::{Cdp, Event};
+use super::request::{spellings, Allowed, Write};
+use super::Step;
+use crate::Digest;
+
+pub(super) enum Decision {
+    Ordinary,
+    Hold,
+    Stop,
+    Continue,
+}
 
 /// Lets a page fetch and open no socket.
 const NO_SOCKETS: &str = "connect-src http: https:";
@@ -50,9 +60,93 @@ pub struct Refused {
     pub path: String,
 }
 
-/// The rule for one browser, and what it has refused.
-#[derive(Debug, Default)]
+/// Only this row crosses to the driver. A failed request can never be resumed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Row {
+    pub id: String,
+    pub method: String,
+    pub host: String,
+    pub path: String,
+    pub size: usize,
+}
+
+#[derive(Clone)]
+pub(crate) struct Candidate {
+    pub id: String,
+    pub write: Write,
+    paused: Option<(String, String)>,
+}
+
+impl Candidate {
+    pub fn sendable(&self) -> bool {
+        self.paused.is_some()
+    }
+    fn row(&self) -> Row {
+        let w = &self.write;
+        Row {
+            id: self.id.clone(),
+            method: w.method.clone(),
+            host: w.host.clone(),
+            path: w.path.clone(),
+            size: w.body.len(),
+        }
+    }
+    pub fn digest(&self, site: Digest, turn: &str, question: &str) -> Digest {
+        let w = &self.write;
+        let record = (
+            "mecha-vault request v1",
+            site,
+            turn,
+            question,
+            &self.id,
+            &self.paused,
+            &w.method,
+            &w.address,
+            &w.content_type,
+            Digest::of(w.body.as_bytes()),
+        );
+        Digest::of(&serde_json::to_vec(&record).expect("request fields"))
+    }
+
+    pub async fn settle(self, cdp: &Cdp, send: bool) -> Result<()> {
+        if let Some((session, id)) = self.paused {
+            let id = Value::String(id);
+            if send {
+                go_on(cdp, Some(&session), &id).await
+            } else {
+                stop(cdp, Some(&session), &id).await
+            }
+        } else {
+            anyhow::ensure!(!send, "that request has already failed");
+            Ok(())
+        }
+    }
+}
+
+#[derive(Default)]
+struct Writes {
+    active: bool,
+    held: Vec<Candidate>,
+    failed: Vec<Candidate>,
+    w: usize,
+    r: usize,
+    incomplete: bool,
+}
+
+pub(super) struct Acting<'a>(&'a Reads);
+impl Drop for Acting<'_> {
+    fn drop(&mut self) {
+        locked(&self.0.writes).active = false;
+    }
+}
+
+pub(crate) type Check = std::sync::Arc<dyn Fn(&str) -> Option<Vec<Allowed>> + Send + Sync>;
+
+#[derive(Default)]
 pub struct Reads {
+    writes: Mutex<Writes>,
+    check: Option<Check>,
+
     refused: Mutex<BTreeSet<Refused>>,
     /// The sessions of frames that have one of their own.
     frames: Mutex<HashSet<String>>,
@@ -68,6 +162,130 @@ fn text(v: &Value) -> &str {
 }
 
 impl Reads {
+    pub(super) fn checking(check: Option<Check>) -> Self {
+        Self {
+            check,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn acting(&self, step: &Step) -> Acting<'_> {
+        locked(&self.writes).active = matches!(
+            step,
+            Step::Click { .. } | Step::Choose { .. } | Step::Type { submit: true, .. }
+        );
+        Acting(self)
+    }
+
+    pub(crate) fn rows(&self) -> (Vec<Row>, Vec<Row>, bool) {
+        let all = locked(&self.writes);
+        (
+            all.held.iter().map(Candidate::row).collect(),
+            all.failed.iter().map(Candidate::row).collect(),
+            all.incomplete,
+        )
+    }
+
+    pub(crate) fn candidate(&self, id: &str) -> Option<Candidate> {
+        let all = locked(&self.writes);
+        all.held
+            .iter()
+            .chain(&all.failed)
+            .find(|c| c.id == id)
+            .cloned()
+    }
+
+    pub(crate) fn take(&self, id: &str) -> Option<Candidate> {
+        let mut all = locked(&self.writes);
+        let at = all.held.iter().position(|c| c.id == id)?;
+        Some(all.held.remove(at))
+    }
+
+    pub(super) async fn clear(&self, cdp: &Cdp) {
+        let pending = std::mem::take(&mut locked(&self.writes).held);
+        futures::future::join_all(pending.into_iter().map(|c| c.settle(cdp, false))).await;
+    }
+
+    // Decided in event order, before spawning the task that answers Chrome.
+    // A late task must not put a request under a later click.
+    pub(super) fn decide(&self, event: &Event, may_open: bool) -> Decision {
+        let p = &event.params;
+        let request = &p["request"];
+        let method = text(&request["method"]);
+        if p["responseErrorReason"].is_string()
+            || p["responseStatusCode"].is_u64()
+            || matches!(method, "GET" | "HEAD")
+        {
+            return Decision::Ordinary;
+        }
+        let address = text(&request["url"]);
+        let write = Write::read(request);
+        let mut inspect = spellings(address);
+        inspect.push('\n');
+        inspect.push_str(method);
+        if let Some(w) = &write {
+            inspect.push('\n');
+            inspect.push_str(&spellings(&w.body));
+            inspect.push('\n');
+            inspect.push_str(&w.content_type);
+        }
+        let allowed = match &self.check {
+            Some(check) => match check(&inspect) {
+                None => {
+                    *locked(&self.broken) =
+                        Some("the request could show the stored password, so it is not read");
+                    return Decision::Stop;
+                }
+                Some(kinds) => kinds,
+            },
+            None => Vec::new(),
+        };
+        let Some(write) = write else {
+            locked(&self.writes).incomplete = true;
+            return Decision::Stop;
+        };
+        if !may_open {
+            self.refuse(method, address);
+            return Decision::Stop;
+        }
+        let kind = write.kind().ok();
+        if self.whole().is_err() {
+            return Decision::Stop;
+        }
+        if kind.as_ref().is_some_and(|k| allowed.contains(k)) {
+            return Decision::Continue;
+        }
+        let mut all = locked(&self.writes);
+        if all.active && all.held.len() < 5 {
+            if let (Some(session), Some(id)) = (&event.session, p["requestId"].as_str()) {
+                all.w += 1;
+                let id_for_driver = format!("w{}", all.w);
+                all.held.push(Candidate {
+                    id: id_for_driver,
+                    write,
+                    paused: Some((session.clone(), id.into())),
+                });
+                return Decision::Hold;
+            }
+        }
+        self.refuse(method, address);
+        all.failed.retain(|old| match &kind {
+            Some(k) => old.write.kind().as_ref().ok() != Some(k),
+            None => old.write.refused_key() != write.refused_key(),
+        });
+        if all.failed.len() == 20 {
+            all.failed.remove(0);
+        }
+        all.r += 1;
+        let id = format!("r{}", all.r);
+        all.failed.push(Candidate {
+            id,
+            write,
+            paused: None,
+        });
+        Decision::Stop
+    }
+
     /// What was refused so far.
     pub fn refused(&self) -> Vec<Refused> {
         locked(&self.refused).iter().cloned().collect()
@@ -149,10 +367,17 @@ impl Reads {
         event: &Event,
         framed: bool,
         may_open: bool,
+        decision: Decision,
     ) -> Result<()> {
         let on = event.session.as_deref();
         let params = &event.params;
         let id = &params["requestId"];
+        match decision {
+            Decision::Hold => return Ok(()),
+            Decision::Stop => return stop(cdp, on, id).await,
+            Decision::Continue => return go_on(cdp, on, id).await,
+            Decision::Ordinary => {}
+        }
         if params["responseErrorReason"].is_string() {
             return go_on(cdp, on, id).await;
         }
@@ -165,12 +390,6 @@ impl Reads {
                 Ok(()) => Ok(()),
                 Err(_) => stop(cdp, on, id).await,
             };
-        }
-        let request = &params["request"];
-        let method = text(&request["method"]);
-        if !matches!(method, "GET" | "HEAD") {
-            self.refuse(method, text(&request["url"]));
-            return stop(cdp, on, id).await;
         }
         if params["resourceType"] == "Document" && !framed && !may_open {
             return stop(cdp, on, id).await;
@@ -236,4 +455,136 @@ async fn replaced(cdp: &Cdp, event: &Event, status: u64) -> Result<()> {
     )
     .await
     .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::enrolled::tests::acme;
+    use crate::site::view::{tests::Script, Place};
+
+    fn event(n: usize, address: &str) -> Event {
+        Event {
+            session: Some("S".into()),
+            method: "Fetch.requestPaused".into(),
+            params: json!({
+                "requestId":n.to_string(),"request":{"method":"POST","url":address}
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_press_can_hold_and_the_next_act_fails_every_pause() {
+        let script = Script::default();
+        let view = script.view(Place::of(&acme()).opened(true)).await.unwrap();
+        let reads = view.reads.as_ref().unwrap();
+        let own = "https://app.acme.example/save?q=hidden";
+        for step in [
+            Step::Read,
+            Step::Back,
+            Step::Open {
+                address: own.into(),
+            },
+            Step::Type {
+                reference: "e1".into(),
+                text: "t".into(),
+                submit: false,
+            },
+        ] {
+            let _act = reads.acting(&step);
+            assert!(matches!(reads.decide(&event(0, own), true), Decision::Stop));
+        }
+        assert_eq!(reads.rows().1.len(), 1);
+        for step in [
+            Step::Click {
+                reference: "e1".into(),
+            },
+            Step::Choose {
+                reference: "e2".into(),
+                option: "x".into(),
+            },
+            Step::Type {
+                reference: "e1".into(),
+                text: "x".into(),
+                submit: true,
+            },
+        ] {
+            let _act = reads.acting(&step);
+            for address in [
+                "https://img.cdn.example/save",
+                "http://app.acme.example/save",
+                "https://other.example/save",
+            ] {
+                assert!(matches!(
+                    reads.decide(&event(1, address), view.may_open(address)),
+                    Decision::Stop
+                ));
+            }
+            assert!(matches!(reads.decide(&event(2, own), true), Decision::Hold));
+        }
+        assert!(matches!(reads.decide(&event(3, own), true), Decision::Stop));
+        {
+            let _act = reads.acting(&Step::Click {
+                reference: "e1".into(),
+            });
+            for n in 4..6 {
+                assert!(matches!(reads.decide(&event(n, own), true), Decision::Hold));
+            }
+            assert!(matches!(reads.decide(&event(6, own), true), Decision::Stop));
+            let mut missing = event(7, own);
+            missing.params["request"]["hasPostData"] = true.into();
+            assert!(matches!(reads.decide(&missing, true), Decision::Stop));
+        }
+        let (held, failed, incomplete) = reads.rows();
+        assert_eq!(held.len(), 5);
+        assert_eq!(failed.len(), 1);
+        assert!(incomplete);
+        assert!(!format!("{held:?}").contains("hidden"));
+        view.step(&Step::Read).await.unwrap();
+        assert_eq!(script.was_asked("Fetch.failRequest").len(), 5);
+        assert!(reads.rows().0.is_empty());
+        for n in 1..=25 {
+            let address = format!("https://app.acme.example/{n}");
+            assert!(matches!(
+                reads.decide(&event(n, &address), true),
+                Decision::Stop
+            ));
+        }
+        assert_eq!(reads.rows().1.len(), 20);
+        assert_eq!(reads.rows().1[0].path, "/6");
+        assert_eq!(reads.rows().1.last().unwrap().path, "/25");
+    }
+
+    #[test]
+    fn redirects_start_again_and_approval_names_the_exact_pause() {
+        let own = "https://app.acme.example/save?item=1";
+        let reads = Reads::default();
+        let act = reads.acting(&Step::Click {
+            reference: "e1".into(),
+        });
+        let first = event(1, own);
+        assert!(matches!(reads.decide(&first, true), Decision::Hold));
+        let candidate = reads.take("w1").unwrap();
+        let site = acme().digest();
+        let digest = |c: &Candidate| c.digest(site, "turn", "q");
+        let signed = digest(&candidate);
+        let mut redirected = event(2, own);
+        redirected.params["redirectedRequestId"] = "1".into();
+        assert!(matches!(reads.decide(&redirected, true), Decision::Hold));
+        assert_ne!(digest(&reads.take("w2").unwrap()), signed);
+        drop(act);
+        assert!(matches!(reads.decide(&redirected, true), Decision::Stop));
+        assert_ne!(candidate.digest(site, "another", "q"), signed);
+        assert_ne!(candidate.digest(Digest::of(b"new"), "turn", "q"), signed);
+        for field in 0..4 {
+            let mut changed = candidate.clone();
+            match field {
+                0 => changed.write.address.push('2'),
+                1 => changed.write.method = "PUT".into(),
+                2 => changed.write.content_type = "text/plain".into(),
+                _ => changed.write.body.push('x'),
+            }
+            assert_ne!(digest(&changed), signed);
+        }
+    }
 }

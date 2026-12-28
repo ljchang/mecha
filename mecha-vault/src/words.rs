@@ -132,6 +132,9 @@ pub fn describe_site(site: &Site) -> String {
     for host in &site.assets {
         row("", host.to_string());
     }
+    for kind in &site.allowed {
+        row("allows", kind.words());
+    }
     row("signs in", format!("with {}/password", site.name));
     row(
         "as",

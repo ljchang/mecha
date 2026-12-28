@@ -127,7 +127,7 @@ pub struct Enrolment {
 }
 
 /// What a browser answers to a request for a signature.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signed {
     pub id: String,

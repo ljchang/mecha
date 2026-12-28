@@ -40,7 +40,7 @@ use zeroize::Zeroizing;
 const IDLE: Duration = Duration::from_secs(30);
 
 pub struct Service {
-    store: Mutex<Store>,
+    pub(crate) store: Arc<Mutex<Store>>,
     owner: u32,
     now: fn() -> u64,
     idle: Duration,
@@ -50,7 +50,7 @@ pub struct Service {
     /// The browser signed-in sites use, where the vault keeps one.
     browser: Option<Arc<Mutex<BrowserStatus>>>,
     /// The vault's own page, where it has one.
-    door: Option<Arc<crate::page::Door>>,
+    pub(crate) door: Option<Arc<crate::page::Door>>,
     /// How a vendor is reached: the system's resolver and the list of
     /// internal addresses, except in a test.
     net: Net,
@@ -98,7 +98,7 @@ impl Service {
         }
         Ok(Service {
             months: crate::month::Months::under(store.dir()),
-            store: Mutex::new(store),
+            store: Arc::new(Mutex::new(store)),
             owner,
             now: unix_now,
             idle: IDLE,
@@ -202,6 +202,9 @@ impl Service {
         match request {
             Request::SignIn { site } => self.sign_in(site).await,
             Request::SignInWith { turn, form } => self.sign_in_with(turn, form).await,
+            Request::Held { site }
+            | Request::HeldAnswer { site, .. }
+            | Request::HeldRefuse { site, .. } => self.held(site, request).await,
             Request::ReadSite { site } => self.read_site(site).await,
             Request::ReadStep { turn, step } => self.read_step(turn, step).await,
             Request::ReadEnd { turn } => self.read_end(turn).await,
@@ -231,6 +234,9 @@ impl Service {
             | Request::Sites
             | Request::ReadSite { .. }
             | Request::ReadStep { .. }
+            | Request::Held { .. }
+            | Request::HeldAnswer { .. }
+            | Request::HeldRefuse { .. }
             | Request::ReadEnd { .. }
             | Request::Saved { .. } => peer == 0 || peer == self.owner,
         }
@@ -371,6 +377,9 @@ impl Service {
                 | Request::SignInWith { .. }
                 | Request::ReadSite { .. }
                 | Request::ReadStep { .. }
+                | Request::Held { .. }
+                | Request::HeldAnswer { .. }
+                | Request::HeldRefuse { .. }
                 | Request::ReadEnd { .. },
                 _,
             ) => Response::refused(
@@ -738,6 +747,9 @@ pub(crate) async fn connection(service: Arc<Service>, mut stream: UnixStream) ->
                 | Request::SignInWith { .. }
                 | Request::ReadSite { .. }
                 | Request::ReadStep { .. }
+                | Request::Held { .. }
+                | Request::HeldAnswer { .. }
+                | Request::HeldRefuse { .. }
                 | Request::ReadEnd { .. }
         ) {
             // In a task of its own: a site closes cleanly whoever hangs up.

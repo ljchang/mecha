@@ -46,8 +46,9 @@ pub struct Place {
     opens: Opens,
     /// In a private window, of which nothing is kept.
     private: bool,
-    /// To be read and not acted on: it sends nothing but reads.
+    /// A reading sends only reads and requests the owner signed for.
     reads: bool,
+    pub(crate) check: Option<super::reads::Check>,
 }
 
 /// The hosts a look at a site came by: those a page was opened on, and
@@ -107,6 +108,7 @@ impl Visit {
             account: String::new(),
             private: true,
             reads: false,
+            check: None,
             opens: Arc::new(move |url| {
                 let host = url.host_str().filter(|_| url.scheme() == "https");
                 if let Some(host) = host {
@@ -153,6 +155,7 @@ impl Place {
             account: site.account.clone(),
             private: false,
             reads: false,
+            check: None,
             opens: Arc::new(move |url| {
                 url.scheme() == "https" && url.host_str().is_some_and(|host| own.may_open(host))
             }),
@@ -169,6 +172,7 @@ impl Place {
             account: account.to_string(),
             private: false,
             reads: false,
+            check: None,
             opens: Arc::new(move |url| url.origin() == own.origin()),
         }
     }
@@ -277,7 +281,7 @@ impl Unlisted {
 }
 
 pub struct View {
-    cdp: Arc<Cdp>,
+    pub(crate) cdp: Arc<Cdp>,
     place: Place,
     tabs: Tabs,
     guard: tokio::task::JoinHandle<()>,
@@ -286,7 +290,7 @@ pub struct View {
     signing: Mutex<super::signin::State>,
     unlisted: Unlisted,
     /// The rule of a view opened to read.
-    reads: Option<Arc<Reads>>,
+    pub(crate) reads: Option<Arc<Reads>>,
     page: tokio::sync::Mutex<super::drive::Driven>,
     /// How long a test's browser takes to close, and that it has.
     #[cfg(test)]
@@ -305,7 +309,9 @@ impl View {
     pub(crate) async fn over(cdp: Arc<Cdp>, place: Place) -> Result<View> {
         let tabs: Tabs = Arc::default();
         let events = cdp.events();
-        let reads = place.reads.then(Arc::<Reads>::default);
+        let reads = place
+            .reads
+            .then(|| Arc::new(Reads::checking(place.check.clone())));
         let guard = tokio::spawn(watch(
             cdp.clone(),
             events,
@@ -712,13 +718,16 @@ impl View {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
+        if let Some(reads) = &self.reads {
+            if let Some(browser) = &browser {
+                browser.proxy.shut();
+            }
+            let _ = tokio::time::timeout(ANSWER, reads.clear(&self.cdp)).await;
+        }
         let ended = match browser {
             Some(browser) => {
                 // Closing lets go of the service worker that was kept from
                 // running, and it writes. So the way out is shut first.
-                if self.reads.is_some() {
-                    browser.proxy.shut();
-                }
                 browser.end().await
             }
             None => Ok(()),
@@ -813,13 +822,16 @@ async fn watch(
                 // frame's: it is held to the same rule as a main page.
                 let framed = of.is_some_and(|target| !frame.is_empty() && target != frame);
                 let framed = framed || reads.as_ref().is_some_and(|r| r.is_frame(&session));
-                let may = framed || place.shows(&text(&event.params["request"]["url"]));
+                let address = text(&event.params["request"]["url"]);
+                let own = address != "about:blank" && place.shows(&address);
+                let may = framed || own || address == "about:blank";
                 let id = event.params["requestId"].clone();
                 let cdp = cdp.clone();
                 if let Some(reads) = reads.clone() {
+                    let decision = reads.decide(&event, own);
                     // A failure leaves it paused, which is stopped.
                     tokio::spawn(async move {
-                        let _ = reads.answer(&cdp, &event, framed, may).await;
+                        let _ = reads.answer(&cdp, &event, framed, own, decision).await;
                     });
                     continue;
                 }

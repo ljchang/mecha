@@ -46,7 +46,7 @@ export function stepsLabel(run) {
 /// What a running read of the owner's own site says. Its page is the vault's
 /// to show, so there is no picture of it here and nothing to take over.
 export const siteLine = (site) =>
-  `The assistant is reading ${site}, signed in as you. It can open pages, follow links and search; a link that acts as soon as it is opened would still act. Opening the site yourself on the vault’s page stops it.`;
+  `The assistant is reading ${site}, signed in as you. It can open pages, follow links and search. Writes need your passkey unless you allowed their kind. A link that acts as soon as it is opened would still act. Opening the site yourself on the vault’s page stops it.`;
 
 export function modeLine(mode) {
   if (mode === 'running') return 'The assistant is using this browser.';
@@ -75,4 +75,39 @@ export function keyAct(e) {
   if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return null;
   if (KEYS.has(e.key)) return { kind: 'key', key: e.key };
   return [...(e.key ?? '')].length === 1 ? { kind: 'text', text: e.key } : null;
+}
+
+// Quote the control from the step record. The request itself comes only
+// from the vault, including the words that describe a standing permission.
+export function lastPressed(steps) {
+  const step = steps?.findLast((s) => ['click', 'choose', 'type'].includes(s.action) && s.on);
+  return step ? JSON.stringify(step.on) : '';
+}
+
+export function heldProblem(status) {
+  if (status === 408) return 'The time ran out. Review the request again.';
+  if (status === 410 || status === 404) return 'The site was closed or the question ended.';
+  return 'The vault could not confirm this request. Check the site before trying again.';
+}
+
+export function passkeyProblem(name, host) {
+  if (name === 'NotAllowedError' || name === 'AbortError') return 'The passkey was cancelled.';
+  // The passkey belongs to the vault's host, and only a page there may use it.
+  if (name === 'SecurityError') return `Your passkey works only when mecha is open at https://${host}.`;
+  return heldProblem();
+}
+
+const encode = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+  .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+
+export function passkeyOptions({ challenge, host }) {
+  const text = atob(challenge.replaceAll('-', '+').replaceAll('_', '/'));
+  return { challenge: Uint8Array.from(text, (c) => c.charCodeAt(0)), rpId: host, userVerification: 'required' };
+}
+
+export function passkeyAnswer(challenge, { rawId, response }) {
+  return { challenge, signed: {
+    id: encode(rawId), client_data: encode(response.clientDataJSON),
+    authenticator_data: encode(response.authenticatorData), signature: encode(response.signature),
+  } };
 }

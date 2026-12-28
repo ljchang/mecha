@@ -114,6 +114,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Approve a request on a signed-in site from chat.** Review the account,
+  address and whole body, then use your passkey to send it once or allow
+  matching requests on that site. You can decline without a passkey.
+  Change on the vault's site card lets you remove a permission.
+
 - Board tasks with recall and work notes enabled receive earlier notes
   for the task even when embeddings are down. Fresh tasks of every shape
   search by name. The first outside read can bring in quarantined notes.

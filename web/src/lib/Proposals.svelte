@@ -262,7 +262,7 @@
           anything it would send in Drafts. Edit, pause or delete it in Tasks → Schedules.
         {:else if store === 'browses' && reading.site}
           Accepting opens {reading.site}, signed in as you, for exactly this task. It can
-          open pages, follow links and search there; anything else it would send is stopped. A
+          open pages, follow links and search there. Writes need your passkey unless you already allowed their kind. A
           link that acts as soon as it is opened, as some unsubscribe links do, would still act.
           The answer goes back to the chat that asked.
         {:else if store === 'browses'}

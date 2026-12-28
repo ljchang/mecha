@@ -2003,3 +2003,448 @@ async fn a_site_opened_for_an_asker_that_hung_up_is_closed() {
     assert!(serving.await.unwrap().is_err());
     assert!(script.closed.load(Ordering::SeqCst));
 }
+
+#[test]
+fn only_the_two_request_permissions_accept_the_web_origin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    let door = Door::at(AT).unwrap();
+    let mut key = device(b"one");
+    let shown = Digest::of(b"one");
+    let c = Challenge::of(&[0; 32], &shown);
+    let enrolled_key = enrolled(&key.enrol(&c), &door.page, &c).unwrap();
+    store
+        .enrol(Enrolled {
+            key: enrolled_key,
+            name: "one".into(),
+            at: 1,
+        })
+        .unwrap();
+    key.origin = format!("https://{}", door.page.host());
+    let answer = |offer: Value, key: &Device| {
+        let text = offer["challenge"].as_str().unwrap();
+        let challenge = door
+            .held()
+            .asked
+            .iter()
+            .find(|a| a.challenge.text() == text)
+            .unwrap()
+            .challenge;
+        Finish {
+            challenge: text.into(),
+            signed: key.sign(&challenge),
+        }
+    };
+    let handle = Handle::new("acme", Kind::Password).unwrap();
+    for act in [
+        Act::Open,
+        Act::Invite,
+        Act::Approve {
+            handle: handle.clone(),
+            shown,
+            definition: None,
+        },
+        Act::Remove { handle, shown },
+        Act::DropSite {
+            name: "acme".into(),
+            shown,
+            password: None,
+        },
+        Act::View {
+            name: "acme".into(),
+            shown,
+        },
+        Act::SignIn {
+            name: "acme".into(),
+            shown,
+            width: 390,
+            height: 600,
+        },
+        Act::Forget { id: "one".into() },
+    ] {
+        let offer = door.ask(Asking::Act(act), &shown).unwrap();
+        let a = answer(offer, &key);
+        let asked = door.answered(&a.challenge).unwrap();
+        assert!(door
+            .signed(&store, &a, &asked)
+            .unwrap_err()
+            .why
+            .contains("another page"));
+    }
+    let setup =
+        serde_json::from_value(acme_with("me@acme.example", (Value::Null, Value::Null))).unwrap();
+    let a = answer(door.ask(Asking::Setup(setup, None), &shown).unwrap(), &key);
+    assert!(door
+        .signed(&store, &a, &door.answered(&a.challenge).unwrap())
+        .is_err());
+    assert!(enrolled(&key.enrol(&c), &door.page, &c).is_err());
+    for p in [Permission::Send, Permission::Allow] {
+        let ask = || door.offer(p, shown, "q").unwrap();
+        let good = answer(ask(), &key);
+        assert_eq!(door.permission(&store, &good, shown), Ok(p));
+        assert!(door.permission(&store, &good, shown).is_err());
+        let changed = answer(ask(), &key);
+        assert!(door
+            .permission(&store, &changed, Digest::of(b"changed"))
+            .is_err());
+        let old = answer(ask(), &key);
+        door.withdraw("q");
+        assert!(door.permission(&store, &old, shown).is_err());
+        let late = answer(ask(), &key);
+        door.held().asked.last_mut().unwrap().until = Instant::now();
+        assert!(door.permission(&store, &late, shown).is_err());
+        key.origin = AT.into();
+        assert!(door
+            .permission(&store, &answer(ask(), &key), shown)
+            .is_err());
+        key.origin = format!("https://{}", door.page.host());
+    }
+}
+
+#[test]
+fn site_setup_can_remove_kinds_but_cannot_add_them() {
+    let old = r#"{"site":{"name":"acme","start":"https://app.acme.example","path":"/billing","hosts":["app.acme.example"],"assets":[],"account":"me@acme.example"},"was_site":null,"entry":{"handle":"acme/password","username":"me@acme.example","origins":["https://app.acme.example"],"uses":[],"hops":[],"carried":null},"was_entry":null}"#;
+    let setup: Setup = serde_json::from_str(old).unwrap();
+    assert_eq!(serde_json::to_string(&setup).unwrap(), old);
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+    let mut site = crate::enrolled::tests::acme();
+    for path in ["first", "second"] {
+        site.allowed.push(
+            crate::site::request::Write::read(
+                &json!({"method":"POST","url":format!("https://app.acme.example/{path}")}),
+            )
+            .unwrap()
+            .kind()
+            .unwrap(),
+        );
+    }
+    store.enrol_site(site.clone(), None).unwrap();
+    let form = acme_with("me@acme.example", (json!(site.digest()), Value::Null));
+    let mut setup: Setup = serde_json::from_value(form.clone()).unwrap();
+    setup.keep_allowed(&store).unwrap();
+    assert_eq!(setup.site.allowed, site.allowed);
+    assert!(setup.keep_allowed(&store).is_err());
+    let mut setup: Setup = serde_json::from_value(form).unwrap();
+    setup.remove_allowed.push(0);
+    setup.keep_allowed(&store).unwrap();
+    assert_eq!(setup.site.allowed, site.allowed[1..]);
+    assert!(setup.says().contains("/second"));
+}
+
+struct Reading {
+    service: Service,
+    door: Arc<Door>,
+    key: Device,
+    script: crate::site::view::tests::Script,
+    turn: String,
+    _tmp: tempfile::TempDir,
+}
+
+impl Reading {
+    async fn begin() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(&tmp.path().join("v"), Key::from_bytes(&[1; 32]).unwrap()).unwrap();
+        let site = crate::enrolled::tests::acme();
+        store.enrol_site(site, None).unwrap();
+        let entry = store
+            .add(
+                password("me@acme.example"),
+                Secret::new(CANARY.into()).unwrap(),
+                1,
+            )
+            .unwrap();
+        store
+            .approve(&entry.handle, &crate::service::listed_only(), 1)
+            .unwrap();
+        let script = crate::site::view::tests::Script::default();
+        script.signed.store(true, Ordering::SeqCst);
+        let door = Arc::new(Door::at(AT).unwrap().opening(scripted(&script)));
+        let mut key = device(b"key");
+        let c = Challenge::of(&[1; 32], &Digest::of(b"enrol"));
+        store
+            .enrol(Enrolled {
+                key: enrolled(&key.enrol(&c), &door.page, &c).unwrap(),
+                name: "key".into(),
+                at: 1,
+            })
+            .unwrap();
+        key.origin = format!("https://{}", door.page.host());
+        let service = Service::new(store, OWNER).unwrap().door(door.clone());
+        let proto::Response::Read {
+            read: crate::reading::Read::Page { turn, .. },
+        } = service.read_site("acme").await
+        else {
+            panic!()
+        };
+        Self {
+            _tmp: tmp,
+            service,
+            door,
+            key,
+            script,
+            turn,
+        }
+    }
+
+    async fn act(&self, step: crate::site::Step) -> crate::reading::Read {
+        match self.service.read_step(&self.turn, &step).await {
+            proto::Response::Read { read } => read,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn post(&self, id: &str, search: &str, body: &str) {
+        self.script.says.lock().unwrap().push(json!({
+            "method":"Fetch.requestPaused","sessionId":"S",
+            "params":{"requestId":id,"frameId":"T","request":{
+                "method":"POST","url":format!("https://app.acme.example/save?{search}"),
+                "headers":{"content-type":"application/json"},"hasPostData":true,
+                "postDataEntries":[{"bytes":STANDARD.encode(body)}]
+            }}
+        }));
+    }
+
+    async fn click(&self, id: &str, body: &str) -> crate::reading::Read {
+        self.post(id, "item=2", body);
+        self.act(crate::site::Step::Click {
+            reference: "e1".into(),
+        })
+        .await
+    }
+
+    async fn ask_for(&self, id: &str) -> Value {
+        let step = crate::site::Step::Ask { request: id.into() };
+        assert_eq!(self.act(step).await, crate::reading::Read::Waiting);
+        self.look().await
+    }
+
+    async fn look(&self) -> Value {
+        let request = proto::Request::Held {
+            site: "acme".into(),
+        };
+        assert!(!self.service.may(OWNER + 1, &request));
+        assert!(self.service.may(0, &request) && self.service.may(OWNER, &request));
+        match self.service.held("acme", &request).await {
+            proto::Response::Held { card } => card,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn sign(&self, offer: &Value) -> proto::Request {
+        let challenge = offer["challenge"].as_str().unwrap().to_string();
+        let c = self
+            .door
+            .held()
+            .asked
+            .iter()
+            .find(|a| a.challenge.text() == challenge)
+            .unwrap()
+            .challenge;
+        proto::Request::HeldAnswer {
+            site: "acme".into(),
+            answer: Finish {
+                challenge,
+                signed: self.key.sign(&c),
+            },
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_pause_one_answer_and_the_owner_never_waits_for_a_poll() {
+    use crate::reading::Read;
+    use crate::site::Step;
+    let r = Reading::begin().await;
+    let body = r#"{"what":"keep","n":3}"#;
+    let page = r.click("first", body).await;
+    assert!(
+        matches!(&page,Read::Page{held,..} if held[0].id=="w1"),
+        "{page:?}"
+    );
+    assert!(!format!("{page:?}").contains("item="));
+    let shown = r.ask_for("w1").await;
+    assert_eq!(shown["body"]["text"], body);
+    assert_eq!(shown["address"], "https://app.acme.example/save?item=2");
+    assert!(r.script.was_asked("Fetch.continueRequest").is_empty());
+    let now = tokio::time::Instant::now();
+    assert_eq!(r.act(Step::Wait).await, Read::Waiting);
+    assert_eq!(now.elapsed(), Duration::from_secs(50));
+    tokio::time::sleep(Duration::from_secs(6 * 60)).await;
+    let proof = r.sign(&r.look().await["send"]);
+    let owner = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(matches!(
+            r.service.held("acme", &proof).await,
+            proto::Response::Held { .. }
+        ));
+    };
+    let (answer, ()) = tokio::join!(r.act(Step::Wait), owner);
+    assert!(matches!(answer,Read::Decided{message} if message.contains("sent once")));
+    assert!(matches!(
+        r.service.held("acme", &proof).await,
+        proto::Response::Refused { .. }
+    ));
+    assert_eq!(
+        r.script.was_asked("Fetch.continueRequest"),
+        [json!({"requestId":"first"})]
+    );
+    r.click("second", body).await;
+    let card = r.ask_for("w2").await;
+    let proof = r.sign(&card["send"]);
+    r.act(Step::Read).await;
+    assert_eq!(
+        r.script.was_asked("Fetch.failRequest")[0]["requestId"],
+        "second"
+    );
+    r.click("third", body).await;
+    let card = r.ask_for("w3").await;
+    assert!(matches!(
+        r.service.held("acme", &proof).await,
+        proto::Response::Refused { .. }
+    ));
+    let no = proto::Request::HeldRefuse {
+        site: "acme".into(),
+        question: card["question"].as_str().unwrap().into(),
+    };
+    r.service.held("acme", &no).await;
+    assert!(
+        matches!(r.act(Step::Wait).await,Read::Decided{message} if message.contains("said no"))
+    );
+    r.click("fourth", body).await;
+    assert!(
+        matches!(r.act(Step::Ask{request:"w4".into()}).await,Read::Decided{message} if message.contains("already"))
+    );
+    r.service.read_end(&r.turn).await;
+    assert_eq!(r.script.was_asked("Fetch.failRequest").len(), 3);
+    assert_eq!(r.script.was_asked("Fetch.continueRequest").len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_request_can_only_be_allowed_and_a_near_miss_is_stopped() {
+    use crate::site::Step;
+    let r = Reading::begin().await;
+    r.post("first", "item=2", r#"{"name":"same","n":1}"#);
+    r.act(Step::Read).await;
+    let card = r.ask_for("r1").await;
+    assert!(card.get("send").is_none());
+    assert!(card["kind"].is_string());
+    let yes = r.sign(&card["allow"]);
+    assert!(matches!(
+        r.service.held("acme", &yes).await,
+        proto::Response::Held { .. }
+    ));
+    assert!(r.script.was_asked("Fetch.continueRequest").is_empty());
+    r.post("match", "item=4", r#"{"name":"same","n":2}"#);
+    r.post("miss", "item=4", r#"{"name":"different","n":2}"#);
+    r.act(Step::Read).await;
+    assert_eq!(
+        r.script.was_asked("Fetch.continueRequest"),
+        [json!({"requestId":"match"})]
+    );
+    assert_eq!(r.script.was_asked("Fetch.failRequest").len(), 2);
+    r.service.read_end(&r.turn).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_more_than_five_questions_and_a_live_view_ends_the_wait() {
+    use crate::reading::Read;
+    use crate::site::Step;
+    let r = Reading::begin().await;
+    for n in 1..=5 {
+        r.click(&n.to_string(), "{}").await;
+        r.ask_for(&format!("w{n}")).await;
+        r.act(Step::Read).await;
+    }
+    r.click("last", "{}").await;
+    assert!(
+        matches!(r.act(Step::Ask{request:"w6".into()}).await,Read::Decided{message} if message.contains("five"))
+    );
+    r.service.read_end(&r.turn).await;
+    let r = Reading::begin().await;
+    r.click("first", "{}").await;
+    r.ask_for("w1").await;
+    let (answer, ()) = tokio::join!(r.act(Step::Wait), r.service.signings.give_way("acme"));
+    assert!(matches!(answer, Read::Over { .. }));
+    assert!(r.script.closed.load(Ordering::SeqCst));
+    assert!(r.door.held().asked.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn neither_a_body_nor_a_search_can_show_the_password() {
+    use crate::site::Step;
+    for (search, body) in [
+        ("n=3", json!(CANARY).to_string()),
+        ("n=3", json!(CANARY).to_string().replace('c', r"\u0063")),
+        ("q=%63anary-7d21c0de55aa", "{}".into()),
+        ("bad=%ff&q=%63anary-7d21c0de55aa", "{}".into()),
+        ("n=4", r#"{"q":"%63anary-7d21c0de55aa"}"#.into()),
+    ] {
+        let r = Reading::begin().await;
+        r.post("secret", search, &body);
+        let page = r
+            .act(Step::Click {
+                reference: "e1".into(),
+            })
+            .await;
+        assert!(matches!(page, crate::reading::Read::Over { .. }));
+        assert!(!format!("{page:?}").contains(CANARY));
+        assert!(r.script.was_asked("Fetch.continueRequest").is_empty());
+        assert_eq!(r.script.was_asked("Fetch.failRequest").len(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_question_expires_and_cannot_outlive_the_reading() {
+    use crate::reading::Read;
+    use crate::site::Step;
+    let r = Reading::begin().await;
+    r.click("first", "{}").await;
+    r.ask_for("w1").await;
+    tokio::time::sleep(Duration::from_secs(901)).await;
+    assert!(
+        matches!(r.act(Step::Wait).await,Read::Decided{message} if message.contains("time ran out"))
+    );
+    assert_eq!(r.script.was_asked("Fetch.failRequest").len(), 1);
+    r.click("second", "{}").await;
+    r.ask_for("w2").await;
+    tokio::time::sleep(Duration::from_secs(901)).await;
+    assert!(r.script.closed.load(Ordering::SeqCst));
+    assert!(r.script.was_asked("Fetch.continueRequest").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kind_sends_the_pause_only_on_the_site_that_was_shown() {
+    let r = Reading::begin().await;
+    r.click("first", r#"{"n":1}"#).await;
+    let card = r.ask_for("w1").await;
+    let allow = r.sign(&card["allow"]);
+    assert!(matches!(
+        r.service.held("acme", &allow).await,
+        proto::Response::Held { .. }
+    ));
+    r.click("same", r#"{"n":2}"#).await;
+    r.click("other", r#"{"x":1}"#).await;
+    let card = r.ask_for("w2").await;
+    let allow = r.sign(&card["allow"]);
+    r.service.with_store(|store, _, _| {
+        let mut site = store.sites().unwrap().pop().unwrap();
+        assert_eq!(site.allowed.len(), 1);
+        let shown = site.digest();
+        site.allowed.clear();
+        store.enrol_site(site, Some(&shown)).unwrap();
+    });
+    assert!(matches!(
+        r.service.held("acme", &allow).await,
+        proto::Response::Refused { .. }
+    ));
+    r.service.read_end(&r.turn).await;
+    assert_eq!(
+        r.script.was_asked("Fetch.continueRequest"),
+        [json!({"requestId":"first"}), json!({"requestId":"same"})]
+    );
+    assert_eq!(
+        r.script.was_asked("Fetch.failRequest")[0]["requestId"],
+        "other"
+    );
+}
