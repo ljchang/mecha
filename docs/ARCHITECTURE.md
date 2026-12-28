@@ -4656,9 +4656,9 @@ file as a part mecha's saving code takes (a `resource` with a `blob`
 and mecha's file-name key), under `<vendor>-<month>-<id>.pdf`, every
 part of it checked; a vendor that failed is a line, and only a refusal
 of the whole call (no need list, a vault that cannot be reached) is an
-error result, with the vault's closed word in it. **Five methods are
+error result, with the vault's closed word in it. **These methods are
 mecha's own code's and are not tools** (`mecha/vault/need`, `saved`,
-`vendors`, `sign-in`, `sign-in/with`): a model reaches a server only through the tools it lists,
+`vendors`, `sign-in`, `sign-in/with`, `sign-in/emailed`): a model reaches a server only through the tools it lists,
 and these are not listed. Each file part carries, beside its name, the
 object to hand back to `saved` once the file is written. `vendors`
 answers the vendors whose definition is the one their entry is approved
@@ -4855,7 +4855,7 @@ the vault then runs from boot.
   signature opens the listing for ten minutes; its token is a header, kept
   in the page's memory, and changes nothing that is there. No answer sets a
   cookie, since a cookie is the host's whatever the port.
-- **A site and its password are one form and one signature** (`Setup`,
+- **A site and its password, if any, are one form and one signature** (`Setup`,
   `set_up`; the owner, 2026-12-23: "I definitely want them combined"). The
   value is the whole body of its request, never inside JSON, and waits in
   memory until the signature comes, or is dropped with its question
@@ -4864,6 +4864,10 @@ the vault then runs from boot.
   typed the stored one is sealed again to the entry as it now reads
   (`Store::settle`), so a wrong address is mended without the value.
   The password goes only to an origin on the site's own `hosts`.
+  With no password entry the signed site names the login and must state
+  what the site emails. Removing a password checks its old binding too.
+  Omit both new fields on old sites. The vault verifies the mark on the
+  whole list from its serialized bytes, so a new null would lose every site.
 - **What the form is filled in with is found by looking** (`site/find.rs`):
   the vault opens the address in a private window of a profile no site has
   (`Visit::looking`), which holds nothing and has nothing typed into it.
@@ -4982,7 +4986,16 @@ not break. The live view, a sign-in, a reading and the look for a new site open 
   A start page with nothing to fill in may be pressed on, to follow its link
   to the sign-in, and only before a password or a code is typed: after that
   the page may be the owner's account.
-- **mecha's half is `mecha-core/src/site_signin.rs`**, by two of the relay's
+- **Only a press opens the mail window** (`signing.rs`). The clock is
+  taken just before the click or Enter. A code field with no stored seed or
+  a page asking the owner to check mail for a link can then ask once, with
+  a fresh turn. The vault checks the signed rule again. The value follows
+  the socket frame as a secret. Only the account check follows it in the
+  browser, since even a redirect can repeat a ticket. On failure close the
+  browser before forgetting its profile or it can write the session back.
+  Three attempts per site per hour and spent values are remembered in
+  memory for an hour, like the password rest. Restarting loses these limits.
+- **mecha's half is `mecha-core/src/site_signin.rs`**, by three of the relay's
   methods that are no tools. A quarantined pass sees the labels as quoted
   data and answers four numbers, each a place in the list it was shown. A
   number not on the page, one field given two jobs, or a password aimed at a
@@ -5741,6 +5754,17 @@ anywhere else goes through it and is refused when armed.
 
 ## The browser
 
+**Signing in by email stays inside the opening of a site**
+(`site_signin/emailed.rs`). The pass learns only whether to choose
+passwordless sign-in. The operator's enabled global mail server alone may
+answer. A project could otherwise supply its own verdict and link. Count
+even untrusted and misaddressed arrivals before matching, then confirm the
+same single message five seconds later. The 100 seconds start at the
+vault's press and include the pass and the second poll. Stop drops the
+wait with the opening. The vault's 180 seconds for a choice outlast it.
+Both sides compile the same segment and code checks. The browser driver
+opens a fresh view after the account check.
+
 `browse` (`tool/browse.rs`) is a driver run with one tool, `browser`, over
 real Chrome (`browser/`). The design and its rulings are
 `docs/BROWSER-DESIGN.md`; this section is what a change must not break.
@@ -5896,6 +5920,15 @@ text. `forget` removes a session's proposals and answers.
   owner's hand.
 
 ## mecha-mail
+
+**Sign-in mail is a harness method only** (`mecha/mail/sign-in`).
+`signin.rs` requires the account's own address. A failed page or an
+oversized answer fails the lookup because the missing part might be a
+second answer. Gmail's full message supplies the ordered authentication
+results and internal arrival time. `authenticated.rs` counts the pinned
+provider's claims before parsing the first. Graph gives no evidence that
+its header collection is whole. One visible claim there cannot exclude a
+second one, so Outlook always needs the owner.
 
 `mecha-mail/` is a **library plus four thin MCP binaries**, and it is how
 personal context gets in: an assistant that cannot see your mail or your

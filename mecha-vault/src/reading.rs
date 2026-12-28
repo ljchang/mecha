@@ -238,7 +238,6 @@ impl Service {
             const UNREADABLE: &str = "the vault's store could not be read";
             const CHANGED: &str = "the site was changed or removed on the vault's page";
             let store = store.lock().map_err(|_| UNREADABLE)?;
-            let password = original.signs_in_with().map_err(|_| UNREADABLE)?;
             let sites = store.sites().map_err(|_| UNREADABLE)?;
             let mut current = sites
                 .into_iter()
@@ -249,7 +248,10 @@ impl Service {
                 return Err(CHANGED);
             }
             // Removed with its site, it is a change; gone alone, it is unknown.
-            if store.shown_in(&password, text).map_err(|_| UNREADABLE)? {
+            if store
+                .shows_password(&original, text)
+                .map_err(|_| UNREADABLE)?
+            {
                 return Err("the request could show the stored password, so it is not read");
             }
             Ok(kinds)
@@ -280,8 +282,7 @@ impl Service {
             Ok(None) => {
                 readings.end_in_time(open.turn.clone());
                 // What is left of the one wait the asker has.
-                self.go_on(one, name, open, &Step::Read, stop, began + WORK)
-                    .await
+                self.go_on(one, open, &Step::Read, stop, began + WORK).await
             }
             Ok(Some(_)) => {
                 readings.close(open).await;
@@ -318,11 +319,11 @@ impl Service {
             open.question.take();
         }
         let now = readings.now().clone();
-        let (Some(open), Some((name, stop))) = (one.take_if(|o| o.turn == turn), now) else {
+        let (Some(open), Some((_, stop))) = (one.take_if(|o| o.turn == turn), now) else {
             return over(ENDED);
         };
         let until = Instant::now() + WORK;
-        self.go_on(&mut one, &name, open, step, &stop, until).await
+        self.go_on(&mut one, open, step, &stop, until).await
     }
 
     pub(crate) async fn read_end(&self, turn: &str) -> Response {
@@ -338,7 +339,6 @@ impl Service {
     async fn go_on(
         &self,
         slot: &mut Option<Open>,
-        name: &str,
         mut open: Open,
         step: &Step,
         stop: &CancellationToken,
@@ -372,7 +372,8 @@ impl Service {
                     all.push_str(part);
                 }
             }
-            match self.shows_the_password(name, &all) {
+            let shown = self.with_store(|store, _, _| store.shows_password(&open.site, &all));
+            match shown {
                 Ok(false) => Ok((page, refused)),
                 Ok(true) => Err("its page shows the stored password, so it is not read".into()),
                 Err(why) => Err(format!("the page could not be checked: {why}")),
@@ -399,13 +400,6 @@ impl Service {
                 over(why)
             }
         }
-    }
-
-    fn shows_the_password(&self, name: &str, page: &str) -> Result<bool, String> {
-        let handle = crate::entry::Handle::new(name, crate::entry::Kind::Password);
-        let handle = handle.map_err(|e| e.to_string())?;
-        self.with_store(|store, _, _| store.shown_in(&handle, page))
-            .map_err(|e| e.to_string())
     }
 }
 

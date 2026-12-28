@@ -139,9 +139,10 @@ impl Act {
 struct Setup {
     site: Site,
     was_site: Option<Digest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    entry: Option<NewEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     remove_allowed: Vec<usize>,
-    entry: NewEntry,
     was_entry: Option<Digest>,
 }
 
@@ -174,21 +175,38 @@ impl Setup {
     /// What can be said to be wrong before a passkey is asked for.
     fn check(&self, definitions: &Definitions, typed: bool) -> Result<(), Refused> {
         let bad = |why: String| Err(Refused::new(400, why));
-        if let Err(why) = self.site.check().and_then(|()| self.entry.check()) {
+        self.site
+            .check()
+            .map_err(|e| Refused::new(400, e.to_string()))?;
+        let Some(entry) = &self.entry else {
+            if typed || self.site.login.is_none() {
+                return bad("give a password or set up sign-in by email".into());
+            }
+            return Ok(());
+        };
+        if self.site.login.is_some() {
+            return bad("a password entry already names the login".into());
+        }
+        if self.site.emailed.is_some()
+            && !crate::enrolled::address(entry.username.as_deref().unwrap_or(&self.site.account))
+        {
+            return bad("the login must be an email address".into());
+        }
+        if let Err(why) = entry.check() {
             return bad(why.to_string());
         }
         let handle = self.site.signs_in_with();
-        if handle.is_err() || handle.ok().as_ref() != Some(&self.entry.handle) {
+        if handle.is_err() || handle.ok().as_ref() != Some(&entry.handle) {
             return bad("that password is not this site's".into());
         }
         let opens = |o: &crate::entry::Origin| self.site.may_open(o.host());
-        if let Some(origin) = self.entry.origins.iter().find(|o| !opens(o)) {
+        if let Some(origin) = entry.origins.iter().find(|o| !opens(o)) {
             return bad(format!("{origin} is not one of the site's own addresses"));
         }
         if !typed && self.was_entry.is_none() {
             return bad("type the password".into());
         }
-        match definitions.of(&self.entry.handle) {
+        match definitions.of(&entry.handle) {
             Ok(None) => Ok(()),
             Ok(Some(_)) => bad("a vendor's definition has that name; choose another".into()),
             Err(unreadable) => bad(unreadable.to_string()),
@@ -197,12 +215,18 @@ impl Setup {
 
     fn says(&self) -> String {
         let mut says = words::describe_site(&self.site);
+        let Some(entry) = &self.entry else {
+            if self.was_entry.is_some() {
+                says += "  The stored password will be removed.\n";
+            }
+            return says;
+        };
         // What is typed as the login, which is not always what the site
         // then shows. Quoted, so that it draws no row of its own.
-        if let Some(login) = &self.entry.username {
+        if let Some(login) = &entry.username {
             says += &format!("  {:<12}{login:?}\n", "login");
         }
-        for origin in &self.entry.origins {
+        for origin in &entry.origins {
             says += &format!("  {:<12}{origin}, and nowhere else\n", "types it at");
         }
         says
@@ -279,7 +303,7 @@ pub struct Door {
     live: live::Lives,
     opener: Option<live::Opener>,
     windows: Option<live::Windows>,
-    forgetter: Option<live::Forgetter>,
+    pub(crate) forgetter: Option<live::Forgetter>,
     /// Whether it has its port, so that no one is sent to a page that is
     /// not there.
     listening: std::sync::atomic::AtomicBool,
@@ -787,10 +811,28 @@ fn set_up(
         let why = format!("the site {name} is not as it was shown; look at it again");
         return Err(Refused::new(409, why));
     }
-    let entry = store.settle(setup.entry, secret, setup.was_entry.as_ref(), now)?;
-    let approved = crate::service::approved_for(definitions, &entry.handle)?;
-    store.approve(&entry.handle, &approved, now)?;
+    let mut unused = None;
+    if let Some(entry) = setup.entry {
+        let entry = store.settle(entry, secret, setup.was_entry.as_ref(), now)?;
+        let approved = crate::service::approved_for(definitions, &entry.handle)?;
+        store.approve(&entry.handle, &approved, now)?;
+    } else {
+        let handle = setup.site.signs_in_with().map_err(Refusal::from)?;
+        let there = match store.get(&handle) {
+            Ok(listed) => Some(listed.entry.binding()),
+            Err(Refusal::NoSuchEntry(_)) => None,
+            Err(e) => return Err(e.into()),
+        };
+        if there != setup.was_entry {
+            return Err(Refused::new(409, "the stored password has changed"));
+        }
+        unused = there.map(|_| handle);
+    }
     store.enrol_site(setup.site, setup.was_site.as_ref())?;
+    // Last: a password left behind is not used, and one lost is lost for good.
+    if let Some(handle) = unused {
+        store.remove(&handle)?;
+    }
     Ok(json!({ "done": "set up" }))
 }
 

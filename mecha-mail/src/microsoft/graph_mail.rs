@@ -1054,6 +1054,44 @@ impl OutlookProvider {
         Ok(parse_outlook_message(&self.get_json(&url).await?))
     }
 
+    pub(crate) async fn sign_in(
+        &self,
+        q: &crate::signin::Query,
+    ) -> Result<Vec<crate::signin::Message>, MailError> {
+        use crate::signin::{incomplete, MAX};
+        let since = chrono::DateTime::from_timestamp(q.since, 0)
+            .ok_or_else(incomplete)?
+            .to_rfc3339();
+        let filter = urlencode(&format!(
+            "receivedDateTime ge {since} and from/emailAddress/address eq '{}'",
+            q.from.replace('\'', "''")
+        ));
+        let mut url = format!("{GRAPH}/me/messages?$filter={filter}&$select={SELECT}&$top={MAX}");
+        let mut seen = std::collections::BTreeSet::new();
+        let mut messages = Vec::new();
+        let mut count = 0;
+        loop {
+            validate_page_url(&url, &mut seen)?;
+            if seen.len() > MAX {
+                return Err(incomplete());
+            }
+            let page = self.get_json(&url).await?;
+            for raw in page["value"].as_array().ok_or_else(incomplete)? {
+                count += 1;
+                if count > MAX {
+                    return Err(incomplete());
+                }
+                let m = parse_outlook_message(raw);
+                if let Some(row) = q.candidate(m, crate::accounts::Provider::Outlook)? {
+                    messages.push(row)
+                }
+            }
+            let Some(next) = next_page(&page)? else { break };
+            url = next;
+        }
+        Ok(messages)
+    }
+
     pub(crate) async fn arrivals(
         &self,
         thread: &str,
@@ -4164,6 +4202,27 @@ mod tests {
 #[cfg(test)]
 mod attachment_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn sign_in_includes_filed_mail_but_graph_cannot_prove_the_headers_whole() {
+        let q = crate::signin::Query {
+            to: "owner@acme.example".into(),
+            from: "send@acme.example".into(),
+            since: 1,
+        };
+        let provider = scripted(vec![json!({"value":[{
+            "id":"filed","from":{"emailAddress":{"address":q.from}},
+            "toRecipients":[{"emailAddress":{"address":q.to}}],
+            "receivedDateTime":"1970-01-01T00:00:03Z","isDraft":false,
+            "internetMessageHeaders":[{"name":"Authentication-Results","value":"spf=pass; dmarc=pass header.from=acme.example; compauth=pass"}]
+        }]})]);
+        let rows = json!(provider.sign_in(&q).await.unwrap());
+        assert_eq!(rows[0]["received"], 3);
+        assert_eq!(rows[0]["trusted"], false);
+        assert_eq!(rows[0]["why"], crate::authenticated::OUTLOOK);
+        let reads = provider.scripted_reads.as_ref().unwrap().lock().unwrap();
+        assert!(reads.urls[0].contains("/me/messages?"));
+    }
 
     fn scripted(pages: Vec<Value>) -> OutlookProvider {
         let mut provider = OutlookProvider::new("fixture-token".into());

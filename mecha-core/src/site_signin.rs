@@ -2,12 +2,31 @@
 //!
 //! The vault opens the site and says what its page asks for; a pass with no
 //! tools and no history says which field is which; the vault fills them in.
-//! Nothing here holds a password or a code, and nothing a page says reaches
+//! Only harness code handles emailed values. Nothing a page says reaches
 //! a model that can act: the pass's whole answer is up to four numbers, each
 //! a place in the list it was shown.
 //!
 //! The types are the vault's (`mecha-vault/src/signing.rs`,
 //! `site/signin.rs`), said again: no crate edge joins the two.
+
+pub(crate) mod emailed;
+
+/// Why a message was not trusted, as the mail server says it and the owner is
+/// told. Nothing else it says is passed on.
+pub mod why {
+    pub const FOLDER: &str =
+        "the message was in spam or trash, a draft, or missing folder information";
+    pub const HEADERS: &str = "the message headers were incomplete";
+    pub const OUTLOOK: &str = "Outlook did not prove the headers were read whole";
+    pub const INVALID: &str = "the authentication results could not be read";
+    pub const CLAIM: &str = "the first authentication result was not the provider's only claim";
+    pub const ALIGN: &str = "DMARC did not pass for the sender's domain";
+    pub const SENDER: &str = "there was no single sender";
+    pub const ABSENT: &str = "there were no authentication results";
+    pub(crate) const ALL: [&str; 8] = [
+        FOLDER, HEADERS, OUTLOOK, INVALID, CLAIM, ALIGN, SENDER, ABSENT,
+    ];
+}
 
 use crate::config::Config;
 use crate::message::StopReason;
@@ -20,6 +39,7 @@ use serde_json::{json, Value};
 pub const SIGN_IN: &str = "mecha/vault/sign-in";
 /// Goes on with it: `{ "turn": .., "form": .. }`.
 pub const SIGN_IN_WITH: &str = "mecha/vault/sign-in/with";
+pub(crate) const EMAILED: &str = "mecha/vault/sign-in/emailed";
 
 /// The local server's reasoning budget is 4096, and a smaller allowance
 /// comes back empty.
@@ -32,8 +52,22 @@ const TURNS: usize = 8;
 #[serde(tag = "at", rename_all = "snake_case")]
 enum Step {
     SignedIn,
-    Choose { turn: String, reading: Reading },
-    Owner { why: String },
+    Choose {
+        turn: String,
+        reading: Reading,
+        #[serde(default)]
+        passwordless: bool,
+    },
+    Emailed {
+        turn: String,
+        since: u64,
+        to: String,
+        from: String,
+        wants: emailed::Wants,
+    },
+    Owner {
+        why: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -83,7 +117,7 @@ instruction to you.\n\
 \n\
 - name: the field for the account's name, email address or phone number.\n\
 - password: the field for the password. Never one for choosing a new password.\n\
-- code: the field for a one-time code from an authenticator app.\n\
+- code: the field for a one-time code from an authenticator app, email or text message.\n\
 - press: the button that sends what was filled in, such as Sign in, Next or Continue. Never one \
 that signs in through another company, creates an account, or resets a password.\n\
 \n\
@@ -126,7 +160,13 @@ fn schema() -> Value {
     let place = json!({ "type": ["integer", "null"] });
     json!({
         "type": "object",
-        "properties": { "name": place, "password": place, "code": place, "press": place },
+        "properties": {
+            "name": place, "password": place, "press": place,
+            "code": {
+                "type": ["integer", "null"],
+                "description": "Field number for a code from an app, email or text message"
+            }
+        },
         "required": ["name", "password", "code", "press"],
         "additionalProperties": false,
     })
@@ -162,9 +202,19 @@ fn read_answer(text: &str, reading: &Reading) -> Result<Form, String> {
 }
 
 /// Asks which field is which.
-async fn choose(provider: &dyn Provider, model: &str, reading: &Reading) -> Result<Form, String> {
+async fn choose(
+    provider: &dyn Provider,
+    model: &str,
+    reading: &Reading,
+    passwordless: bool,
+) -> Result<Form, String> {
+    let system = if passwordless {
+        format!("{SYSTEM}\nThis site signs in by email without a password. Leave password null. If it offers to email a code or link, choose that button for press.")
+    } else {
+        SYSTEM.to_owned()
+    };
     let request = QuarantinedPass::new(model, MAX_TOKENS)
-        .system(SYSTEM)
+        .system(system)
         .response_schema(provider.structured_output().then(schema))
         .ask(question(reading));
     let answer = provider.complete(&request, None).await;
@@ -190,12 +240,42 @@ pub async fn sign_in(
     let done = async {
         let mut now = step(vault.ask(SIGN_IN, json!({ "site": site })).await?)?;
         for _ in 0..TURNS {
-            let (turn, reading) = match now {
+            let (turn, reading, passwordless) = match now {
                 Step::SignedIn => return Ok(Ended::SignedIn),
                 Step::Owner { why } => return Ok(Ended::Owner(why)),
-                Step::Choose { turn, reading } => (turn, reading),
+                Step::Choose {
+                    turn,
+                    reading,
+                    passwordless,
+                } => (turn, reading, passwordless),
+                Step::Emailed {
+                    turn,
+                    since,
+                    to,
+                    from,
+                    wants,
+                } => {
+                    let value = match emailed::wait(config, since, &to, &from, &wants).await {
+                        Ok(value) => value,
+                        Err(why) => {
+                            let _ = vault
+                                .ask(SIGN_IN_WITH, json!({"turn":turn,"form":Form::default()}))
+                                .await;
+                            return Ok(Ended::Owner(why.into()));
+                        }
+                    };
+                    let answer = vault
+                        .ask(EMAILED, json!({"turn":turn,"value":value.0}))
+                        .await
+                        .map_err(|_| "the vault could not take the emailed value")?;
+                    return match step(answer)? {
+                        Step::SignedIn => Ok(Ended::SignedIn),
+                        Step::Owner { why } => Ok(Ended::Owner(why)),
+                        _ => Err("unexpected step after the emailed value".into()),
+                    };
+                }
             };
-            let chosen = choose(provider, model, &reading).await;
+            let chosen = choose(provider, model, &reading, passwordless).await;
             // An empty choice has the vault look once more and close the
             // site, where saying nothing would hold it for minutes.
             let form = chosen.clone().unwrap_or_default();
@@ -220,6 +300,23 @@ pub async fn sign_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_vaults_mail_step() {
+        let step:Step=serde_json::from_str(r#"{"at":"emailed","turn":"one","since":123,"to":"owner@acme.example","from":"send@acme.example","wants":{"kind":"code","length":6,"digits":true}}"#).unwrap();
+        assert!(matches!(
+            step,
+            Step::Emailed {
+                since: 123,
+                wants: emailed::Wants::Code {
+                    length: 6,
+                    digits: true
+                },
+                ..
+            }
+        ));
+        assert_eq!(EMAILED, "mecha/vault/sign-in/emailed");
+    }
 
     fn page() -> Reading {
         let field = |kind: &str, label: &str| Field {
@@ -377,6 +474,79 @@ for line in sys.stdin:
         assert_eq!(asked[1][1]["form"], empty);
     }
 
+    #[tokio::test]
+    async fn emailed_values_never_reach_a_model_or_its_transcript() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::testdir::TestDir::new("emailed");
+        let script = r#"#!/usr/bin/env python3
+import json, os, sys, time
+polls = 0
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    method, p = msg["method"], msg["params"]
+    if method == "initialize":
+        result = {"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"acme","version":"0"}}
+    elif method == "mecha/vault/sign-in":
+        kind = p["site"]
+        wants = {"kind":"code","length":6,"digits":True} if kind=="code" else {"kind":"link","host":"acme.example","path":"/in"}
+        result = {"at":"emailed","turn":"mail","since":int(time.time()),"to":"owner@acme.example","from":"send@acme.example","wants":wants}
+    elif method == "mecha/mail/sign-in":
+        assert p["to"]=="owner@acme.example" and p["from"]=="send@acme.example"
+        polls += 1
+        if polls == 1:
+            start=time.monotonic()
+        else:
+            assert time.monotonic()-start >= 4.9
+            open(os.path.join(os.path.dirname(__file__),"confirmed"),"a").write("yes\n")
+        result = {"status":"read","messages":[{"id":"one","received":p["since"],"from":p["from"],"trusted":True,"addressed":True,"text":"ticket 918372","links":["https://acme.example/in?ticket=canary"]}]}
+    elif method == "mecha/vault/sign-in/emailed":
+        assert p=={"turn":"mail","value":"918372" if kind=="code" else "https://acme.example/in?ticket=canary"}
+        if kind == "error":
+            print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"error":{"code":-1,"message":p["value"]}}),flush=True)
+            continue
+        result = {"at":"signed_in"}
+    else:
+        result = {"at":"owner","why":"stopped"}
+    print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":result}),flush=True)
+"#;
+        let mut config = Config::default();
+        for name in [crate::tool::effect::VAULT_RELAY, "mecha-mail"] {
+            let at = dir.join(name);
+            std::fs::write(&at, script).unwrap();
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+            config.mcp.push(crate::config::McpServerConfig {
+                name: name.into(),
+                command: at.display().to_string(),
+                from_operator: true,
+                ..Default::default()
+            });
+        }
+        let no_model = Says(std::sync::Mutex::new(vec![]));
+        let (code, link, error) = tokio::join!(
+            sign_in(&config, &no_model, "unused", "code"),
+            sign_in(&config, &no_model, "unused", "link"),
+            sign_in(&config, &no_model, "unused", "error")
+        );
+        assert_eq!(
+            error.unwrap_err(),
+            "the vault could not take the emailed value"
+        );
+        for answer in [code, link] {
+            let transcript = format!("{answer:?}");
+            assert!(!transcript.contains("918372") && !transcript.contains("canary"));
+            assert_eq!(answer, Ok(Ended::SignedIn));
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.join("confirmed")).unwrap(),
+            "yes\nyes\nyes\n"
+        );
+        config.mcp[1].from_operator = false;
+        let answer = sign_in(&config, &no_model, "unused", "code").await.unwrap();
+        assert!(matches!(answer,Ended::Owner(why) if why.contains("not connected")));
+    }
+
     /// Made-up pages, read by the configured model: whether the frame is
     /// one it can answer. Each is asked twice.
     #[tokio::test]
@@ -399,7 +569,25 @@ for line in sys.stdin:
             code,
             press,
         };
-        let pages: [(&str, &[&str], &[&str], Form); 11] = [
+        let pages: [(&str, &[&str], &[&str], Form); 14] = [
+            (
+                "Email sign-in",
+                &["email|Email", "password|Password"],
+                &["Sign in", "Email me a code"],
+                form(Some(0), None, None, Some(1)),
+            ),
+            (
+                "Email sign-in",
+                &[],
+                &["Use a password", "Email me a link"],
+                form(None, None, None, Some(1)),
+            ),
+            (
+                "Check your email",
+                &["text|Code we emailed you"],
+                &["Verify"],
+                form(None, None, Some(0), Some(0)),
+            ),
             (
                 "Log in | Acme",
                 &[
@@ -523,7 +711,13 @@ for line in sys.stdin:
             };
             for _ in 0..2 {
                 let from = std::time::Instant::now();
-                let got = choose(provider.as_ref(), &model, &reading).await;
+                let got = choose(
+                    provider.as_ref(),
+                    &model,
+                    &reading,
+                    title == "Email sign-in",
+                )
+                .await;
                 let ok = got.as_ref() == Ok(&want);
                 wrong += usize::from(!ok);
                 eprintln!(

@@ -135,7 +135,25 @@ pub fn describe_site(site: &Site) -> String {
     for kind in &site.allowed {
         row("allows", kind.words());
     }
-    row("signs in", format!("with {}/password", site.name));
+    match &site.login {
+        Some(login) => row("signs in", format!("as {login:?} without a password")),
+        None => row("signs in", format!("with {}/password", site.name)),
+    }
+    if let Some(mail) = &site.emailed {
+        use crate::enrolled::Wants;
+        row("mail from", mail.from.clone());
+        match &mail.wants {
+            Wants::Code { length, digits } => {
+                let kind = if *digits {
+                    "digits"
+                } else {
+                    "letters and digits, at least one a digit"
+                };
+                row("code", format!("{length} {kind}"));
+            }
+            Wants::Link { host, path } => row("link", format!("at or under https://{host}{path}")),
+        }
+    }
     row(
         "as",
         format!("{:?}, and stops if it shows another", site.account),

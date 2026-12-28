@@ -127,6 +127,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   matching requests on that site. You can decline without a passkey.
   Change on the vault's site card lets you remove a permission.
 
+- **A site can sign in with a code or link sent to your linked Gmail
+  address.** Choose how it signs in on the vault's site form, with or
+  without a password. Give the sender and the code format or link address
+  to approve with your passkey. If the message is missing, ambiguous or
+  cannot be verified, the site asks for you. Outlook still needs you.
+
 - **Tasks shows what’s running now.** Activity and the task card show
   the turn and what mecha is doing, such as **turn 14 · reading a file**.
   If several tools are running, the line says how many more.

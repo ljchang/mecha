@@ -493,7 +493,7 @@ impl Client {
     }
 
     pub fn sign_in(&mut self, site: &str) -> Result<crate::signing::Step, Refused> {
-        self.step(&Request::SignIn { site: site.into() })
+        self.step(&Request::SignIn { site: site.into() }, None)
     }
 
     pub fn sign_in_with(
@@ -502,7 +502,17 @@ impl Client {
         form: crate::site::signin::Form,
     ) -> Result<crate::signing::Step, Refused> {
         let turn = turn.into();
-        self.step(&Request::SignInWith { turn, form })
+        self.step(&Request::SignInWith { turn, form }, None)
+    }
+
+    pub fn emailed(&mut self, turn: &str, value: &Secret) -> Result<crate::signing::Step, Refused> {
+        self.step(
+            &Request::SignInEmailed {
+                turn: turn.into(),
+                secret_len: value.expose().len(),
+            },
+            Some(value),
+        )
     }
 
     /// The names of the sites that are set up.
@@ -544,9 +554,13 @@ impl Client {
         })
     }
 
-    fn step(&mut self, request: &Request) -> Result<crate::signing::Step, Refused> {
+    fn step(
+        &mut self,
+        request: &Request,
+        value: Option<&Secret>,
+    ) -> Result<crate::signing::Step, Refused> {
         // A site opens, answers and closes in this one request.
-        self.with_files(SIGNING, |client| match client.ask(request, None)? {
+        self.with_files(SIGNING, |client| match client.ask(request, value)? {
             Response::SignIn { step } => Ok(step),
             other => Err(unexpected(other)),
         })

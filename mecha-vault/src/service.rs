@@ -61,7 +61,7 @@ pub struct Service {
     pub(crate) signings: crate::signing::Signings,
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -186,13 +186,17 @@ impl Service {
         approved_for(&self.definitions(), handle)
     }
 
+    pub(crate) fn site_forgetter(&self) -> Option<crate::page::live::Forgetter> {
+        self.door.as_ref()?.forgetter.clone()
+    }
+
     pub(crate) fn site_opener(&self) -> Option<crate::page::live::Opener> {
         self.door.as_ref()?.opener()
     }
 
     /// Answers a sign-in from the user `peer`. It waits on a site, so it is
     /// not among what [`Service::answer`] does.
-    async fn signing(&self, peer: u32, request: &Request) -> Response {
+    async fn signing(&self, peer: u32, request: &Request, secret: Option<Secret>) -> Response {
         if !self.may(peer, request) {
             return Response::refused(
                 RefusalKind::NotAllowed,
@@ -202,6 +206,7 @@ impl Service {
         match request {
             Request::SignIn { site } => self.sign_in(site).await,
             Request::SignInWith { turn, form } => self.sign_in_with(turn, form).await,
+            Request::SignInEmailed { turn, .. } => self.emailed(turn, secret.as_ref()).await,
             Request::Held { site }
             | Request::HeldAnswer { site, .. }
             | Request::HeldRefuse { site, .. } => self.held(site, request).await,
@@ -231,6 +236,7 @@ impl Service {
             | Request::Month { .. }
             | Request::SignIn { .. }
             | Request::SignInWith { .. }
+            | Request::SignInEmailed { .. }
             | Request::Sites
             | Request::ReadSite { .. }
             | Request::ReadStep { .. }
@@ -375,6 +381,7 @@ impl Service {
                 | Request::Month { .. }
                 | Request::SignIn { .. }
                 | Request::SignInWith { .. }
+                | Request::SignInEmailed { .. }
                 | Request::ReadSite { .. }
                 | Request::ReadStep { .. }
                 | Request::Held { .. }
@@ -675,7 +682,7 @@ pub(crate) async fn connection(service: Arc<Service>, mut stream: UnixStream) ->
             }
         };
         let secret = match &request {
-            Request::Add { secret_len, .. } => {
+            Request::Add { secret_len, .. } | Request::SignInEmailed { secret_len, .. } => {
                 if *secret_len == 0 || *secret_len > MAX_SECRET {
                     // Refused before a byte of it is read.
                     let refused = Response::refused(
@@ -745,6 +752,7 @@ pub(crate) async fn connection(service: Arc<Service>, mut stream: UnixStream) ->
             request,
             Request::SignIn { .. }
                 | Request::SignInWith { .. }
+                | Request::SignInEmailed { .. }
                 | Request::ReadSite { .. }
                 | Request::ReadStep { .. }
                 | Request::Held { .. }
@@ -754,7 +762,7 @@ pub(crate) async fn connection(service: Arc<Service>, mut stream: UnixStream) ->
         ) {
             // In a task of its own: a site closes cleanly whoever hangs up.
             let signing = service.clone();
-            let step = tokio::spawn(async move { signing.signing(peer, &request).await });
+            let step = tokio::spawn(async move { signing.signing(peer, &request, secret).await });
             let answer = step.await.map_err(io::Error::other)?;
             let written = write_frame(&mut stream, &answer).await;
             if let (

@@ -39,14 +39,37 @@
       <form id="site">
         <label>Its web address. Best is a page that shows who you are once you are signed in <input id="address" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="app.acme.example" required></label>
         <label>Your login there <input id="login" data-lpignore="true" data-1p-ignore data-bwignore="true" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="you@example.org" required></label>
-        <label>Password <input id="password" data-lpignore="true" data-1p-ignore data-bwignore="true" type="password" autocomplete="off"></label>
+        <label>How it signs in
+          <select id="how">
+            <option value="password">Password</option>
+            <option value="both">Password and an emailed code or link</option>
+            <option value="email">Emailed code or link only</option>
+          </select>
+        </label>
+        <div id="email-fields" hidden>
+          <label>Who sends it? Give one exact email address <input id="sender" type="email" autocomplete="off" placeholder="signin@acme.example"></label>
+          <label>What the site sends
+            <select id="kind"><option value="code">A code</option><option value="link">A link</option></select>
+          </label>
+          <div id="code-fields">
+            <label>How many characters? <input id="length" type="number" min="4" max="10" value="6"></label>
+            <label>What the code contains
+              <select id="alphabet"><option value="digits">Digits only</option><option value="mixed">Letters and digits, at least one a digit</option></select>
+            </label>
+          </div>
+          <div id="link-fields" hidden>
+            <label>The site in the link, as an old sign-in email has it <input id="link-host" autocomplete="off" placeholder="The site's start host"></label>
+            <label>What follows the site in the link, without the part that changes each time <input id="link-path" autocomplete="off" placeholder="/sign/in"></label>
+          </div>
+        </div>
+        <label id="password-field">Password <input id="password" data-lpignore="true" data-1p-ignore data-bwignore="true" type="password" autocomplete="off"></label>
         <p id="kept" hidden>Leave the password empty to keep the one that is stored.</p>
         <div id="allowed"></div>
         <details id="more">
           <summary>More</summary>
           <p>The vault looks at the site and fills these in.</p>
           <label>A short name for it <input id="name-of" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="acme"></label>
-          <label>Where it asks for the password <input id="signs-in" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="the address, or just its host"></label>
+          <label id="origin-field">Where it asks for the password <input id="signs-in" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="the address, or just its host"></label>
           <label>What that first page calls you, if not your login <input id="shows" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
           <label>Its own addresses, one a line <textarea id="hosts" rows="3" autocapitalize="off" spellcheck="false"></textarea></label>
           <label>Addresses its pages load things from, one a line <textarea id="assets" rows="5" autocapitalize="off" spellcheck="false"></textarea></label>
