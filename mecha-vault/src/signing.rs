@@ -600,7 +600,8 @@ impl Service {
             && !self.signings.mail().begin(&held.site.name)
         {
             return Next::Owner(
-                "this site has already had three email sign-in attempts in an hour".into(),
+                "this site has had three sign-ins in an hour that may each have sent an email"
+                    .into(),
             );
         }
         let login = match self.login(&held.site, form, false) {

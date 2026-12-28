@@ -811,6 +811,7 @@ fn set_up(
         let why = format!("the site {name} is not as it was shown; look at it again");
         return Err(Refused::new(409, why));
     }
+    let mut unused = None;
     if let Some(entry) = setup.entry {
         let entry = store.settle(entry, secret, setup.was_entry.as_ref(), now)?;
         let approved = crate::service::approved_for(definitions, &entry.handle)?;
@@ -825,11 +826,13 @@ fn set_up(
         if there != setup.was_entry {
             return Err(Refused::new(409, "the stored password has changed"));
         }
-        if there.is_some() {
-            store.remove(&handle)?;
-        }
+        unused = there.map(|_| handle);
     }
     store.enrol_site(setup.site, setup.was_site.as_ref())?;
+    // Last: a password left behind is not used, and one lost is lost for good.
+    if let Some(handle) = unused {
+        store.remove(&handle)?;
+    }
     Ok(json!({ "done": "set up" }))
 }
 
