@@ -210,7 +210,7 @@ fn an_act_is_the_vaults_step_or_says_what_is_missing() {
 fn the_driver_is_told_that_a_link_can_act() {
     let prompt = driver_profile().system_prompt.unwrap();
     assert!(
-        prompt.contains("may not be stopped, so never open, click or submit one"),
+        prompt.contains("may not be stopped, so never open or click a link that would unsubscribe"),
         "{prompt}"
     );
 }
