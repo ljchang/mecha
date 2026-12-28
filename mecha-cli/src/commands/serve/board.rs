@@ -159,53 +159,31 @@ fn attach_runs(board: &mut serde_json::Value, dir: &std::path::Path) {
     let Some(items) = board["items"].as_array_mut() else {
         return;
     };
-    // **Is the run the board describes actually alive?** Asked of the run
-    // markers, because the board cannot answer it: `tasks work` restores the
-    // status on every exit path it controls, and a `SIGKILL` controls none of
-    // them — so a killed delegation leaves `waiting_on` naming the agent
-    // forever, and every surface that reads only the board renders it as
-    // *mecha is on it*, pulsing at a run that died. The marker knows within
-    // seconds (it is pid-checked and sweeps itself), and nothing was asking.
-    //
-    // One directory read for the whole board rather than one per row: the
-    // sweep inside `live` rewrites the directory, so calling it per task
-    // would have each row re-scan what the last one just cleaned.
-    let alive: std::collections::HashSet<String> = crate::commands::tasks::markers()
-        .map(|m| {
-            m.dir()
-                .read_dir()
-                .map(|entries| {
-                    entries
-                        .flatten()
-                        .filter_map(|e| {
-                            let name = e.file_name();
-                            let name = name.to_str()?.strip_suffix(".running")?.to_string();
-                            m.running(&name).map(|_| name)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        })
+    // Only the marker can tell whether a run the board still names is alive.
+    let alive = crate::commands::tasks::markers()
+        .and_then(|m| m.live_markers())
+        .map(|(markers, _)| markers)
         .unwrap_or_default();
 
     let mut questions = None;
     for task in items.iter_mut() {
-        // **A board that says the agent has it, with no run behind it.** Not
-        // rewritten here — this reads stores and never heals them, doctor's
-        // rule — but named, so the card can render *the run is gone* instead
-        // of a run in flight. The field is absent in the ordinary case, so a
-        // page that does not know about it behaves exactly as it did.
-        if task["waiting_on"].as_str() == Some(crate::commands::tasks::AGENT) {
-            if let Some(id) = task["id"].as_str() {
-                if !alive.contains(id) {
-                    task["stalled"] = serde_json::Value::Bool(true);
-                }
-            }
+        let marker = task["id"].as_str().and_then(|key| alive.get(key));
+        let held = task["waiting_on"] == crate::commands::tasks::AGENT;
+        if held && marker.is_none() && task["id"].is_string() {
+            task["stalled"] = true.into();
         }
         let Some(id) = task["session"].as_str().map(str::to_string) else {
             continue;
         };
         task["run"] = run_summary(dir, &id);
+        if held && task["status"] == "waiting" && task["stalled"] != true {
+            if let Some(live) = marker
+                .filter(|m| m.session.as_ref() == Some(&id))
+                .and_then(|m| m.live.as_ref())
+            {
+                task["run"]["live"] = serde_json::json!(live);
+            }
+        }
         let workflow = task["id"].as_str().and_then(|key| {
             let w = mecha_core::workflow::WorkflowStore::default_store()
                 .and_then(|s| s.get(key))
@@ -3368,6 +3346,35 @@ mod tests {
             serde_json::json!(true),
             "and the one that was delegated is answered for"
         );
+    }
+
+    #[test]
+    fn only_a_running_task_gets_its_own_live_activity() {
+        use serde_json::json;
+        let home = crate::testenv::HomeGuard::new("live-card");
+        let markers = crate::commands::tasks::markers().unwrap();
+        markers
+            .mark_running_for("lamp", None, Some("chat"))
+            .unwrap();
+        let path = markers.dir().join("lamp.running");
+        let live = json!({"turn":14,"tool":"fs_read","more":1});
+        let mut marker = json!({"pid":std::process::id(),"started_at":chrono::Utc::now(),"session":"chat","live":live});
+        std::fs::write(&path, marker.to_string()).unwrap();
+        let mut board = json!({"items":[
+            {"id":"lamp","session":"chat","status":"waiting","waiting_on":"mecha"},
+            {"id":"lamp","session":"earlier","status":"waiting","waiting_on":"mecha"},
+            {"id":"lamp","session":"chat","status":"done"}
+        ]});
+        attach_runs(&mut board, &home.dir);
+        let items = &board["items"];
+        assert_eq!(items[0]["run"]["live"], live);
+        assert!(items[1]["run"].get("live").is_none());
+        assert!(items[2]["run"].get("live").is_none());
+        marker["pid"] = json!(0);
+        std::fs::write(path, marker.to_string()).unwrap();
+        attach_runs(&mut board, &home.dir);
+        assert_eq!(board["items"][0]["stalled"], true);
+        assert!(board["items"][0]["run"].get("live").is_none());
     }
 
     #[test]

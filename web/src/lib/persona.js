@@ -405,6 +405,8 @@ const DOING = {
   fs_read: 'reading a file',
 };
 
+export const toolPhrase = name => Object.hasOwn(DOING, name) ? DOING[name] : null;
+
 export const clockOf = (ms) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -418,7 +420,7 @@ export function waitingLine(run, display, now) {
   if (!run?.running || run.streaming) return null;
   const pending = [...(run.entries ?? [])].reverse().find((e) => e.kind === 'tool' && e.is_error == null);
   if (pending) {
-    const doing = DOING[pending.name] ?? `using ${pending.name}`;
+    const doing = toolPhrase(pending.name) ?? `using ${pending.name}`;
     return pending.started ? `${doing}… ${clockOf(now - pending.started)}` : `${doing}…`;
   }
   return `${display} is typing`;

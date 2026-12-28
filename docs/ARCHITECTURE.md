@@ -10985,13 +10985,23 @@ use one feed. Only harness words and counts go on the line. Keep a
 failed read and a paused scheduler visible even when no run is live.
 `GET /api/background`
 (`serve/background.rs`, core) is read-only: the trigger ledger's last seven
-days from its tail plus live markers (`live_names`/`peek`, never `running`,
+days from its tail plus live markers (`live_markers`, never `running`,
 which clears), woken follow-ups' states from their workflow events, and the
 `mecha-*` systemd timers in two bounded `systemctl` calls. Each section is
 `{rows}`, `{error}` or (jobs) `{unavailable}`, so one unreadable store never
 blanks another and none renders its failure as empty; `RunStatus::Unknown`
 and an unnamed state are `unknown`, never done, and a waiting row whose
 question the store shows closed is done.
+
+**Live activity belongs to the marker.** `RunMarkers::events` tracks
+outstanding calls by id off the run's path. Only the turn, first tool
+name and count of other calls reach the marker. Serialize updates with
+start and clear, and check the writer's pid and session before replacing
+the file. A late update could otherwise bring a finished run back or
+overwrite its successor. Stop and steer have their own files.
+Both cards use the pid-checked `live_markers` scan. Match a task's session
+too, since its transcript may still show an earlier run's turn count.
+Chat follow-ups have workflow events alone.
 
 The server reads the board through `board::polled_board`, which
 `/api/background` and `/api/asks` share for five seconds, and checks

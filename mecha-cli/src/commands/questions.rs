@@ -795,7 +795,9 @@ async fn answer_and_resume(
         &prepared.agent,
         &cx,
         &mut convo,
-        None,
+        q.task_id
+            .as_deref()
+            .map(|id| run_markers.events(id, &q.session_id)),
         q.task_id.as_deref().map(|task| {
             let m = super::tasks::markers().ok();
             let id = task.to_string();

@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The morning briefing can read the task board again.** The scheduler starts
+  in your home folder, which mecha refuses as a workspace, so the briefing said
+  the task board could not be read and left out finished and stuck tasks.
 - **mecha no longer says something is busy when nothing is using it, in more
   places.** The outbox, learned rules, draft forecasts, a chat's memory,
   watched checks, task reading and forgetting a chat could each look locked for a moment while
@@ -119,6 +122,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   matching requests on that site. You can decline without a passkey.
   Change on the vault's site card lets you remove a permission.
 
+- **Tasks shows what’s running now.** Activity and the task card show
+  the turn and what mecha is doing, such as **turn 14 · reading a file**.
+  If several tools are running, the line says how many more.
 - Board tasks with recall and work notes enabled receive earlier notes
   for the task even when embeddings are down. Fresh tasks of every shape
   search by name. The first outside read can bring in quarantined notes.
