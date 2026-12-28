@@ -1237,6 +1237,12 @@ fn judged(kept: attempts::Kept) -> Vec<Memory> {
                 }
                 body.push_str(&failure.render(body.is_empty()));
             }
+            // The composer's own lines: every picture shares their words.
+            let words = words
+                .lines()
+                .filter(|line| !line.starts_with("Attached file at "))
+                .collect::<Vec<_>>()
+                .join("\n");
             Memory::Attempt {
                 verdicts: group,
                 words,
@@ -1550,13 +1556,21 @@ fn choose_for(
         if !unasked {
             return likeness >= floor;
         }
-        if let (Some(memory), Some(least)) = (&spans[at].memory, note_floor) {
+        // An attempt is whole asks beside each other, and two of one form are
+        // near whatever each is about: by likeness alone, one picture's
+        // correction came up for nearly any other. It is held to the words
+        // too, counted over every conversation, with the lower floor.
+        if let Some(Memory::Attempt { .. }) = &spans[at].memory {
+            return likeness >= note_floor.unwrap_or(floor)
+                && telling.intersection(&held[at]).count() >= crate::relevance::SHARED;
+        }
+        if let (Some(Memory::Note(work)), Some(least)) = (&spans[at].memory, note_floor) {
             // Likeness alone, only where a stricter floor was measured for
             // it. A model whose two floors are one has none, and there a
             // note must share words (review of #1272).
             return (floor > least && likeness >= floor)
                 || (likeness >= least
-                    && (matches!(memory, Memory::Note(work) if words(&work.topic).iter().any(|w| telling_notes.contains(w)))
+                    && (words(&work.topic).iter().any(|w| telling_notes.contains(w))
                         || telling_notes.intersection(&held[at]).count()
                             >= crate::relevance::SHARED));
         }
@@ -4114,25 +4128,27 @@ pub(crate) mod tests {
             &mut candidates,
         )
         .unwrap();
-        let low = |ask| {
+        let at = |floor, ask| {
             choose_for(
                 &candidates,
                 ask,
                 &candidates[0].vector,
-                1.1,
+                floor,
                 &BTreeSet::new(),
                 Search {
                     conversation: None,
                     clean: true,
                     unasked: true,
                     quarantined_notes: false,
-                    note_floor: Some(0.7),
+                    note_floor: Some(0.05),
                 },
             )
             .hits
             .len()
         };
+        let low = |ask| at(1.1, ask);
         assert_eq!(low("berth"), 0, "an ask is not a topic");
+        assert_eq!(at(0.1, "another request entirely"), 0, "likeness alone");
         assert_eq!(low(ASK), 1);
         let hit = web_search(&index, "fresh", true).await;
         assert!(!hit.external);
@@ -4248,6 +4264,30 @@ pub(crate) mod tests {
         assert_ne!(web_search(&index, "gone", false).await.content, NOTHING);
         std::fs::remove_file(store.path()).unwrap();
         assert_eq!(run("gone")("mail_send"), None);
+    }
+
+    #[test]
+    fn an_attached_files_name_is_not_a_word_of_the_ask() {
+        let home = crate::testdir::TestDir::new("attempts-attached");
+        let mut messages = vec![Message::user(
+            "Brighten the quay\n\nAttached file at inbox/JPEG_image_10.jpeg",
+        )];
+        messages.extend(looked_up("draw", "image_generate", "drawn"));
+        let [call, mut result] = looked_up("read", "fs_read", "a file");
+        result.content.push(Block::text("warmer light"));
+        messages.extend([call, result]);
+        let when = "2026-02-03T01:00:00Z";
+        let a = attempts::of_turn("prior", &messages, 0, when).unwrap();
+        let store = attempts::Store::in_home(&home);
+        store
+            .keep(&a, &attempts::in_run(&a, &messages, when))
+            .unwrap();
+        let [Memory::Attempt { words, body, .. }] = &judged(store.load().unwrap())[..] else {
+            panic!("one attempt");
+        };
+        assert!(words.contains("Brighten the quay") && words.contains("warmer light"));
+        assert!(!words.contains("inbox"), "{words}");
+        assert!(body.contains("inbox/JPEG_image_10.jpeg"), "still said");
     }
 
     #[tokio::test]
