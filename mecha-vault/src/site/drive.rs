@@ -17,6 +17,12 @@ use super::view::View;
 /// The most typed at once.
 const MAX_TYPED: usize = 2000;
 
+/// How long a press has to finish once what it sent is held.
+const LET_UP: std::time::Duration = std::time::Duration::from_millis(300);
+
+const LEAVING: &str = "(done. The page is waiting on the request held below, and can be read \
+                       again once that is answered. Any other action drops it)";
+
 /// One thing done to the page. A `reference` is from the last reading.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
@@ -58,17 +64,33 @@ impl View {
         let reads = self.reads.as_ref().expect("checked above");
         reads.clear(&self.cdp).await;
         let _acting = reads.acting(step);
+        tokio::select! {
+            done = self.act_and_read(step, &mut driven) => done,
+            // A form's request is the page's own navigation. Chrome does not
+            // describe the page while it is held, so nothing is waited for
+            // but the end of the press, whose key or button is still down.
+            _ = async {
+                reads.leaving().await;
+                tokio::time::sleep(LET_UP).await;
+            } => {
+                self.refused()?;
+                Ok(LEAVING.into())
+            }
+        }
+    }
+
+    async fn act_and_read(&self, step: &Step, driven: &mut Driven) -> Result<String> {
         // Back and an address are the ways off a page that is not the site's.
         match step {
             Step::Back => {}
-            Step::Open { .. } => drop(self.tab(&mut driven, self.top()?).await?),
-            _ => drop(self.on_top(&mut driven).await?),
+            Step::Open { .. } => drop(self.tab(driven, self.top()?).await?),
+            _ => drop(self.on_top(driven).await?),
         }
         let done = match (step, &mut driven.0) {
             (Step::Ask { .. } | Step::Wait, _) => bail!("that is for the reading"),
             (Step::Read, _) => Ok(()),
             (Step::Back, _) => {
-                let page = self.tab(&mut driven, self.top()?).await?;
+                let page = self.tab(driven, self.top()?).await?;
                 page.settled(self.act(&super::view::Hand::Back)).await
             }
             (_, None) => bail!("the site closed its page"),
@@ -97,7 +119,7 @@ impl View {
                 page.choose(reference, option).await
             }
         };
-        let page = self.on_top(&mut driven).await?;
+        let page = self.on_top(driven).await?;
         let reading = page.read().await?.render();
         // It may have gone on by itself between the two.
         self.driven().await?;
