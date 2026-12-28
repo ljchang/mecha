@@ -1059,6 +1059,60 @@ async fn a_reading_sends_only_reads() {
     assert!(late.is_empty(), "closing a reading let out {late:?}");
 }
 
+/// A write left waiting when its reading ends, or is dropped, is not sent.
+/// One that was let go arrives, so the silence after it means something.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_still_held_at_the_end_never_leaves() {
+    use super::view::{Place, View};
+    use super::Step;
+    let site = super::reads_tests::Writer::start().await;
+    let at = site.at;
+    let walls = Walls::new();
+    let home = site.home().replace("/home", "/writes");
+    for ended in [true, false] {
+        site.posts.lock().unwrap().clear();
+        let policy = Policy::only(|h| h == "bank.localhost")
+            .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+        let wall = walls.wall("held").await.unwrap();
+        let browser = Browser::start_with(wall, policy).await.unwrap();
+        let place = Place::served(&home, "me@example.org").opened(true);
+        let view = View::of(browser, place).await.unwrap();
+        let press = |name: &'static str| {
+            let view = &view;
+            async move {
+                let page = view.step(&Step::Read).await.unwrap();
+                let line = page
+                    .lines()
+                    .find(|l| l.contains(name) && l.contains("button"));
+                let (_, reference) = line.unwrap().rsplit_once('[').unwrap();
+                let reference = reference.trim_end_matches(']').to_string();
+                view.step(&Step::Click { reference }).await.unwrap();
+            }
+        };
+        let reads = view.reads.as_ref().unwrap();
+        press("Once").await;
+        let once = reads.take(&reads.rows().0[0].id).unwrap();
+        once.settle(&view.cdp, true).await.unwrap();
+        let sent = || site.posts.lock().unwrap().clone();
+        for _ in 0..50 {
+            if !sent().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(sent(), ["/once"]);
+        press("End").await;
+        assert_eq!(reads.rows().0[0].path, "/end");
+        if ended {
+            view.end().await.unwrap();
+        } else {
+            drop(view);
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(sent(), ["/once"], "ended: {ended}");
+    }
+}
+
 /// What keeps WebTransport in, which the reading rule does not: there is no
 /// device in the VM for it to leave by. On Linux it is the service's own
 /// network namespace.

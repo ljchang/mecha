@@ -140,7 +140,9 @@ impl Drop for Acting<'_> {
     }
 }
 
-pub(crate) type Check = std::sync::Arc<dyn Fn(&str) -> Option<Vec<Allowed>> + Send + Sync>;
+/// The kinds allowed now, or why the reading must end.
+pub(crate) type Check =
+    std::sync::Arc<dyn Fn(&str) -> Result<Vec<Allowed>, &'static str> + Send + Sync>;
 
 #[derive(Default)]
 pub struct Reads {
@@ -231,12 +233,11 @@ impl Reads {
         }
         let allowed = match &self.check {
             Some(check) => match check(&inspect) {
-                None => {
-                    *locked(&self.broken) =
-                        Some("the request could show the stored password, so it is not read");
+                Err(why) => {
+                    *locked(&self.broken) = Some(why);
                     return Decision::Stop;
                 }
-                Some(kinds) => kinds,
+                Ok(kinds) => kinds,
             },
             None => Vec::new(),
         };

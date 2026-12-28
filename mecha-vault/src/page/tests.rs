@@ -2434,6 +2434,29 @@ async fn no_more_than_five_questions_and_a_live_view_ends_the_wait() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_site_changed_while_it_is_read_is_not_called_a_shown_password() {
+    use crate::reading::Read;
+    for removed in [true, false] {
+        let r = Reading::begin().await;
+        r.service.with_store(|store, _, _| {
+            let mut site = store.sites().unwrap().pop().unwrap();
+            let shown = site.digest();
+            if removed {
+                store.drop_site(&site.name, &shown).unwrap();
+            } else {
+                site.path = "/elsewhere".into();
+                store.enrol_site(site, Some(&shown)).unwrap();
+            }
+        });
+        let Read::Over { why } = r.click("first", "{}").await else {
+            panic!("a changed site was read on")
+        };
+        assert!(why.contains("changed or removed"), "{why}");
+        assert!(r.script.was_asked("Fetch.continueRequest").is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn neither_a_body_nor_a_search_can_show_the_password() {
     use crate::site::Step;
     for (search, body) in [

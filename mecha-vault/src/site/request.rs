@@ -34,9 +34,20 @@ enum Pattern {
 }
 
 impl Allowed {
+    /// Whether it names an operation the vault was never shown. A site's
+    /// reads are often sent so, and its changes are too.
+    fn unread(&self) -> bool {
+        matches!(&self.pattern, Pattern::Graphql(fixed)
+            if serde_json::from_str::<Value>(fixed).map_or(true, |v| v.get("query").is_none()))
+    }
+
     pub(crate) fn words(&self) -> String {
         let body = match &self.pattern {
             Pattern::Empty => "no body".into(),
+            Pattern::Graphql(fixed) if self.unread() => format!(
+                "a stored GraphQL operation {fixed} with any variables. \
+                 The site did not send its text, so it may change something"
+            ),
             Pattern::Graphql(fixed) => format!("GraphQL {fixed} with any variables"),
             Pattern::Json(shape) => format!("JSON {shape} with any numbers"),
             Pattern::Form(shape) => format!("form {shape} with any numbers"),
@@ -527,6 +538,8 @@ mod tests {
             json!({"extensions":{"persistedQuery":{"hash":"h"}},"n":1}),
         ] {
             let k = kind(v.clone()).unwrap();
+            let warned = k.words().contains("may change something");
+            assert_eq!(warned, v.get("query").is_none());
             v["variables"] = json!({"x":"free"});
             assert_eq!(kind(v.clone()).unwrap(), k);
             v["n"] = json!(2);

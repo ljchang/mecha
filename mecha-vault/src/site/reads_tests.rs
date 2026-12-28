@@ -48,7 +48,7 @@ const SOCKETS: [&str; 5] = [
 pub(super) struct Writer {
     pub(super) at: SocketAddr,
     came: Arc<Mutex<BTreeSet<String>>>,
-    posts: Arc<Mutex<Vec<String>>>,
+    pub(super) posts: Arc<Mutex<Vec<String>>>,
 }
 
 impl Writer {
@@ -431,7 +431,7 @@ async fn a_write_and_its_307_in_a_bare_chrome() {
     let allowed=Write::read(&json!({"method":"POST","url":home.replace("/writes","/list"),
         "headers":{"Content-Type":"application/json"},"hasPostData":true,
         "postDataEntries":[{"bytes":base64::engine::general_purpose::STANDARD.encode(br#"{"name":"read","n":1}"#)}]})).unwrap().kind().unwrap();
-    place.check = Some(Arc::new(move |_| Some(vec![allowed.clone()])));
+    place.check = Some(Arc::new(move |_| Ok(vec![allowed.clone()])));
     let view = View::over(cdp.clone(), place).await.unwrap();
     let reads = view.reads.as_ref().unwrap();
     let arrivals = || site.posts.lock().unwrap().clone();
