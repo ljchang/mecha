@@ -95,6 +95,7 @@ pub(super) async fn store(ws: std::path::PathBuf, name: &str, body: Bytes) -> Re
 #[derive(Deserialize)]
 pub struct DownloadQuery {
     pub path: String,
+    pub report: Option<String>,
 }
 
 /// The types a browser may render inline. Images only: everything else in
@@ -120,6 +121,29 @@ pub async fn download(
     UrlPath(key): UrlPath<String>,
     Query(q): Query<DownloadQuery>,
 ) -> Response {
+    // Task runs have no live chat slot. Serve only the bound bytes.
+    if let Some(session) = q.report {
+        use mecha_core::work_brief::{Store, REPORT_FILE};
+        if mecha_core::work::valid_producer(&key).is_err() || q.path != REPORT_FILE {
+            return (StatusCode::BAD_REQUEST, "Invalid report path.").into_response();
+        }
+        let opened = tokio::task::spawn_blocking(move || {
+            let store = Store::in_home(&mecha_core::work::mecha_home().ok()?);
+            let item = store.for_run(&key, true, Some(&session)).ok()??;
+            if item.deliverable_id.is_none()
+                || item.deliverable_id != item.report_sha256
+                || item.runs.last().is_none_or(|r| r.session_id != session)
+            {
+                return None;
+            }
+            store.report(&item).ok()
+        })
+        .await;
+        return match opened {
+            Ok(Some(bytes)) => stored(bytes, REPORT_FILE),
+            _ => (StatusCode::NOT_FOUND, "No such report.").into_response(),
+        };
+    }
     if !super::chat::valid_key(&key) {
         return (StatusCode::BAD_REQUEST, "bad session key\n").into_response();
     }

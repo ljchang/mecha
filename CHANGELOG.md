@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Mail jobs now finish when mecha saves a report or you answer the
+  decision question.** Open the report from the thread. If no report
+  was saved, the row says so and the task stays open. After the task
+  ends, you can plan new work on the same thread.
+
 - **The morning briefing can read the task board again.** The scheduler starts
   in your home folder, which mecha refuses as a workspace, so the briefing said
   the task board could not be read and left out finished and stuck tasks.
