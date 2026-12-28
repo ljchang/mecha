@@ -832,3 +832,68 @@ async fn new_tabs_in_a_bare_chrome() {
     let view = View::over(cdp, place).await.unwrap();
     new_tabs_are_held_to_the_rules(&view, &site).await;
 }
+
+/// The account is shown when it is seen whole, however the page is put
+/// together, and not when it is part of a longer one.
+pub(super) async fn an_account_is_seen_whole(view: &View) {
+    let session = view.top().unwrap();
+    let me = "<span>me@example.org</span>";
+    for (shown, body) in [
+        (true, "<p>Signed in as Me@example.org.</p>".to_string()),
+        (true, "<div>Jane</div><div>me@example.org</div>".into()),
+        (
+            true,
+            format!("{me}<a href=/x style='margin-left:9px'>Log out</a>"),
+        ),
+        (true, format!("<span style='margin-right:9px'>J</span>{me}")),
+        (true, format!("<span style='padding:0 6px'>J</span>{me}")),
+        (
+            true,
+            format!("<div>Jane</div><div>{me}<a style='margin-left:9px'>Log out</a></div>"),
+        ),
+        (
+            true,
+            format!("Jane<br>{me}<a style='margin-left:9px'>Log out</a>"),
+        ),
+        (false, "<p>some@example.org</p>".into()),
+        (false, "<p>me@example.org.uk</p>".into()),
+        (false, format!("<p>x.<wbr>{me}</p>")),
+        (false, format!("<p><b>so</b>{me}</p>")),
+        (false, format!("<p>{me}<b>.uk</b></p>")),
+        (false, format!("<p style='width:1px'>x.<wbr>{me}</p>")),
+        (false, "<p>me@example.org.<wbr>uk</p>".into()),
+        (
+            false,
+            format!("<p>Hello</p><p style='display:none'>{me}</p>"),
+        ),
+        (false, format!("<p>Hello</p><script>'{me}'</script>")),
+        (false, format!("<p>{me}</p><input type=password>")),
+        (false, String::new()),
+    ] {
+        let set = format!("document.body.innerHTML = {}", serde_json::json!(body));
+        view.ask(
+            &session,
+            "Runtime.evaluate",
+            serde_json::json!({ "expression": set }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(view.signed_in().await.unwrap(), shown, "{body}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MECHA_TEST_CHROME"]
+async fn an_account_is_seen_whole_in_a_bare_chrome() {
+    use super::view::Place;
+    let site = Writer::start().await;
+    let profile = tempfile::tempdir().unwrap();
+    let (cdp, _child) = bare(profile.path());
+    let home = site.home().replace("/home", "/orders");
+    let view = View::over(cdp, Place::served(&home, "me@example.org"))
+        .await
+        .unwrap();
+    view.check().await.unwrap();
+    an_account_is_seen_whole(&view).await;
+}

@@ -938,6 +938,23 @@ async fn a_code_or_a_link_from_the_mail_signs_in() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_is_seen_whole_or_not_at_all() {
+    use super::view::{Place, View};
+    let site = super::reads_tests::Writer::start().await;
+    let at = site.at;
+    let walls = Walls::new();
+    let policy = Policy::only(|h| h == "bank.localhost")
+        .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+    let wall = walls.wall("whole").await.unwrap();
+    let browser = Browser::start_with(wall, policy).await.unwrap();
+    let place = Place::served(&site.home().replace("/home", "/orders"), "me@example.org");
+    let view = View::of(browser, place).await.unwrap();
+    view.check().await.unwrap();
+    super::reads_tests::an_account_is_seen_whole(&view).await;
+    view.end().await.unwrap();
+}
+
 /// The look follows the link to the sign-in in a private window, types
 /// nothing, and writes down the hosts it met.
 #[tokio::test]

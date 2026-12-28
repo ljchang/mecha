@@ -540,17 +540,8 @@ impl View {
     async fn names_the_account(&self, session: &str) -> Result<bool> {
         let account = serde_json::to_string(&self.place.account.to_lowercase())?;
         let asks = super::signin::ASKS;
-        // Whole: an address that ends in the owner's is someone else's.
-        let asks = format!(
-            r"(() => {{ const b = document.body; if (!b || {asks}) return false;
-             const t = b.innerText.toLowerCase(), a = {account};
-             for (let i = t.indexOf(a); i >= 0; i = t.indexOf(a, i + 1)) {{
-               const before = t.slice(Math.max(0, i - 2), i), after = t.slice(i + a.length);
-               if (!/[\p{{L}}\p{{N}}._%+-]$/u.test(before)
-                 && !/^[.-]?[\p{{L}}\p{{N}}_%+]/u.test(after)) return true;
-             }}
-             return false; }})()"
-        );
+        let shows = include_str!("account.js");
+        let asks = format!("!!document.body && !{asks} && (\n{shows})({account})");
         let said = self
             .ask(session, "Runtime.evaluate", json!({"expression": asks}))
             .await?;
