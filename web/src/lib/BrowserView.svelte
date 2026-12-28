@@ -87,6 +87,16 @@
   let heading = $state();
   let status = $state();
   let session = $state.raw();
+  // Whether the request runs past its box, so that no field is approved unseen.
+  let contents = $state();
+  let hiddenPart = $state(false);
+  const measure = () => { hiddenPart = !!contents && contents.scrollHeight > contents.clientHeight + 1; };
+  $effect(() => {
+    if (!contents) return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(contents);
+    return () => watch.disconnect();
+  });
   const waiting = $derived(run.site && run.running && run.waiting ? [run.id, run.steps].join('/') : '');
 
   async function loadQuestion(signal) {
@@ -187,7 +197,8 @@
       <h3 tabindex="-1" bind:this={heading}>The assistant wants to send this to {card.site}</h3>
       <p>Account <bdi>{card.account}</bdi></p>
       {#if lastPressed(steps)}<p>Last pressed <bdi>{lastPressed(steps)}</bdi></p>{/if}
-      <div class="contents">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="contents" bind:this={contents} role="group" aria-label="What would be sent" tabindex="0">
         <div><strong>{card.method}</strong> <bdi>{card.address}</bdi></div>
         {#if card.content_type}<div>{card.content_type}</div>{/if}
         {#if card.body?.fields}
@@ -202,6 +213,7 @@
           <p>No body</p>
         {/if}
       </div>
+      {#if hiddenPart}<p class="warn">The request is longer than this box. Scroll in it to see all of it.</p>{/if}
       {#if card.send}<button class="main" disabled={busy} onclick={() => decide(card.send)}>Send it once</button>
       {:else}<p>This request already failed. Only future requests can go through.</p>{/if}
       {#if card.allow}
