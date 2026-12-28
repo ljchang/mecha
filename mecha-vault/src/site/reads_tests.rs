@@ -48,7 +48,7 @@ const SOCKETS: [&str; 5] = [
 pub(super) struct Writer {
     pub(super) at: SocketAddr,
     came: Arc<Mutex<BTreeSet<String>>>,
-    posts: Arc<Mutex<Vec<String>>>,
+    pub(super) posts: Arc<Mutex<Vec<String>>>,
 }
 
 impl Writer {
