@@ -268,7 +268,7 @@ mod tests {
                 ..message()
             },
             Message {
-                text: format!("{CODE} for other@acme.example"),
+                text: format!("{CODE} for other@else.example"),
                 ..message()
             },
         ] {
