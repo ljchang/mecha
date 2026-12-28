@@ -14,6 +14,43 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Agent memory gets a backup that can be read (2026-12-28)
+
+#1293, installed at `da26aaef3`. `memory-session backup` refused anything
+under `.mecha` and copied only the database, which cannot be opened without
+its key and authority folder, so the live store had no backup at all.
+`backup-home` copies the three together and opens the copy before keeping it.
+
+- **The first version stopped a forget.** Forgetting a session lists the
+  backups that may still hold it, and a folder that could not be listed made
+  the forget itself fail. It is now reported as something left behind.
+- **Doctor offered a backup as the remedy for a store that could not be
+  read**, which is the one time a new copy cannot help. The first fix then
+  called an unreadable store damaged. Incomplete, unreadable and never backed
+  up are three findings with three remedies.
+- **The clock was guarded one way.** A copy made with the clock behind is
+  not pruned as the oldest; one made with it ahead is never pruned. The last
+  review found it, and it is in HANDOFF.
+- **A watcher waited on a flag that does not exist.** This machine's
+  `gh pr checks` has no `--json`; the script hid the error and read it as
+  "still pending", so it would have waited forever on checks that had passed.
+  Let a poll tell "not yet" from "I could not ask".
+
+### Past attempts come through the shared search (2026-12-28)
+
+#1291, with #1290, live at `63ffa6b9d`. One search now finds notes, past
+attempts the owner corrected, and passages, for web chats and board tasks.
+
+- **Likeness alone handed over the wrong attempts.** Replayed over 236 past
+  web messages with 11 judged attempts, it gave 27 hand-overs, about 4 of
+  them related. Asking also for two shared words, each in at most one
+  conversation in 10, gave 3, all related; one in 20 gave none. The cut-off
+  was chosen on the same messages, by one reader: a sanity check, not a rate.
+- **A task resumed by an answer was not told what its notes cost it**, and
+  the notice promised a web search that `block_sends_after_private` refuses.
+- **One long note kept every later note out**, and the bare count that
+  replaced them still made the run private. It is passed over now.
+
 ### Autopilot: the briefing's board and four small gaps (2026-12-28)
 
 #1294, installed at `c31f3abcb`, then #1295, #1296, #1298 and #1299, live at

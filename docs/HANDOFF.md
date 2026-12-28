@@ -838,16 +838,28 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
   - Steps 2 to 4 (the browser service, the emailed link, recipe repair)
     are not started.
 
-**Work notes (handed to web chats and board tasks since 2026-12-27).** #1272
-and #1282 are merged and installed; HISTORY has the entries and
-`WORK-NOTES-DESIGN.md` the design. Step C of its §12.3 is two thirds done.
-Open work:
-- **No live hand-over had been seen when this was written**, in a web chat or
-  a task. The index gets its `note_vectors` table at the first search on the
-  new build; a serve log line `could not read work notes` means it failed.
-- **Past attempts are next**, through the same door, then deleting the
-  episode and concept hand-overs these replace.
-- **How much the notes help a real task is unmeasured.**
+**Work notes and past attempts (handed to web chats and board tasks).**
+#1272, #1282, #1290 and #1291 are merged and live since the install of
+`63ffa6b9d` on 2026-12-28; HISTORY has the entries and
+`WORK-NOTES-DESIGN.md` the design. Its §12.3 step C is built, apart from the
+deletion below. Open work:
+- **No live hand-over has been seen**, in a web chat or a task: no real one
+  had run on these builds by 21:00Z on 2026-12-28. A serve log line `could
+  not read work notes` means a search failed.
+- **How much the notes help a task is unmeasured.** #1301 (open) is the
+  instrument, design in `MEMORY-BENCHMARK-DESIGN.md` on its branch: arms
+  `none`, `recall` and `recall_notes`, and a development family of made-up
+  tasks. It has never been run on a model, and the held-out family is not
+  written. A failed note write drops its trial from the pass rate, so count
+  failed rows per arm before reading one.
+- **The episode and concept hand-overs stay until that is read.** They look
+  unused and are not: they are the memory experiments' arms
+  (`eval/memory-*.toml`), and `work_notes/writer.rs`, `attempts.rs` and
+  `census/` use parts of them.
+- **Left from #1291's review:** `span_recall`, when the model asks, matches
+  an attempt by likeness alone; `Spans::retraced` drops its queued reminder
+  when the store cannot be read; `Spans::due` is never pruned; and a run with
+  `MECHA_SESSION_KIND=test` on the real store deletes attempt vectors.
 - **A task that gets its first notes partway through is not told that page
   fetches are now refused.** `fetch_notice` covers a start, a resume and an
   answer. Most task notes wait for the first outside read, so they arrive
@@ -865,6 +877,21 @@ Open work:
   words ("Edit images/…", "Regenerate …") match poorly.
 - **Steps D, E and F, the `note` tool, the topic index and the Notes page**
   are not started.
+
+**The nightly memory backup (#1293, on since 2026-12-28).**
+`mecha-memory-backup.timer` runs `mecha memory-session backup-home` at 06:00
+New York time and keeps seven copies. Open work:
+- **It is on the same disk as the store**, so it does not cover losing the
+  disk. A copy elsewhere would carry the key and is the owner's decision.
+- **`restore-home` has never put a real backup back.** Tests cover it on
+  made-up stores. A backup opens only at the mecha home it was made in, and
+  a restore brings back chats forgotten since.
+- **A copy made while the clock was far ahead is never pruned**, takes one of
+  the seven places and keeps `mecha doctor` complaining
+  (`memory_session/backup.rs` and `check_memory_backups`).
+- **Smaller:** the mode of an existing `memory-backups/` folder is not
+  checked, a failed prune reads as a failed backup, and `restore-home` lists
+  the oldest first.
 
 **Recall (on in the owner's web chat since 2026-11-17).** `[features] recall`
 hands a web chat clean passages from earlier chats and runs.
@@ -3247,7 +3274,20 @@ binary is absent |
 
 ## Environment as left
 
-**2026-12-27, what is installed:** `mecha --version` reads `mecha 0.1.25
+**2026-12-28, what is installed:** `mecha --version` reads `mecha 0.1.25
+(git da26aaef3)`, installed at about 20:57Z with `--features
+memory-prototype`. `mecha-slack`, `mecha-triggers`, `mecha-drain` and
+`mecha-serve` were restarted and their start lines read. The web bundle is
+the build of `b3cfbecc5`; nothing under `web/` changed after it.
+`mecha-memory-backup.timer` is enabled, and its first copy
+(`20261228T205853Z`: 448 files, 29,901 rows, 20 MB) opened and matched its
+digests. What each install replaced is in `~/.mecha/deploy-backups/`; before
+going back past `b3cfbecc5`, clear any schedule's `project` line, because an
+older build skips a schedule that has one. The vault's programs still wait
+for the owner's password. This replaces the `mecha`, web and service lines
+below.
+
+**2026-12-27, what was installed then:** `mecha --version` read `mecha 0.1.25
 (git e49cc09a7)`, installed at 19:59Z with `--features memory-prototype`.
 The web bundle is a build of the same commit, read through the 8443 door.
 `mecha-slack`, `mecha-triggers`, `mecha-drain` and `mecha-serve` were
