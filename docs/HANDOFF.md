@@ -835,8 +835,40 @@ open has shipped and is in HISTORY (#902 to #914). Open work:
     panel's `<form class="row">` shares a class name with `MailDesk`'s
     Enter guard, harmless while `isTyping` runs first; the relay ignores a
     cancel; kept invoices are not encrypted at rest.
-  - Steps 2 to 4 (the browser service, the emailed link, recipe repair)
-    are not started.
+  - Invoice recipes in a browser (the invoice part of steps 2 and 3) and
+    recipe repair (step 4) are not started. The browser service, filling a
+    sign-in and the emailed code or link are built, for signed-in sites
+    only; the next item has what is open there.
+
+**Browsing and signed-in sites (`BROWSER-DESIGN.md` §10,
+`SITE-SESSIONS-DESIGN.md` §4).** `browse`, `browse_site`, a passkey for each
+held request (#1297) and emailed sign-in (#1300) are merged, and mecha's half
+is live since the install of `b3cfbecc5` on 2026-12-28; HISTORY has the entry.
+Open work, in the order it has to happen:
+- **The vault's programs here are older than mecha.** They were built from
+  #1292. Until the owner runs `scripts/vault/install.sh` with `--binary`,
+  `--relay` and `--site`, a held request and an emailed sign-in do not work,
+  and a link that opens a new tab never opens in a reading (fixed in #1297).
+- **No real site has been read signed in.** Every measurement is against our
+  own test pages, in a bare Chrome and in the installed units. The first site
+  must allow automated access in its own rules.
+- **No real sign-in mail has been used**, and `VAULT-DESIGN.md` §9's
+  three-day passwordless gate has not run.
+- **Emailed sign-in goes to the owner** for an Outlook address (Graph cannot
+  show the headers are complete), a code printed with a space or a dash, a
+  link through a tracking host, and often a four-digit code, since a year in
+  the mail is a second candidate.
+- **Not run:** two chats on one site at once, and x86_64.
+- Minor, unfixed: a schedule's start can wait 120 s for the vault
+  (`sites_to_read`); `read_step` can drop an open reading without ending it;
+  a proposal released in a terminal with no web app open waits its fifteen
+  minutes; a refused request is recorded as let go (`Reads::take`);
+  `emailed::wait` drops the mail server instead of closing it; no test
+  covers a save that fails between enrolling a site and removing its unused
+  password.
+- **Not built:** `download` in the open browser, a screenshot on a held
+  request's card, unattended writes waiting in Needs you, and a weekly count
+  of holds.
 
 **Work notes and past attempts (handed to web chats and board tasks).**
 #1272, #1282, #1290 and #1291 are merged and live since the install of

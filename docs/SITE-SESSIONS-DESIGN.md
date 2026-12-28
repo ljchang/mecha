@@ -6,8 +6,8 @@ provider limit and the outstanding measurements.
 **Ruled 2026-12-22 (§5). Of step 1 (§4), both walls, their installs and the
 Mac browser's update of itself are built; the Mac's was installed on the
 owner's Mac on 2026-12-22, where the vault's daemon starts the browser. Of
-step 2, all three parts are built. Steps 5 and 6 now let mecha open a site and ask the owner about a request.** Still to come in step 1: a restart nobody logs in after, and
-the installed vault on Linux. The owner on the
+step 2, all three parts are built. Steps 5 and 6 now let mecha open a site and ask the owner about a request.** Still to come in step 1: a restart nobody logs in after. The vault was
+installed on Linux on 2026-12-28 and the wall's tests passed in its units. The owner on the
 first draft, the same day: "i don't want to run a sudo command for each vault
 access. that is the entire point of the vault so that I don't need to
 supervise". Read as: no use of the vault asks for `sudo`, which was so
