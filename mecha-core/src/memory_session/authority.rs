@@ -231,7 +231,8 @@ impl Seal {
         }
     }
 }
-/// The one place a store under a live mecha home is admitted: a request that
+/// The one place the live store under a mecha home is admitted (a copy of it
+/// is admitted by `memory_session::backup` alone): a request that
 /// *is* this process's own home-store request (`memory_home::request`), whole
 /// — not merely one whose database spells its directory, or a manifest could
 /// claim the home store with a key and authority of its own (review of #862).

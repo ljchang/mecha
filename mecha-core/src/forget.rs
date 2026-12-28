@@ -375,9 +375,13 @@ pub fn forget(roots: &Roots, id: &str, graph: &dyn GraphRedactor) -> Result<Repo
             crate::memory_home::backups_dir(&roots.home).display(),
             crate::memory_home::BACKUPS_KEPT,
         )),
-        Err(e) => report
-            .errors
-            .push(format!("agent memory's backups could not be listed: {e}")),
+        // Never an error: forgetting takes nothing out of a backup, so no
+        // retry could clear one and the transcript would be kept for good.
+        Err(e) => report.residue.push(format!(
+            "agent memory's backups ({}) could not be listed ({e}), so whether any still \
+             holds what it kept of this session is unknown",
+            crate::memory_home::backups_dir(&roots.home).display(),
+        )),
     }
     // The episode file a home without the store keeps instead.
     report.attempt(

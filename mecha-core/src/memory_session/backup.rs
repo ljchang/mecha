@@ -11,7 +11,7 @@
 //! The key is beside the copy, as it is beside the live store: this guards
 //! against a damaged or deleted store. It is on the same disk, so it does not
 //! guard against losing the disk, and the folder is as private as the store.
-use super::authority::{credentials, digest, validate_identity};
+use super::authority::{credentials, read, validate_identity};
 use super::SessionMemoryRequest;
 use crate::memory::{KeyFilePolicy, Memory, StorageAccess};
 use crate::memory_experience_bridge::{open_nofollow, write_once};
@@ -19,16 +19,20 @@ use crate::memory_home::{self, Store, BACKUPS_KEPT, BACKUP_LIST};
 use anyhow::{bail, ensure, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Read,
-    os::unix::fs::DirBuilderExt,
+    io::{Read, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
+use zeroize::Zeroizing;
 
 const PROTOCOL: &str = "mecha-memory-backup-v1";
 const PENDING: &str = ".pending-";
+/// Some 150 bytes a file, and the store keeps a few files a session.
+const LIST_MAX: usize = 64 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 struct List {
@@ -71,6 +75,15 @@ fn parts(root: &Path, live: &SessionMemoryRequest) -> SessionMemoryRequest {
     }
 }
 
+/// The directories that hold those parts, and nothing else.
+fn directories(parts: &SessionMemoryRequest) -> [&Path; 3] {
+    [
+        parts.db.parent().expect("a store directory"),
+        parts.key_file.parent().expect("a key directory"),
+        &parts.authority,
+    ]
+}
+
 fn private_dir(path: &Path) -> Result<()> {
     fs::DirBuilder::new()
         .mode(0o700)
@@ -78,10 +91,37 @@ fn private_dir(path: &Path) -> Result<()> {
         .with_context(|| format!("creating {}", path.display()))
 }
 
-fn bytes(path: &Path) -> std::io::Result<Vec<u8>> {
-    let mut out = Vec::new();
-    open_nofollow(path, false)?.read_to_end(&mut out)?;
-    Ok(out)
+/// Read a file through a wiped buffer: one of them is the store's key, and
+/// one is the whole database, which must not have to fit in memory. Gives
+/// its digest, as [`List`] keeps it.
+fn read_through(mut from: fs::File, mut to: impl Write) -> std::io::Result<String> {
+    let mut buffer = Zeroizing::new([0u8; 64 * 1024]);
+    let mut hash = Sha256::new();
+    loop {
+        let n = match from.read(&mut buffer[..]) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        hash.update(&buffer[..n]);
+        to.write_all(&buffer[..n])?;
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Copy one file into a [`Stage`], where nothing else writes: a copy cut
+/// short goes with the stage, so it needs no name of its own meanwhile.
+fn copy(from: &Path, to: &Path) -> std::io::Result<String> {
+    let from = open_nofollow(from, false)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(to)?;
+    let digest = read_through(from, &mut file)?;
+    file.sync_all()?;
+    Ok(digest)
 }
 
 fn sync(dir: &Path) -> Result<()> {
@@ -118,16 +158,15 @@ impl Stage {
         let stage = Self(root.join(format!("{PENDING}{}", uuid::Uuid::new_v4())));
         private_dir(&stage.0)?;
         let to = parts(&stage.0, live);
-        for dir in [
-            to.db.parent().expect("a store directory"),
-            to.key_file.parent().expect("a key directory"),
-            &to.authority,
-        ] {
+        for dir in directories(&to) {
             private_dir(dir)?;
         }
         Ok((stage, to))
     }
-    fn publish(&self, to: &Path) -> Result<()> {
+    fn publish(&self, parts: &SessionMemoryRequest, to: &Path) -> Result<()> {
+        for dir in directories(parts) {
+            sync(dir)?;
+        }
         sync(&self.0)?;
         fs::rename(&self.0, to).with_context(|| format!("moving it to {}", to.display()))?;
         sync(to.parent().expect("a parent directory"))
@@ -189,35 +228,30 @@ pub fn take(home: &Path, now: DateTime<Utc>) -> Result<Option<HomeBackup>> {
         &to.db,
         storage.admitting_home_store(to.db.parent().expect("a store directory"))?,
     )?;
-    write_once(&to.key_file, &bytes(&live.key_file)?)?;
+    copy(&live.key_file, &to.key_file).context("copying the store's key")?;
     for entry in fs::read_dir(&live.authority)? {
         let entry = entry?;
         // A file still being written is not one yet.
         if entry.file_name().to_string_lossy().starts_with(PENDING) {
             continue;
         }
-        let content = match bytes(&entry.path()) {
-            Ok(content) => content,
+        match copy(&entry.path(), &to.authority.join(entry.file_name())) {
+            Ok(_) => {}
             // Forgotten since the walk began.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e).with_context(|| format!("reading {}", entry.path().display())),
-        };
-        write_once(&to.authority.join(entry.file_name()), &content)?;
+            Err(e) => return Err(e).with_context(|| format!("copying {}", entry.path().display())),
+        }
     }
     opens(&to, &live).context("the new backup does not open, so it was not kept")?;
 
     let mut files = BTreeMap::new();
-    for dir in [
-        to.db.parent().expect("a store directory"),
-        to.key_file.parent().expect("a key directory"),
-        &to.authority,
-    ] {
+    for dir in directories(&to) {
         for entry in fs::read_dir(dir)? {
             let path = entry?.path();
             let relative = path.strip_prefix(&stage.0)?.to_str();
             files.insert(
                 relative.context("a file name is not text")?.to_string(),
-                digest(&bytes(&path)?),
+                read_through(open_nofollow(&path, false)?, std::io::sink())?,
             );
         }
     }
@@ -230,7 +264,7 @@ pub fn take(home: &Path, now: DateTime<Utc>) -> Result<Option<HomeBackup>> {
             files,
         })?,
     )?;
-    stage.publish(&path)?;
+    stage.publish(&to, &path)?;
 
     // Newest first, and never the one just made: a clock that was wrong once
     // must not make tonight's copy the oldest.
@@ -274,7 +308,7 @@ pub fn restore(home: &Path, name: &str) -> Result<HomeRestore> {
         target.display()
     );
     let from = root.join(name);
-    let list: List = serde_json::from_slice(&bytes(&from.join(BACKUP_LIST))?)
+    let list: List = serde_json::from_slice(&read(&from.join(BACKUP_LIST), LIST_MAX)?)
         .context("the backup's list of files cannot be read")?;
     ensure!(
         list.protocol == PROTOCOL,
@@ -283,27 +317,19 @@ pub fn restore(home: &Path, name: &str) -> Result<HomeRestore> {
     let (stage, to) = Stage::new(&root, &live)?;
     let source = parts(&from, &live);
     let mut found = 0;
-    for (from_dir, to_dir) in [
-        (source.db.parent(), to.db.parent()),
-        (source.key_file.parent(), to.key_file.parent()),
-        (Some(&*source.authority), Some(&*to.authority)),
-    ] {
-        let (from_dir, to_dir) = from_dir.zip(to_dir).expect("both have directories");
+    for (from_dir, to_dir) in directories(&source).into_iter().zip(directories(&to)) {
         for entry in fs::read_dir(from_dir)? {
             let path = entry?.path();
             let relative = path
                 .strip_prefix(&from)?
                 .to_str()
                 .context("a file name is not text")?;
-            let content = bytes(&path)?;
+            let into = to_dir.join(path.file_name().expect("an entry has a name"));
+            let digest = copy(&path, &into).with_context(|| format!("copying {relative}"))?;
             ensure!(
-                list.files.get(relative) == Some(&digest(&content)),
+                list.files.get(relative) == Some(&digest),
                 "{relative} is not as it was backed up"
             );
-            write_once(
-                &to_dir.join(path.file_name().expect("an entry has a name")),
-                &content,
-            )?;
             found += 1;
         }
     }
@@ -313,7 +339,7 @@ pub fn restore(home: &Path, name: &str) -> Result<HomeRestore> {
         list.files.len() - found
     );
     opens(&to, &live).context("the backup does not open")?;
-    stage.publish(target)?;
+    stage.publish(&to, target)?;
     Ok(HomeRestore {
         name: name.into(),
         path: target.into(),
@@ -514,16 +540,17 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn forgetting_a_session_says_what_the_backups_still_hold() -> Result<()> {
+    /// Keep a session and its note, do `between`, then forget it.
+    fn forgotten(
+        home: &Path,
+        between: impl FnOnce() -> Result<()>,
+    ) -> Result<crate::forget::Report> {
         struct NoGraph;
         impl crate::forget::GraphRedactor for NoGraph {
             fn redact_session(&self, _: &str) -> Result<crate::forget::GraphOutcome> {
                 Ok(crate::forget::GraphOutcome::Absent)
             }
         }
-        let guard = HomeGuard::new();
-        let home = guard.dir();
         memory_home::initialize(home)?;
         let session = crate::session::Session::create(
             &crate::session::Session::default_dir()?,
@@ -538,8 +565,37 @@ mod tests {
             },
         )?;
         note(&store(home)?, &session.meta.id)?;
-        take(home, at(1))?;
-        let report = crate::forget::forget(&crate::forget::Roots::from_env()?, "early", &NoGraph)?;
+        between()?;
+        crate::forget::forget(&crate::forget::Roots::from_env()?, "early", &NoGraph)
+    }
+
+    #[test]
+    fn backups_that_cannot_be_listed_do_not_keep_a_forgotten_transcript() -> Result<()> {
+        let guard = HomeGuard::new();
+        let home = guard.dir();
+        let report = forgotten(home, || {
+            Ok(fs::write(
+                memory_home::backups_dir(home),
+                "not a directory",
+            )?)
+        })?;
+        assert!(report.complete, "{:?}", report.errors);
+        assert!(
+            report
+                .residue
+                .iter()
+                .any(|r| r.contains("could not be listed")),
+            "{:?}",
+            report.residue
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn forgetting_a_session_says_what_the_backups_still_hold() -> Result<()> {
+        let guard = HomeGuard::new();
+        let home = guard.dir();
+        let report = forgotten(home, || take(home, at(1)).map(drop))?;
         assert!(report.complete, "{:?}", report.errors);
         assert!(
             report

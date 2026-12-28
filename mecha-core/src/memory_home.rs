@@ -40,7 +40,8 @@ pub fn dir(home: &Path) -> PathBuf {
 }
 
 /// The database. Its directory is the one place under a mecha home the
-/// session layer admits a store to (`StorageAccess::admitting_home_store`).
+/// session layer admits a live store to (`StorageAccess::admitting_home_store`);
+/// `memory_session::backup` admits the copies it makes of it.
 pub fn db(home: &Path) -> PathBuf {
     dir(home)
         .join("store")
