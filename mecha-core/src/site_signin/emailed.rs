@@ -115,10 +115,7 @@ fn extract(m: Message, to: &str, wants: &Wants) -> Result<Secret, &'static str> 
     match wants {
         Wants::Code { .. } => {
             for word in m.text.split(|c: char| !c.is_alphanumeric() && c != '_') {
-                // Otherwise every word of that length is a second code.
-                if word.contains(|c: char| c.is_ascii_digit()) {
-                    consider(word)?;
-                }
+                consider(word)?;
             }
         }
         Wants::Link { .. } => {

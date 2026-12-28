@@ -36,6 +36,8 @@ impl Wants {
                     && value
                         .bytes()
                         .all(|b| b.is_ascii_digit() || (!digits && b.is_ascii_alphabetic()))
+                    // Otherwise every word of that length is a code.
+                    && value.bytes().any(|b| b.is_ascii_digit())
             }
             Self::Link { host, path: prefix } => {
                 if value.len() > 8192
@@ -98,6 +100,7 @@ mod tests {
             length: 6,
             digits: false,
         };
+        assert!(!mixed.accepts("ABCDEF"));
         assert!(mixed.accepts("A2345z"));
         assert!(!mixed.accepts("A2345!"));
     }
