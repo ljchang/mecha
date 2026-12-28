@@ -133,6 +133,8 @@ async fn mecha(home: &Path, work: &Path, args: &[&str]) -> std::process::Output 
             .args(args)
             .env("MECHA_HOME", home)
             .env("MECHA_SESSION_KIND", "test")
+            // Never the machine's own graph, whether or not a test writes one.
+            .env("MECHA_GRAPH_BIN", home.join("graph"))
             .env_remove("MECHA_SESSION_DIR")
             .env_remove("MECHA_QUESTIONS_DIR")
             .env_remove("MECHA_TRIGGERS_DIR")
@@ -278,4 +280,42 @@ async fn a_trigger_that_asks_parks_a_chat_question_and_waits_on_the_owner() {
     assert!(said.contains("answer it in the web app"), "{said}");
     let after = store.get(&qid).unwrap();
     assert!(after.is_open() && after.answer.is_none(), "{after:?}");
+}
+
+/// The scheduler's unit starts it in the owner's home, the parent of the
+/// mecha home and refused as a workspace. Every delivery made there said the
+/// board could not be read, while the same read worked from a project folder.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_briefing_reads_the_board_when_started_above_the_mecha_home() {
+    let root = Root(std::env::temp_dir().join(format!("mecha-above-{}", Session::new_id())));
+    let (url, _seen, server) = fixture_model(Some("Rain")).await;
+    let (home, workspace) = seed(&root.0, &url);
+    let board = Path::new(env!("CARGO_MANIFEST_DIR")).join("../eval/fixtures/board_server.py");
+    let mut config = std::fs::read_to_string(home.join("config.toml")).unwrap();
+    config.push_str(&format!(
+        "[features]\ngraph = true\n[[mcp]]\nname = \"graph\"\ncommand = \"python3\"\n\
+         args = [{board:?}]\n[mcp.env]\nMECHA_FIXTURE_DIR = {home:?}\n"
+    ));
+    std::fs::write(home.join("config.toml"), config).unwrap();
+    std::fs::write(
+        home.join("board.json"),
+        json!({"v": 1, "next": 2, "tasks": [
+            {"id": "a", "name": "Fold cranes", "status": "next", "due_at": "2026-01-01"}]})
+        .to_string(),
+    )
+    .unwrap();
+    mecha_core::flock::write_script(&home.join("graph"), "#!/bin/sh\necho '[]'\n").unwrap();
+    let trigger = home.join("triggers/morning.toml");
+    let mut file = std::fs::read_to_string(&trigger).unwrap();
+    file.push_str("list_asks = true\n");
+    std::fs::write(&trigger, file).unwrap();
+
+    let out = mecha(&home, &root.0, &["trigger", "run", "morning"]).await;
+    server.abort();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    let sent = std::fs::read_to_string(workspace.join("notified.txt")).unwrap();
+    assert!(sent.contains("Fold cranes · overdue"), "{sent}\n{said}");
+    assert!(!sent.contains("could not be read"), "{sent}\n{said}");
 }
