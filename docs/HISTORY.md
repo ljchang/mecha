@@ -31,11 +31,10 @@ its key and authority folder, so the live store had no backup at all.
 - **The clock was guarded one way.** A copy made with the clock behind is
   not pruned as the oldest; one made with it ahead is never pruned. The last
   review found it, and it is in HANDOFF.
-- **A watcher waited on a flag that was not there.** This machine's `gh` is
-  2.45.0, whose `pr checks` has no `--json` (newer ones do); the script hid
-  the error and read it as "still pending", so it would have waited forever
-  on checks that had passed.
-  Let a poll tell "not yet" from "I could not ask".
+- **A watcher waited forever on checks that had passed.** It used
+  `gh pr checks --json` again, the trap recorded under 2026-08-29. The new
+  part: it read the hidden error as "still pending". Let a poll tell "not
+  yet" from "I could not ask".
 
 ### Past attempts come through the shared search (2026-12-28)
 
@@ -13662,7 +13661,8 @@ pass. Each one looked like evidence. Two of them printed the failure and were
 read past. (The `gh pr checks --json` failure recurred on 2026-09-28: a PR
 watcher across #376's seven passes used it with `2>/dev/null`, so its
 failing-check branch never ran. Every check passed, so nothing was missed; the
-plain tab-separated output is the form that works.) The general lesson: **a
+plain tab-separated output is the form that works. And on 2026-12-28, on #1293: this
+machine's `gh` is 2.45.0, and newer ones do have the flag.) The general lesson: **a
 check that cannot go red is not a check, and the only way to tell which kind
 you have is to break the thing and watch it fail.** Reverting the fix before
 trusting the test is seconds of work; not one of these survived that step, and
