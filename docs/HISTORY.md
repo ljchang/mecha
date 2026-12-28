@@ -14,6 +14,32 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Autopilot: the briefing's board and four small gaps (2026-12-28)
+
+#1294, installed at `c31f3abcb`, then #1295, #1296, #1298 and #1299, live at
+`b3cfbecc5`. The rules are in `ARCHITECTURE.md`.
+
+- **The 07:00 briefing said the task board could not be read.** The
+  scheduler starts in the home folder, `setup` refuses a workspace that
+  contains the mecha home, and `asks::board` passed none. Every earlier check
+  had started inside the checkout. Run a scheduled path from the folder the
+  unit starts in.
+- **An offer for a kind of task was also permission to start it.**
+  `AutoStarts::kinds` was derived from `capture::offer`, so offering help
+  with a decision would have let mecha start one by itself. It is a fixed
+  list now.
+- **Removing "ask first" from a prompt also removed how to ask.** A decision
+  and a wait should look before asking, but the same bullets held the only
+  words saying a question ends the run. The pull request's review found it.
+- **The owner's answer could be spent on a job that then stuck.** Choosing
+  Reply after while a decision waited made the close refuse, after the
+  answer was recorded, and every retry met the same refusal. The job now ends
+  and the task stays for the reply. Decide what can refuse before consuming
+  an answer nobody can give twice.
+- **Filtered tests missed a list that names every tool.** `ask_decision` was
+  absent from `READ_ONLY_WRITERS`; only the full suite on the four branches
+  combined said so.
+
 ### Locks and scripts that looked busy with nobody using them (2026-12-27)
 
 #1288, and the change that carries this entry. A program being started holds a
