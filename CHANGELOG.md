@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was saved, the row says so and the task stays open. After the task
   ends, you can plan new work on the same thread.
 
+- **The morning briefing can read the task board again.** The scheduler starts
+  in your home folder, which mecha refuses as a workspace, so the briefing said
+  the task board could not be read and left out finished and stuck tasks.
 - **mecha no longer says something is busy when nothing is using it, in more
   places.** The outbox, learned rules, draft forecasts, a chat's memory,
   watched checks, task reading and forgetting a chat could each look locked for a moment while
