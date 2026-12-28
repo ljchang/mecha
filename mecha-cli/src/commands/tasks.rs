@@ -5759,6 +5759,7 @@ pub(crate) struct Reach {
     mail_thread: Option<String>,
     /// Whether this run can ask the owner to approve a plan before drafting.
     propose_plan: bool,
+    /// Whether this run can save a watch on the task.
     wait_for: bool,
     /// The graph lookups present, in the order a run would reach for them.
     graph: Vec<String>,
@@ -6274,7 +6275,7 @@ fn work_prompt(
         Some("assemble-and-draft") if reach.propose_plan => p.push_str("This is a task to gather material and write a draft. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait. After the answer, do your steps and stage the draft for the owner. Send nothing.\n"),
         Some("look-up") => p.push_str("This is a look-up: find the answer and say where you found it.\n"),
         Some("reach-someone") => p.push_str("This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n"),
-        Some("decide") => p.push_str("Gather real options from what you can read. Explain what each means for the owner, where each fact came from and what is unknown. If you cannot find at least two real options, say so and stop. Otherwise ask the owner to choose with `ask_user`, giving the choices in `options`. Never choose or act on an option, even after the owner answers. Send nothing.\n"),
+        Some("decide") => p.push_str("Gather real options from what you can read. Explain what each means for the owner, where each fact came from and what is unknown. If you cannot find at least two real options, say so and stop. Otherwise ask the owner to choose with `ask_user`, giving the choices in `options`. Never choose or act on an option yourself. When the owner has answered, write down their choice and the next steps it leaves for them, then stop. Send nothing.\n"),
         Some("wait-for") if reach.wait_for => p.push_str("Find what you can read that would show the event. Call `wait_for` alone to save the wait. In `then`, say to tell the owner when it happens. If nothing you can read would show it or the wait cannot be saved, say so plainly and use `ask_user` to ask what to watch. Never claim to be watching without a saved wait.\n"),
         Some("wait-for") => p.push_str("You cannot save a wait here. Say so plainly and do not claim to be watching.\n"),
         // Together means the owner has a part in it. A task just added has
@@ -6425,7 +6426,17 @@ fn work_prompt(
     // yourself, and *then* ask about what is left.
     // Decisions and waits need evidence before a question.
     let look_first = matches!(field("shape"), Some("decide" | "wait-for"));
-    if !look_first {
+    if look_first {
+        // The tool's own words say to wait for the answer. A parked question
+        // ends the run, so every shape that asks must be told how.
+        p.push_str(
+            "- Look first, then ask everything in one `ask_user` call. The run ENDS on your \
+         question and resumes later with the owner's answer as the next turn, so a second \
+         question costs them another morning. Do not ask what you can find out. Say where \
+         you got to in your last words, because they are what you will be reading when you \
+         come back.\n",
+        );
+    } else {
         p.push_str(
             "- Before you start, work out what you actually need from the owner, and ask it \
          FIRST — in one `ask_user` call covering everything. Not one sentence: list every \
@@ -7461,7 +7472,7 @@ mod tests {
     #[test]
     fn decisions_and_waits_look_first_and_leave_the_choice_to_the_owner() {
         for (shape, words) in [
-            ("decide", "Gather real options from what you can read. Explain what each means for the owner, where each fact came from and what is unknown. If you cannot find at least two real options, say so and stop. Otherwise ask the owner to choose with `ask_user`, giving the choices in `options`. Never choose or act on an option, even after the owner answers. Send nothing."),
+            ("decide", "Gather real options from what you can read. Explain what each means for the owner, where each fact came from and what is unknown. If you cannot find at least two real options, say so and stop. Otherwise ask the owner to choose with `ask_user`, giving the choices in `options`. Never choose or act on an option yourself. When the owner has answered, write down their choice and the next steps it leaves for them, then stop. Send nothing."),
             ("wait-for", "Find what you can read that would show the event. Call `wait_for` alone to save the wait. In `then`, say to tell the owner when it happens. If nothing you can read would show it or the wait cannot be saved, say so plainly and use `ask_user` to ask what to watch. Never claim to be watching without a saved wait."),
         ] {
             let mut task = from_mail();
@@ -7470,6 +7481,9 @@ mod tests {
             let p = work_prompt(&task, "", None, true, &reach());
             assert!(p.contains(words), "{p}");
             assert!(!p.contains("propose_plan") && !p.contains("ask it FIRST"), "{p}");
+            for how in ["one `ask_user` call", "The run ENDS on your", "last words"] {
+                assert!(p.contains(how), "{how}: {p}");
+            }
             assert!(p.contains("mail__mail_get_thread"));
         }
     }
