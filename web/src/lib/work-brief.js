@@ -5,7 +5,7 @@ export function runHref(p) {
 export function progressLabel(p) {
   if (p.state === 'person') return p.line || 'Waiting on ' + p.person + ' since ' + new Date(p.since).toLocaleString();
   return ({
-    working:'Working', draft_ready:'Draft ready', done:'Done', failed:'Failed', stopped:'Stopped',
+    working:'Working', no_report:'No report was saved', draft_ready:'Draft ready', done:'Done', failed:'Failed', stopped:'Stopped',
     approve:'Waiting on you · approve', tell:'Waiting on you · answer', decide:'Waiting on you · decide', do:'Waiting on you · act',
   })[p.state] ?? 'Status unavailable';
 }

@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Mail jobs now finish when mecha saves a report or you answer the
+  decision question.** Open the report from the thread. If no report
+  was saved, the row says so and the task stays open. After the task
+  ends, you can plan new work on the same thread.
+
+- **The morning briefing can read the task board again.** The scheduler starts
+  in your home folder, which mecha refuses as a workspace, so the briefing said
+  the task board could not be read and left out finished and stuck tasks.
 - **mecha no longer says something is busy when nothing is using it, in more
   places.** The outbox, learned rules, draft forecasts, a chat's memory,
   watched checks, task reading and forgetting a chat could each look locked for a moment while
@@ -119,6 +127,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps the newest seven; `restore-home` puts one back. Install
   `scripts/mecha-memory-backup.timer` to run it nightly. `mecha doctor` says
   when the newest is missing or old.
+- **Tasks shows what’s running now.** Activity and the task card show
+  the turn and what mecha is doing, such as **turn 14 · reading a file**.
+  If several tools are running, the line says how many more.
 - Board tasks with recall and work notes enabled receive earlier notes
   for the task even when embeddings are down. Fresh tasks of every shape
   search by name. The first outside read can bring in quarantined notes.
@@ -141,6 +152,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offer on the card. `mecha tasks labels` shows how often you corrected
   a label.
 
+- **Two more tasks can be shared.** Start a decision to see the options
+  and choose for yourself. Start a wait to have mecha watch for an event
+  and tell you when it happens. Neither starts on its own. Tasks already
+  on your board keep their lane.
+
 - **Choose which tasks mecha starts on its own.** Turn on look-ups,
   contact tasks or drafts in Tasks → Schedules or with `mecha tasks auto`.
   All start off. Each sweep can start one task. Only a request for
@@ -153,6 +169,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   receive matching notes before passages. A chat receives quarantined
   notes automatically only after it has read outside content. The
   `work_notes` row in `mecha features` reports deliveries and holds.
+- **Give a schedule a project** in Tasks → Schedules or with
+  `mecha trigger add --project ID`. Its runs show the current project
+  name in Activity. Clear the label before a downgrade. Older versions
+  skip schedules with a `project` field.
 - **Tasks can be grouped by project.** Create or adopt a project, pin
   it, turn it into a checklist, or archive it with its tasks. Drag tasks
   between sections or choose a project in Edit. New task also takes a

@@ -1,19 +1,17 @@
 <script>
+  import ProjectName from './ProjectName.svelte';
+  import { projectName } from './projects.js';
   import WebAddress from './WebAddress.svelte';
   import { untrack } from 'svelte';
   import { apiFetch as fetch } from './api.js';
-  import { DAYS, KINDS, STARTERS, atIn, cronOf, permissionWords, presetOf, slugFrom, validName } from './jobs.js';
-  // New job / Edit job (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the
-  // web, step 2). The fields the form owns — what to ask, a one-line
-  // description, the schedule, its zone, an optional check, and whether the run is handed what
-  // it said last time — and on/off. Whatever else the job's file says is
-  // shown and kept, never edited here (serve/jobs.rs).
+  import { DAYS, KINDS, STARTERS, atIn, cronOf, jobRequest, permissionWords, presetOf, slugFrom, validName } from './jobs.js';
+  // Fields outside the form are shown and kept by serve/jobs.rs.
   //
   // `job` is null for New job. `defaultTimezone` is `[agent] timezone`.
   // `draft` is what a chat handed over (`{prompt, description}`, step 3): a
   // New job opens holding it instead of blank, and nothing is saved until
   // the owner saves.
-  let { noun = 'job', paused = false, job = null, draft = null, defaultTimezone = 'UTC', onclose = () => {}, onsaved = () => {} } = $props();
+  let { projects = null, created, noun = 'job', paused = false, job = null, draft = null, defaultTimezone = 'UTC', onclose = () => {}, onsaved = () => {} } = $props();
 
   // The form is seeded once from the job it opened on; the parent keys it
   // by job, so a different job is a fresh form, never a re-seed under edits.
@@ -23,6 +21,15 @@
   let name = $state(seed.job?.name ?? '');
   let nameTouched = $state(editing);
   let description = $state(seed.job?.description ?? seed.draft?.description ?? '');
+  let project = $state(seed.job?.project_id ?? '');
+  let pick = $state(false);
+  let projectButton = $state();
+  function choose(p, fresh) {
+    if (fresh) created(p);
+    project = p?.node_id ?? '';
+    pick = false;
+    projectButton?.focus();
+  }
   let prompt = $state(seed.job?.prompt ?? seed.draft?.prompt ?? '');
   let preset = $state(presetOf(seed.job?.schedule ?? '0 7 * * *'));
   let timezone = $state(seed.job?.timezone ?? seed.tz);
@@ -84,7 +91,7 @@
   }
 
   const canTry = $derived(validName(name) && watching.trim() && program.trim() && !saving && !trying);
-  const ready = $derived(validName(name) && prompt.trim() && cron && preview?.next?.length && !preview?.error && !saving && !trying && (!conditional || canTry));
+  const ready = $derived(!(pick && projects) && validName(name) && prompt.trim() && cron && preview?.next?.length && !preview?.error && !saving && !trying && (!conditional || canTry));
 
   async function submit(tryOnly) {
     if (tryOnly ? !canTry : !ready) return;
@@ -92,11 +99,11 @@
     saving = !tryOnly;
     sample = null;
     error = '';
-    const request = {
-      name, create: !editing, version: job?.version, prompt: tryOnly ? 'Check preview' : prompt,
+    const request = jobRequest(seed.job, {
+      name, project, prompt: tryOnly ? 'Check preview' : prompt,
       description, schedule: tryOnly ? '@daily' : cron, timezone, enabled, carry_last_answer: carry, list_asks: listAsks,
       check: conditional ? { watching, program, ...(address ? { address } : {}) } : null, clear_check: !conditional,
-    };
+    });
     try {
       const r = await fetch(tryOnly ? '/api/jobs/check' : '/api/jobs/save', {
         method: 'POST',
@@ -156,6 +163,23 @@
       {:else if !name && description.trim()}<span class="bad">give it a name — lowercase letters, digits, - and _</span>{/if}
     {/if}
   </label>
+
+  {#if projects || project}
+    <div class="field">
+      <span class="label">Project</span>
+      {#if projects}
+        <button bind:this={projectButton} aria-expanded={pick} onclick={() => pick = !pick}>
+          {projectName(projects, project) ?? (project ? 'Project unavailable' : 'No project')}
+        </button>
+        {#if pick}
+          <ProjectName {projects} picker {choose} cancel={() => pick = false} />
+        {/if}
+      {:else}
+        <span class="hint">Project unavailable</span>
+        <button onclick={() => project = ''}>Clear project</button>
+      {/if}
+    </div>
+  {/if}
 
   <div class="field">
     <span class="label">When</span>
@@ -260,7 +284,7 @@
   .hint { font-size: 12px; color: var(--text-muted); line-height: 1.45; }
   .bad { font-size: 12px; color: var(--hazard); line-height: 1.45; }
   .fromchat { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); border-left: 2px solid var(--accent-400); padding-left: 12px; }
-  textarea, input[type='text'], input[type='time'], input[type='number'], select {
+  .form :global(.project-name input), textarea, input[type='text'], input[type='time'], input[type='number'], select {
     font: inherit; font-size: 14px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-900); border-radius: var(--radius-chip); padding: 9px 10px; min-height: 44px; box-sizing: border-box;
   }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -279,7 +303,7 @@
   .facts { display: flex; flex-direction: column; gap: 4px; border-left: 2px solid var(--accent-900); padding-left: 12px; }
   .facts p { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; overflow-wrap: anywhere; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  button { font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius-chip); min-height: 44px; padding: 8px 12px; cursor: pointer; }
+  .form :global(.project-name button), button { font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--surface); border: 1px solid var(--accent-700); border-radius: var(--radius-chip); min-height: 44px; padding: 8px 12px; cursor: pointer; }
   button.primary { color: var(--accent-400); border-color: var(--accent-400); }
   button:disabled { opacity: 0.5; cursor: default; }
   button.plain { border-color: transparent; background: none; }

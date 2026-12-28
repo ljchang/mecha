@@ -266,6 +266,11 @@ impl Tool for ProposeJob {
                  {INSTEAD}"
             )));
         };
+        if input.get("project").is_some() {
+            return Ok(ToolOutput::err(
+                "Only the owner can choose a project for a schedule.",
+            ));
+        }
         let field = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or("");
         let now = self.clock.now();
         let mut asked = match job_proposal::admit(
@@ -421,6 +426,16 @@ mod tests {
             let out = t.call(input, &ctx(Some("s"), None)).await.unwrap();
             assert!(out.is_error && out.content.contains("code mode"));
         }
+        assert!(store.items().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_chat_cannot_file_a_schedule_under_a_project() {
+        let (_dir, store, tool) = tool();
+        let mut input = weekday_summary();
+        input["project"] = json!("proj-basket");
+        let out = tool.call(input, &ctx(Some("s"), None)).await.unwrap();
+        assert!(out.is_error && out.content.contains("project"));
         assert!(store.items().unwrap().is_empty());
     }
 

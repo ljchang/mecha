@@ -5,6 +5,7 @@ import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
 registerHooks({
   load(url, context, next) {
+    if (url.endsWith('?url')) return { format: 'module', shortCircuit: true, source: 'export default ""' };
     if (!url.endsWith('.svelte') && !url.endsWith('.svelte.js')) return next(url, context);
     const source = readFileSync(new URL(url), 'utf8');
     const compiler = url.endsWith('.svelte') ? compile : compileModule;
@@ -84,6 +85,13 @@ for (const width of [390,420,1440]) {
   assert.match(rest(activeWork),/Working/);
   assert.ok(rest({...activeWork,progress:{...activeWork.progress,run:'elm'}}).includes('#autopilot/run/elm'));
   assert.match(rest(ready),/Draft ready/);
+  const missing = rest({status:'started',progress:{state:'no_report',session:'elm'}});
+  assert.match(missing,/No report was saved/);
+  assert.doesNotMatch(missing,/Open report|Plan this/);
+  const done = rest({status:'started',progress:{state:'done',session:'elm',report:'task-elm'}});
+  assert.match(done,/Open report/);
+  assert.match(done,/Plan this/);
+  assert.doesNotMatch(rest({status:'started',progress:{state:'done',session:'elm'}}),/Open report/);
   assert.match(rest(waitingFor),/Waiting for Ana and Bo since/);
   assert.match(rest(partial),/Ana answered\. Waiting for Bo\./);
   const card = waitOf({wait:{kind:'reply',state:'waiting',people:partial.progress.line}});

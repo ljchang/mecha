@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { compile, compileModule } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { tasks as demoTasks, taskPlan as demoPlan, outboxDetail } from '../src/demo/fixtures.js';
-import { TAG_CHOICES, isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, planGate, planReveal, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView, waitOf, sentDraftText } from '../src/lib/task-view.js';
+import { tasks as demoTasks, taskOffers, taskPlan as demoPlan, outboxDetail } from '../src/demo/fixtures.js';
+import { SHAPES, defaultLane, TAG_CHOICES, isHarnessMailName, taskTitle, boardColumns, cachedPlan, columnOf, captureDue, capturesTask, sheetAction, tagChoices, commentAction, filterTasks, orderTasks, planGate, planReveal, proposalGate, planSummary, readingOf, running, stateOf, taskRoute, taskView, waitOf, sentDraftText } from '../src/lib/task-view.js';
 import { openTaskCard, openTaskPlan, takeTaskPlan, watchTaskPlans } from '../src/lib/question-resume.js';
 import { questionActions, questionState, startTask, steerTask, writeTask } from '../src/lib/run-actions.js';
 
@@ -199,6 +199,7 @@ test('an owed reply stays on both cards and offers Start through its chosen lane
     assert.match(html, /spruce/);
   }
   assert.match(draw(row), />Start</);
+  assert.match(draw({ ...row, shape: 'wait-for', status: 'waiting' }), />Start</);
   for (const bad of [{ returned: 'unknown' }, { closing: 'unknown' }]) {
     const html = draw({ ...row, reply_owed: { ...row.reply_owed, ...bad } });
     assert.match(html, /unknown/);
@@ -586,11 +587,12 @@ test('Activity shows a mail title in the open detail and links the task by id', 
 });
 
 test('the result warning precedes the answer and the run keeps its drafts and earlier unread history', () => {
-  const row = { key: 'r', kind: 'trigger', name: 'lanterns', state: 'done', questions: [],
+  const row = { key: 'r', kind: 'trigger', name: 'lanterns', project: 'Green lamps', state: 'done', questions: [],
     result: { id: 'r', unread: true }, taint: { untrusted: false } };
   const result = { id: 'r', answer: 'Count the wicks', earlier: ['first'], taint: { untrusted: true },
     drafts: [{ id: 'wax', status: 'pending', summary: 'Request more wax' }] };
   const props = { row, result, now: 0 };
+  assert.match(render(RunCard, { props }).body, /Green lamps/);
   assert.doesNotMatch(render(RunCard, { props }).body, /Count the wicks|Mark read/);
   const html = render(RunCard, { props: { ...props, open: true } }).body;
   assert.match(html, /outside content[\s\S]*Count the wicks[\s\S]*Request more wax[\s\S]*1 earlier run unread[\s\S]*Drafts[\s\S]*Mark read/);
@@ -624,6 +626,51 @@ const reply = { ...contact, name: 'Mail from parts@example.com', captured_from: 
 const draft = { ...contact, shape: 'assemble-and-draft',
   offer: "mecha can gather the material and write a draft, after you approve its plan." };
 
+test('every shape follows the board lane and offer rules for typed and mail tasks', () => {
+  const rust = readFileSync(new URL('../../mecha-core/src/capture.rs', import.meta.url), 'utf8');
+  const lanes = rust.match(/fn lanes_depend_on_the_shape_and_the_mail_name\(\)[\s\S]*?\] \{/)[0];
+  const cases = [...lanes.matchAll(/\(([A-Z]\w*), (\w+), (\w+)\)/g)];
+  const word = name => name.replace(/(?!^)[A-Z]/g, '-$&').toLowerCase();
+  assert.deepEqual(cases.map(([, name]) => word(name)).sort(), SHAPES.map(([key]) => key).sort());
+  for (const [, name, typed, mail] of cases) {
+    const shape = word(name);
+    for (const [source, lane] of [
+      [old, word(typed)],
+      [reply, word(mail)],
+      [{ ...reply, name: 'Open the crates' }, 'yours'],
+      [{ ...reply, name: null }, 'yours'],
+    ]) {
+      const row = { ...source, shape, lane, offer: taskOffers[shape] ?? 'unexpected' };
+      assert.equal(defaultLane(row), lane, shape);
+      assert.equal(readingOf(row).offer, lane === 'yours' ? null : taskOffers[shape], shape);
+      assert.equal(readingOf({ ...row, lane: 'shared' }).offer, lane === 'shared' ? taskOffers[shape] : null, shape);
+    }
+  }
+});
+
+test('new offers wait for Start and an old decision stays yours until shared', () => {
+  for (const shape of ['decide', 'wait-for']) {
+    const row = demoTasks.items.find(t => t.shape === shape && t.lane === 'shared');
+    const html = draw(row);
+    assert.ok(html.includes(taskOffers[shape]));
+    assert.match(html, />Start<\/button>/);
+  }
+  const saved = { ...old, shape: 'decide', lane: 'yours', offer: taskOffers.decide };
+  assert.deepEqual(readingOf(saved), {
+    shape: 'decide', chip: 'Yours', offer: null,
+    move: { label: 'Share with mecha', lane: 'shared' },
+  });
+  assert.match(draw(saved), /Share with mecha/);
+});
+
+test('a wait offer is hidden while the task is already waiting', () => {
+  const row = { ...contact, shape: 'wait-for', offer: taskOffers['wait-for'] };
+  for (const change of [{ status: 'waiting' }, { waiting_on: 'Pip' }, { wait }, { wait: { ...wait, state: 'expired' } }]) {
+    assert.equal(readingOf({ ...row, ...change }).offer, null);
+  }
+  assert.equal(readingOf({ ...row, waiting_on: '', wait: { ...wait, state: 'cancelled' } }).offer, row.offer);
+});
+
 test('drafts are shared only with a safe name and an offer waits for Start', () => {
   for (const row of [draft, { ...reply, shape: draft.shape, offer: draft.offer }]) {
     assert.equal(readingOf(row).offer, draft.offer);
@@ -649,7 +696,7 @@ test('sharing a contact task takes a separate tap from starting it', () => {
     });
     assert.match(draw(saved), /Share with mecha/);
     for (const change of [
-      { lane: 'mecha' }, { shape: 'decide' }, { session: 'lamp' }, { run: {} },
+      { lane: 'mecha' }, { shape: 'owner-only' }, { session: 'lamp' }, { run: {} },
       { waiting_on: 'mecha' }, { waiting_on: 'mecha', stalled: true },
       { status: 'done' }, { status: 'dropped' }, { status: 'future' }, { offer: undefined },
     ]) assert.equal(readingOf({ ...row, ...change }).offer, null);
@@ -782,11 +829,17 @@ test('a dismissed question is history on the task card', () => {
 });
 
 test('the running card offers steering but no status move, and shows only run evidence', () => {
-  const html = draw({ ...live, run: { turn: 3, current_tool: 'read', summary: 'unverified' } }, { board: true });
+  const t = { ...live, run: { live: { turn: 3, tool: 'fs_read', more: 2 }, summary: 'unverified' } };
+  const row = { ...t.run, kind: 'task', task: t.id, state: 'running', questions: [] };
+  const html = draw(t, { board: true });
   assert.match(html, /Steer the live run/);
-  assert.match(html, /turn 3/);
-  assert.match(html, /read/);
-  assert.doesNotMatch(html, /unverified|Move…|work on it|>drop</);
+  const run = render(RunCard, { props: { row, now: 0 } }).body;
+  for (const card of [run, html, draw(t, { open: false, grouped: true })]) {
+    assert.match(card, /turn 3 · reading a file and 2 more/);
+    assert.doesNotMatch(card, /fs_read|unverified|Move…|work on it|>drop</);
+  }
+  assert.doesNotMatch(draw({ ...t, stalled: true }), /turn 3/);
+  assert.doesNotMatch(draw({ ...live, run: { turns: 9, current_tool: 'lamp_tool' } }), /turn 9|lamp_tool/);
 });
 
 test('an unsaved draft outranks a poll and never fills the instruction box', () => {

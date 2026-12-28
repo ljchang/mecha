@@ -7334,8 +7334,8 @@ graph dropped the reading. For other names, including earlier mail captures,
 `capture::read_shape` asks one quarantined question about the name alone,
 with no tools or history. Only a closed shape survives. An unknown shape
 defaults to Yours and an unknown lane always means Yours. `capture::lane_of`
-gives a non-mail look-up to mecha and makes `ReachSomeone` and
-`AssembleAndDraft` Shared. For mail, only a name matching
+gives a non-mail look-up to mecha and makes `ReachSomeone`,
+`AssembleAndDraft`, `Decide` and `WaitFor` Shared. For mail, only a name matching
 `capture::is_harness_mail_name` can be shared.
 Older names may carry sender prose into the opening instruction. Mail
 look-ups and all other shapes stay Yours. For a non-mail task the owner
@@ -7355,6 +7355,11 @@ makes the call or sends the message. For `AssembleAndDraft`, mecha
 offers to gather material and write a draft after the owner approves
 the plan. Only a run with `propose_plan` in its registry gets the
 instruction to call it first. The draft still goes through the outbox.
+`Decide` asks the owner to choose with `ask_user` only after finding at
+least two real options. The run gives sources and gaps and takes no action
+on the choice. `WaitFor` uses `wait_for` or asks what to watch if it cannot
+save a check. Suppress that offer while the status is `waiting`, a wait
+is open (`waiting` or `expired`), or `waiting_on` names someone.
 A refused or cut-off reply is read as `unknown`, not retried: asking
 the same name again gets the same answer, and it would hold every
 later task behind it. A provider error, or a graph read or write
@@ -7417,8 +7422,10 @@ against the harness application it replaces.
 **Only the owner can turn an offer into an automatic start** (W1).
 `capture::auto::AutoStarts` keeps the time each kind was turned on in
 `task-auto.json` under the mecha home. A project must never supply it.
-Unknown keys survive edits. An unreadable file stops starts and reaches
-doctor. The card and the sweep both use `tasks::offer_for`. A reply owed
+Only `reach-someone`, `assemble-and-draft` and `look-up` can start this way.
+Keep `AutoStarts::kinds` separate from offers so a saved key cannot turn
+on a new offer. Unknown keys survive edits. An unreadable file stops starts
+and reaches doctor. The card and the sweep both use `tasks::offer_for`. A reply owed
 has its own manual Start. The ordinary offer checks the actual mail name
 even when a stale lane says Shared.
 
@@ -7513,8 +7520,9 @@ Notes travel on stdin and stay out of the receipt and the child's arguments.
 After creation the web handler calls `task_work` for mecha or Together.
 A refusal is part of a successful capture response so the form closes and
 the owner sees why the task did not start. Editing a lane never starts work.
-A shared lane asks for the plan by itself in `work_prompt`: a task just
-added has no shape yet, and Together says the owner has a part in it.
+When the shape has no instruction of its own, a shared lane asks for a plan
+in `work_prompt`. A task just added may have no shape yet, and Together says
+the owner has a part in it.
 
 **A filing changes no status.** `TaskBoard` uses one pointer capture and
 edge scroller for Projects and Board. A folded project keeps its drop target.
@@ -7959,7 +7967,7 @@ run's *outbound* act surviving the run's end, and nothing let a run's
 a page open in a hand and wrong for a task, where the honest case is that
 nobody answers until morning. So `ParkingAsker` cancels the run's own token
 (keeping the partial turn, exactly as Ctrl-C does), stores the question, and
-`waiting_on` moves to the owner; answering **is** resuming — the answer
+`waiting_on` moves to the owner. An answer normally resumes the run. It
 becomes the next user turn of the conversation that asked, in the jail it
 asked from, with its plan rehydrated. No slot and no cached prefix are held
 overnight, and the ball-passing needed no new noun, because `waiting_on`
@@ -10954,13 +10962,23 @@ use one feed. Only harness words and counts go on the line. Keep a
 failed read and a paused scheduler visible even when no run is live.
 `GET /api/background`
 (`serve/background.rs`, core) is read-only: the trigger ledger's last seven
-days from its tail plus live markers (`live_names`/`peek`, never `running`,
+days from its tail plus live markers (`live_markers`, never `running`,
 which clears), woken follow-ups' states from their workflow events, and the
 `mecha-*` systemd timers in two bounded `systemctl` calls. Each section is
 `{rows}`, `{error}` or (jobs) `{unavailable}`, so one unreadable store never
 blanks another and none renders its failure as empty; `RunStatus::Unknown`
 and an unnamed state are `unknown`, never done, and a waiting row whose
 question the store shows closed is done.
+
+**Live activity belongs to the marker.** `RunMarkers::events` tracks
+outstanding calls by id off the run's path. Only the turn, first tool
+name and count of other calls reach the marker. Serialize updates with
+start and clear, and check the writer's pid and session before replacing
+the file. A late update could otherwise bring a finished run back or
+overwrite its successor. Stop and steer have their own files.
+Both cards use the pid-checked `live_markers` scan. Match a task's session
+too, since its transcript may still show an earlier run's turn count.
+Chat follow-ups have workflow events alone.
 
 The server reads the board through `board::polled_board`, which
 `/api/background` and `/api/asks` share for five seconds, and checks
@@ -11233,7 +11251,28 @@ uses the existing task runner and the owner's reviewed version.
   reply-all from the approved address count. Keep the envelope policy
   on the outbox item. Check all new recipients and require explicit
   approval for extras on the held reply list. Only an owner release
-  with a matching delivery receipt can finish the brief.
+  with a matching delivery receipt can finish a mail deliverable.
+- **A local deliverable needs its own evidence.** A completed task run
+  or question resume must change the bytes of `report.md` in its task
+  folder. Read at most 1 MiB plus one byte through directory descriptors
+  without following links. Refuse a shared or nonregular file, blank or
+  invalid text and unfilled blanks. Keep the digest on the item before
+  moving the board. The file route checks the digest again on open.
+  A previous run can leave a perfectly good file in the same folder.
+- **Only `ask_decision` reserves the final question id.** Save it on the
+  running item under the question lock before publishing the question.
+  Several questions can park in one turn. Only an owner answer on that
+  id and task in a recorded session counts. It needs no model resume.
+  Missing evidence on an older record proves nothing.
+- **Close through `tasks::set` before binding the id.** The graph and
+  closure log name the harness for a report and the owner for a decision.
+  As for a confirmed send, run the close hooks and skip closure appraisal.
+  Recheck the evidence on retry. A matching closure already on the board
+  needs only the binding.
+- **A reply still owed never holds a report or decision open.** The owner
+  can choose Reply after while a decision waits. The job ends and the task
+  stays for the reply, as for any other finished work. Refusing the close
+  spent the owner's answer and left the job stuck.
 - **One door writes** (`Store::record`, also used by `Store::apply`). It takes an act, not a record, and
   validates the whole item before it saves. A refusal names the field and
   its limit. A provider's id never becomes a path.
@@ -11430,6 +11469,19 @@ remembers. That is what makes `tick --dry-run` an honest preview instead of a
 second implementation of the schedule, and what lets the daemon be a dumb
 once-a-minute loop (`scripts/mecha-triggers.service`).
 
+**A schedule's project is for display only.** Check an owner's choice
+against active ids from `mecha-graph --json projects list` on save.
+Chat proposals cannot set it. Never ask the graph on load or at fire
+time. A missing graph or an archive must leave the schedule running.
+Keep `Trigger::project` out of the check digest so filing a schedule
+cannot turn an unchanged reading into a run. Omit an unset id because
+older readers reject unknown fields.
+
+Schedules and Activity resolve the current name from the Tasks project
+list. A live or past run takes its id from the current trigger file by
+schedule name. Neither file nor ledger stores the project name. If the
+file is gone or the id has no active match, show no label.
+
 **Pause all is the owner's file.** Only `mecha trigger pause`, `resume`
 and the owner-guarded `POST /api/autopilot/pause` change `pause.json` in
 the trigger store. `TriggerStore::paused` treats an unreadable file as a
@@ -11559,9 +11611,9 @@ workspace that moved.
 
 **Keep the clock and the data separate.** The private
 `locks/<name>.check.json` holds a definition digest, baseline, reach,
-failure count and at most one pending sample. A different definition
-starts over, except that pausing is not an edit, and a failure streak ends
-only with a good reading or a change to what the sample runs with
+failure count and at most one pending sample. Pausing or changing a
+project keeps the reading. Other changes start over. A failure streak
+ends only with a good reading or a change to what the sample runs with
 (`sampled_with`): a new prompt must not silence a broken check. Saving a
 schedule without its check deletes the file. A first reading without a
 seed runs the model. A retry reuses the pending

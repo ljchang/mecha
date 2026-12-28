@@ -478,6 +478,29 @@ printf '[{{"task_id":"%s","kind":"created","actor":"owner"}}]' "$4"
     }
 
     #[test]
+    fn manual_offers_stay_manual_even_in_saved_settings() -> Result<()> {
+        let home = HomeGuard::new("manual-offers");
+        let now = chrono::Utc::now();
+        fs::write(
+            home.dir.join("task-auto.json"),
+            json!({"decide":now,"wait-for":now}).to_string(),
+        )?;
+        let settings = AutoStarts::read(&home.dir)?;
+        assert_eq!(
+            AutoStarts::kinds().collect::<Vec<_>>(),
+            ["reach-someone", "assemble-and-draft", "look-up"]
+        );
+        assert!(!settings.any_enabled());
+        for shape in ["decide", "wait-for"] {
+            let row = json!({"status":"next","shape":shape,"lane":"shared"});
+            assert!(offer_for(&row).is_some());
+            assert!(settings.since(shape).is_none());
+            assert!(!eligible(&settings, &json!({}), &row), "{shape}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn an_automatic_run_is_not_told_what_the_log_cannot_vouch_for() {
         let _home = HomeGuard::new("auto-opening");
         let row = json!({"id":"task-lamp","name":"Find the lamp","due_at":"2026-06-01",

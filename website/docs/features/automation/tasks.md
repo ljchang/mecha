@@ -107,6 +107,14 @@ begin one background run.
 - **Shared** — Try “Draft the crate inventory note for the lamp order.”
   For **Gather material and draft**, mecha proposes a plan first. Once
   you approve it, mecha gathers the material and prepares a draft.
+- **Shared** for **Make a decision**. Try “Pick a room for the workshop.”
+  mecha shows what each option means for you, where the facts came from
+  and what is still unknown. If it finds fewer than two real options,
+  it says so. You choose. mecha takes no action and sends nothing.
+- **Shared** for **Wait for something**. Try “Wait for the room booking
+  email.” mecha looks for a way to spot the event and tell you when it
+  happens. If it cannot set up the watch, it tells you and asks what to
+  watch. A task that is already waiting gets no such offer.
 
 With [memory](/docs/features/memory) enabled, fresh **Contact someone**
 and **Gather material and draft** runs start with what earlier runs found
@@ -117,7 +125,7 @@ starts without this search of earlier work so it can open pages.
 Use **Kind of task** to correct a reading. Each correction resets who
 takes the task. Choose **Keep it mine** to take it back. To see the offer
 again, choose **Hand to mecha** for a look-up or **Share with mecha** for
-a contact or drafting task, including one that still says **Yours**.
+a contact, draft, decision or wait that still says **Yours**.
 Choosing **Keep it mine** also prevents an automatic start.
 
 When you make a task from mail, the card shows the summary or subject
@@ -138,6 +146,7 @@ schedules are running. If readings will not save, update mecha-graph.
 In **Tasks → Schedules**, turn on **Look something up**, **Contact
 someone** or **Gather and draft**. All three start off. You can also use
 `mecha tasks auto look-up on` and `mecha tasks auto look-up off`.
+Decisions and waits always need you to start them.
 
 Every five minutes mecha can start one task, oldest first, including
 tasks already on your board. The card must have an offer, and you must

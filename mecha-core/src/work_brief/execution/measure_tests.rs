@@ -300,6 +300,7 @@ async fn run_job(job: Job, provider: Box<dyn Provider>) -> Result<Value> {
         &session,
         &mut convo,
         "job",
+        None,
     )?;
     convo.push(Message::user(item.opening()?));
     session.record_messages(&[], &convo.messages)?;

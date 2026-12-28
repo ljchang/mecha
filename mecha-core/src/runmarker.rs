@@ -23,13 +23,57 @@
 //! - **Clearing removes both files.** A cancel that arrives as a run is ending
 //!   must not be left lying around to kill the *next* one.
 
+use crate::agent::AgentEvent;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use tokio::sync::mpsc;
+
+/// Only this projection of the event stream may reach disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Live {
+    pub turn: u32,
+    pub tool: Option<String>,
+    pub more: usize,
+}
+
+#[derive(Default)]
+struct Activity {
+    turn: Option<u32>,
+    calls: Vec<(String, String)>,
+}
+
+impl Activity {
+    fn observe(&mut self, event: AgentEvent) -> Option<Live> {
+        match event {
+            AgentEvent::TurnStart { turn } => {
+                self.turn = Some(turn);
+                self.calls.clear();
+            }
+            AgentEvent::ToolCall { id, name, .. } => self.calls.push((id, name)),
+            AgentEvent::ToolResult { id, .. } => {
+                self.calls
+                    .remove(self.calls.iter().position(|(key, _)| *key == id)?);
+            }
+            // A denial can be the last event for a call. It has no id.
+            AgentEvent::ToolDenied { name, .. } => {
+                self.calls
+                    .remove(self.calls.iter().rposition(|(_, tool)| *tool == name)?);
+            }
+            _ => return None,
+        }
+        Some(Live {
+            turn: self.turn?,
+            tool: self.calls.first().map(|(_, name)| name.clone()),
+            more: self.calls.len().saturating_sub(1),
+        })
+    }
+}
 
 /// Who is running something right now.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunMarker {
     pub pid: u32,
     /// Scheduled pre-check, still before model setup.
@@ -56,6 +100,8 @@ pub struct RunMarker {
     /// existed reads as "no session named", which is what it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<Live>,
 }
 
 /// Where a mecha home keeps its delegated-task run markers — said once, for
@@ -99,6 +145,13 @@ impl RunMarkers {
         self.dir.join(format!("{name}.steer"))
     }
 
+    // Serialize replacement with clear. The marker's own inode changes on rename.
+    fn lock(&self) -> Result<crate::flock::Held> {
+        let dir = std::fs::File::open(&self.dir)?;
+        dir.lock()?;
+        Ok(crate::flock::Held::new(dir))
+    }
+
     /// Announce that a run has started, for anything that wants to *display*
     /// whether one is in flight.
     pub fn mark_running(&self, name: &str, slot: Option<DateTime<Utc>>) -> Result<()> {
@@ -124,6 +177,9 @@ impl RunMarkers {
         checking: bool,
     ) -> Result<()> {
         crate::create_private_dir(&self.dir)?;
+        // The lock only guards the display line. A filesystem without locks
+        // loses that line, never the run.
+        let _lock = self.lock().ok();
         // **A run starts uncancelled, whatever was left lying around.**
         // `clear` removes both files, but a cancel written in the window
         // between `request_cancel`'s liveness check and the previous run's
@@ -144,6 +200,7 @@ impl RunMarkers {
             started_at: Utc::now(),
             slot,
             session: session.map(str::to_string),
+            live: None,
         };
         self.write_marker(name, &marker)
     }
@@ -169,7 +226,54 @@ impl RunMarkers {
         self.update(name, |m| m.checking = false)
     }
 
+    /// Observe off the agent's path. The run never waits for a marker write.
+    pub fn events(&self, name: &str, session: &str) -> mpsc::UnboundedSender<AgentEvent> {
+        let markers = Self::new(self.dir.clone());
+        let (name, session) = (name.to_owned(), session.to_owned());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        tokio::task::spawn_blocking(move || {
+            let mut activity = Activity::default();
+            let mut warned = false;
+            let mut publish = |live| {
+                if let Err(e) = markers.set_live(&name, &session, live) {
+                    if !warned
+                        && !e
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    {
+                        tracing::warn!("Could not update run activity: {e:#}");
+                        warned = true;
+                    }
+                }
+            };
+            while let Some(event) = rx.blocking_recv() {
+                if let Some(live) = activity.observe(event) {
+                    publish(Some(live));
+                }
+            }
+            // A schedule can still be delivering its answer.
+            if activity.turn.is_some() {
+                publish(None);
+            }
+        });
+        tx
+    }
+
+    fn set_live(&self, name: &str, session: &str, live: Option<Live>) -> Result<()> {
+        let _lock = self.lock()?;
+        self.rewrite(name, |m| {
+            if m.session.as_deref() == Some(session) {
+                m.live = live;
+            }
+        })
+    }
+
     fn update(&self, name: &str, change: impl FnOnce(&mut RunMarker)) -> Result<()> {
+        let _lock = self.lock().ok();
+        self.rewrite(name, change)
+    }
+
+    fn rewrite(&self, name: &str, change: impl FnOnce(&mut RunMarker)) -> Result<()> {
         let path = self.marker_path(name);
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("reading the run marker {}", path.display()))?;
@@ -181,7 +285,11 @@ impl RunMarkers {
                 marker.pid
             );
         }
+        let prior = marker.clone();
         change(&mut marker);
+        if marker == prior {
+            return Ok(());
+        }
         self.write_marker(name, &marker)
     }
 
@@ -195,6 +303,10 @@ impl RunMarkers {
 
     /// Clear the marker and any unclaimed cancel request.
     pub fn clear(&self, name: &str) {
+        let _lock = self.lock().ok();
+        if self.peek(name).is_some_and(|m| m.pid != std::process::id()) {
+            return;
+        }
         let _ = std::fs::remove_file(self.marker_path(name));
         let _ = std::fs::remove_file(self.cancel_path(name));
         let _ = std::fs::remove_file(self.steer_path(name));
@@ -353,15 +465,25 @@ impl RunMarkers {
     /// is counted in `unreadable`, never dropped: it may be a live run
     /// (found on review, on `Permits::read_live`'s shape).
     pub fn live_names(&self) -> Result<LiveNames> {
+        let (markers, unreadable) = self.live_markers()?;
+        Ok(LiveNames {
+            names: markers.into_keys().collect(),
+            unreadable,
+        })
+    }
+
+    /// The same scan, keeping each live marker for the cards.
+    pub fn live_markers(&self) -> Result<(BTreeMap<String, RunMarker>, usize)> {
         let dir = match std::fs::read_dir(&self.dir) {
             Ok(dir) => dir,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(LiveNames::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
             Err(e) => {
                 return Err(anyhow::Error::new(e)
                     .context(format!("reading run markers in {}", self.dir.display())))
             }
         };
-        let mut out = LiveNames::default();
+        let mut markers = BTreeMap::new();
+        let mut unreadable = 0;
         for entry in dir.flatten() {
             let path = entry.path();
             if !path.extension().is_some_and(|x| x == "running") {
@@ -375,13 +497,14 @@ impl RunMarkers {
                 .ok()
                 .and_then(|t| serde_json::from_str::<RunMarker>(&t).ok());
             match (name, marker) {
-                (Some(name), Some(m)) if crate::process_alive(m.pid) => out.names.push(name),
+                (Some(name), Some(m)) if crate::process_alive(m.pid) => {
+                    markers.insert(name, m);
+                }
                 (Some(_), Some(_)) => {}
-                _ => out.unreadable += 1,
+                _ => unreadable += 1,
             }
         }
-        out.names.sort();
-        Ok(out)
+        Ok((markers, unreadable))
     }
 
     /// Ask the run in flight to stop. `false` when there is nothing to stop,
@@ -504,8 +627,101 @@ mod tests {
                 .to_string(),
         )
         .unwrap();
-        assert!(m.running("t").is_some(), "it is still a running run");
+        assert_eq!(m.running("t").unwrap().live, None);
         assert!(m.live_writer_of("anything").is_none());
+    }
+
+    #[tokio::test]
+    async fn live_events_keep_only_the_first_pending_tool_and_count() {
+        let m = RunMarkers::new(scratch("events"));
+        m.mark_running_for("t", None, Some("chat")).unwrap();
+        let tx = m.events("t", "chat");
+        let check = |turn, tool: Option<&str>, more| {
+            let expected = serde_json::json!({"turn":turn,"tool":tool,"more":more});
+            let path = m.marker_path("t");
+            async move {
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    loop {
+                        let text = std::fs::read_to_string(&path).unwrap();
+                        assert!(!text.contains("private"));
+                        if serde_json::from_str::<serde_json::Value>(&text).unwrap()["live"]
+                            == expected
+                        {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .unwrap();
+            }
+        };
+        let call = |name: &str| AgentEvent::ToolCall {
+            id: format!("private-{name}"),
+            name: name.into(),
+            input: serde_json::json!({"path":"private input"}),
+        };
+        let result = |name: &str| AgentEvent::ToolResult {
+            id: format!("private-{name}"),
+            name: name.into(),
+            content: "private result".into(),
+            is_error: false,
+        };
+        tx.send(AgentEvent::TurnStart { turn: 14 }).unwrap();
+        check(14, None, 0).await;
+        tx.send(AgentEvent::ThinkingDelta("private thought".into()))
+            .unwrap();
+        tx.send(AgentEvent::TextDelta("private text".into()))
+            .unwrap();
+        tx.send(call("fs_read")).unwrap();
+        check(14, Some("fs_read"), 0).await;
+        assert!(m.request_cancel("t").unwrap());
+        assert!(m.queue_steer("t", "private steer").unwrap());
+        tx.send(call("web_search")).unwrap();
+        check(14, Some("fs_read"), 1).await;
+        tx.send(result("fs_read")).unwrap();
+        check(14, Some("web_search"), 0).await;
+        tx.send(result("web_search")).unwrap();
+        check(14, None, 0).await;
+        assert!(m.cancel_requested("t"));
+        assert_eq!(m.take_steer("t"), ["private steer"]);
+        drop(tx);
+    }
+
+    #[test]
+    fn late_activity_cannot_recreate_or_replace_a_marker() {
+        use std::os::unix::fs::MetadataExt;
+        let m = RunMarkers::new(scratch("late"));
+        let write = || {
+            m.set_live(
+                "t",
+                "chat",
+                Some(Live {
+                    turn: 2,
+                    tool: None,
+                    more: 0,
+                }),
+            )
+        };
+        m.mark_running_for("t", None, Some("chat")).unwrap();
+        write().unwrap();
+        assert_eq!(m.peek("t").unwrap().live.unwrap().turn, 2);
+        let first = std::fs::File::open(m.marker_path("t")).unwrap();
+        write().unwrap();
+        assert_eq!(
+            first.metadata().unwrap().ino(),
+            std::fs::metadata(m.marker_path("t")).unwrap().ino()
+        );
+        m.clear("t");
+        let _ = write();
+        assert!(!m.marker_path("t").exists());
+        m.mark_running_for("t", None, Some("later")).unwrap();
+        let _ = write();
+        assert!(m.peek("t").unwrap().live.is_none());
+        let other = serde_json::json!({"pid": std::process::id() + 1, "started_at": Utc::now(), "session":"chat"}).to_string();
+        std::fs::write(m.marker_path("t"), &other).unwrap();
+        assert!(write().is_err());
+        assert_eq!(std::fs::read_to_string(m.marker_path("t")).unwrap(), other);
     }
 
     /// A run that marks itself before its transcript exists names it later,

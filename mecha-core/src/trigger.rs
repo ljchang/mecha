@@ -225,6 +225,10 @@ pub struct Trigger {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<ScheduleCheck>,
 
+    /// Owner project node id. Only used for display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+
     /// One line for `mecha trigger list`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -493,6 +497,7 @@ impl Trigger {
             schedule,
             prompt: prompt.into(),
             check: None,
+            project: None,
             description: None,
             timezone: None,
             enabled: true,
@@ -518,6 +523,11 @@ impl Trigger {
             accepted_by: None,
             prompt_taint: None,
         }
+    }
+
+    fn same_run(&self, mut current: Trigger) -> Result<bool> {
+        current.project.clone_from(&self.project);
+        Ok(serde_json::to_vec(&current)? == serde_json::to_vec(self)?)
     }
 
     /// An empty allowlist includes every tool, including a newly enabled browser.
@@ -1715,7 +1725,7 @@ impl TriggerStore {
     /// rules — a marker beside the flock rather than the flock, a dead pid
     /// reading as not-running, a cancel file rather than a signal, and
     /// clearing both files. Two copies is two places for one of them to rot.
-    fn markers(&self) -> crate::runmarker::RunMarkers {
+    pub fn markers(&self) -> crate::runmarker::RunMarkers {
         crate::runmarker::RunMarkers::new(self.locks_dir())
     }
 
@@ -1927,6 +1937,17 @@ mod tests {
         assert_eq!(block.matches('x').count(), LAST_ANSWER_MAX_CHARS);
         let short = render_last_answer(at, chrono_tz::UTC, false, "short");
         assert!(!short.contains("not carried"));
+    }
+
+    #[test]
+    fn only_a_labelled_schedule_writes_a_project() {
+        let text = toml::to_string(&daily_7am("morning")).unwrap();
+        assert!(!text.contains("project"));
+        let mut t: Trigger = toml::from_str(&text).unwrap();
+        assert_eq!(t.project, None);
+        t.project = Some("proj-basket".into());
+        let saved: Trigger = toml::from_str(&toml::to_string(&t).unwrap()).unwrap();
+        assert_eq!(saved.project.as_deref(), Some("proj-basket"));
     }
 
     #[test]

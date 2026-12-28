@@ -159,53 +159,31 @@ fn attach_runs(board: &mut serde_json::Value, dir: &std::path::Path) {
     let Some(items) = board["items"].as_array_mut() else {
         return;
     };
-    // **Is the run the board describes actually alive?** Asked of the run
-    // markers, because the board cannot answer it: `tasks work` restores the
-    // status on every exit path it controls, and a `SIGKILL` controls none of
-    // them — so a killed delegation leaves `waiting_on` naming the agent
-    // forever, and every surface that reads only the board renders it as
-    // *mecha is on it*, pulsing at a run that died. The marker knows within
-    // seconds (it is pid-checked and sweeps itself), and nothing was asking.
-    //
-    // One directory read for the whole board rather than one per row: the
-    // sweep inside `live` rewrites the directory, so calling it per task
-    // would have each row re-scan what the last one just cleaned.
-    let alive: std::collections::HashSet<String> = crate::commands::tasks::markers()
-        .map(|m| {
-            m.dir()
-                .read_dir()
-                .map(|entries| {
-                    entries
-                        .flatten()
-                        .filter_map(|e| {
-                            let name = e.file_name();
-                            let name = name.to_str()?.strip_suffix(".running")?.to_string();
-                            m.running(&name).map(|_| name)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        })
+    // Only the marker can tell whether a run the board still names is alive.
+    let alive = crate::commands::tasks::markers()
+        .and_then(|m| m.live_markers())
+        .map(|(markers, _)| markers)
         .unwrap_or_default();
 
     let mut questions = None;
     for task in items.iter_mut() {
-        // **A board that says the agent has it, with no run behind it.** Not
-        // rewritten here — this reads stores and never heals them, doctor's
-        // rule — but named, so the card can render *the run is gone* instead
-        // of a run in flight. The field is absent in the ordinary case, so a
-        // page that does not know about it behaves exactly as it did.
-        if task["waiting_on"].as_str() == Some(crate::commands::tasks::AGENT) {
-            if let Some(id) = task["id"].as_str() {
-                if !alive.contains(id) {
-                    task["stalled"] = serde_json::Value::Bool(true);
-                }
-            }
+        let marker = task["id"].as_str().and_then(|key| alive.get(key));
+        let held = task["waiting_on"] == crate::commands::tasks::AGENT;
+        if held && marker.is_none() && task["id"].is_string() {
+            task["stalled"] = true.into();
         }
         let Some(id) = task["session"].as_str().map(str::to_string) else {
             continue;
         };
         task["run"] = run_summary(dir, &id);
+        if held && task["status"] == "waiting" && task["stalled"] != true {
+            if let Some(live) = marker
+                .filter(|m| m.session.as_ref() == Some(&id))
+                .and_then(|m| m.live.as_ref())
+            {
+                task["run"]["live"] = serde_json::json!(live);
+            }
+        }
         let workflow = task["id"].as_str().and_then(|key| {
             let w = mecha_core::workflow::WorkflowStore::default_store()
                 .and_then(|s| s.get(key))
@@ -2120,10 +2098,26 @@ mod tests {
         let lookup = "mecha can look this up and say where it found the answer.";
         let contact = "mecha can find the contact details or draft the message for you to send.";
         let draft = "mecha can gather the material and write a draft, after you approve its plan.";
+        let decide = "mecha can lay out the options and what each one means for you. You choose.";
+        let wait = "mecha can watch for this and tell you when it happens.";
         for (shape, lane, mail_name, words) in [
             ("look-up", "mecha", None, lookup),
             ("reach-someone", "shared", None, contact),
             ("assemble-and-draft", "shared", None, draft),
+            ("decide", "shared", None, decide),
+            ("wait-for", "shared", None, wait),
+            (
+                "decide",
+                "shared",
+                Some("Mail from parts@example.com"),
+                decide,
+            ),
+            (
+                "wait-for",
+                "shared",
+                Some("Mail from parts@example.com"),
+                wait,
+            ),
             (
                 "assemble-and-draft",
                 "shared",
@@ -2157,7 +2151,8 @@ mod tests {
                 ),
                 ("lane", json!("yours")),
                 ("lane", json!("future")),
-                ("shape", json!("decide")),
+                ("shape", json!("owner-only")),
+                ("shape", json!("list-item")),
                 ("shape", json!("future")),
                 ("shape", json!(null)),
             ] {
@@ -2180,11 +2175,34 @@ mod tests {
             ("reach-someone", "shared", None),
             ("assemble-and-draft", "shared", Some("Open the crates")),
             ("assemble-and-draft", "shared", None),
+            ("decide", "shared", Some("Open the crates")),
+            ("wait-for", "shared", Some("Open the crates")),
+            ("decide", "shared", None),
+            ("wait-for", "shared", None),
         ] {
             let mut task = json!({"status":"next","shape":shape,"lane":lane,"offer":"untrusted",
                                   "name":name,"captured_from":{"kind":"mail"}});
             super::attach_reading(&mut task);
             assert!(task.get("offer").is_none(), "{task}");
+        }
+    }
+
+    #[test]
+    fn a_wait_offer_ends_when_the_task_is_already_waiting() {
+        use serde_json::json;
+        let task = json!({"status":"next","lane":"shared","shape":"wait-for","waiting_on":""});
+        for (field, value, offered) in [
+            ("status", json!("waiting"), false),
+            ("waiting_on", json!("Pip"), false),
+            ("wait", json!({"state":"waiting"}), false),
+            ("wait", json!({"state":"expired"}), false),
+            ("wait", json!({"state":"cancelled"}), true),
+            ("wait", json!({"state":"fired"}), true),
+        ] {
+            let mut row = task.clone();
+            row[field] = value;
+            super::attach_reading(&mut row);
+            assert_eq!(row["offer"].is_string(), offered, "{row}");
         }
     }
 
@@ -3368,6 +3386,35 @@ mod tests {
             serde_json::json!(true),
             "and the one that was delegated is answered for"
         );
+    }
+
+    #[test]
+    fn only_a_running_task_gets_its_own_live_activity() {
+        use serde_json::json;
+        let home = crate::testenv::HomeGuard::new("live-card");
+        let markers = crate::commands::tasks::markers().unwrap();
+        markers
+            .mark_running_for("lamp", None, Some("chat"))
+            .unwrap();
+        let path = markers.dir().join("lamp.running");
+        let live = json!({"turn":14,"tool":"fs_read","more":1});
+        let mut marker = json!({"pid":std::process::id(),"started_at":chrono::Utc::now(),"session":"chat","live":live});
+        std::fs::write(&path, marker.to_string()).unwrap();
+        let mut board = json!({"items":[
+            {"id":"lamp","session":"chat","status":"waiting","waiting_on":"mecha"},
+            {"id":"lamp","session":"earlier","status":"waiting","waiting_on":"mecha"},
+            {"id":"lamp","session":"chat","status":"done"}
+        ]});
+        attach_runs(&mut board, &home.dir);
+        let items = &board["items"];
+        assert_eq!(items[0]["run"]["live"], live);
+        assert!(items[1]["run"].get("live").is_none());
+        assert!(items[2]["run"].get("live").is_none());
+        marker["pid"] = json!(0);
+        std::fs::write(path, marker.to_string()).unwrap();
+        attach_runs(&mut board, &home.dir);
+        assert_eq!(board["items"][0]["stalled"], true);
+        assert!(board["items"][0]["run"].get("live").is_none());
     }
 
     #[test]

@@ -1,6 +1,8 @@
 import { askGaps, askKey, questionsOf } from './asks.js';
+import { projectName } from './projects.js';
 import { runBadge, runState, sectionOf } from './background.js';
 import { conclusionOf, shown } from './notifications.js';
+import { toolPhrase } from './persona.js';
 import { isHarnessMailName } from './task-view.js';
 
 const interrupts = new Set(['needs-you', 'blocked', 'failed', 'delivery-failed', 'incomplete']);
@@ -63,13 +65,44 @@ export function bellTargetTracker() {
   };
 }
 
+// First match wins. A send is staged, so it reads as drafting.
+const LIVE = [
+  [/^mail_(reply|send|forward)$/, 'drafting mail'],
+  [/^mail_/, 'reading mail'],
+  [/^calendar_(create|update|delete|hold)/, 'changing the calendar'],
+  [/^calendar_/, 'reading the calendar'],
+  [/^kg_task_(create|update)$/, 'updating tasks'],
+  [/^kg_task_list$/, 'reading tasks'],
+  [/^kg_(upsert|verdict)$/, 'saving to notes'],
+  [/^kg_/, 'searching notes'],
+  [/^(docs|sheets|slides)_(list|read)$|^document_read$/, 'reading a document'],
+  [/^(docs|sheets|slides)_/, 'working on a document'],
+  [/^fs_(list|search)$/, 'looking through files'],
+  [/^fs_(write|edit)$/, 'writing a file'],
+  [/^(web_open|http_fetch|browse\w*)$/, 'reading a web page'],
+  [/^(code|shell)$/, 'running code'],
+  [/^todo$/, 'updating its steps'],
+];
+
+function livePhrase(tool) {
+  // A server's tools carry its name in front, as mail__mail_search.
+  const bare = String(tool).split('__').at(-1);
+  return toolPhrase(bare) ?? LIVE.find(([name]) => name.test(bare))?.[1] ?? 'using a tool';
+}
+
+export function liveLine(live) {
+  if (!Number.isInteger(live?.turn)) return '';
+  const doing = live.tool == null ? 'thinking' : livePhrase(live.tool);
+  const more = Number.isInteger(live.more) && live.more > 0 ? ` and ${live.more} more` : '';
+  return `turn ${live.turn} · ${doing}${more}`;
+}
+
 export function resultLine(r) {
   if (r.questions.length) return r.questions.length === 1 ? 'One question is open.' : `${r.questions.length} questions are open.`;
   if (r.question_dismissed === true) return 'You dismissed the question.';
   if (r.state === 'running') {
     if (r.checking) return 'Checking for a change';
-    const turn = r.turn ?? r.turns;
-    return [Number.isInteger(turn) ? `Turn ${turn}` : '', r.current_tool ?? r.tool].filter(Boolean).join(' · ') || 'In progress';
+    return liveLine(r.live) || 'In progress';
   }
   if (r.conclusion === 'waiting') return 'It stopped to wait for something. The task’s card says what.';
   if (r.quiet) return 'nothing to report';
@@ -183,7 +216,7 @@ export function hasMoreUnread(listing) {
   return total > listing.items.filter((n) => !n.read).length;
 }
 
-export function runsOf(body, questions, listing, boardOn = true) {
+export function runsOf(body, questions, listing, boardOn = true, projects) {
   const notices = shown(listing);
   const { items, state, unread, atLeast } = notices;
   const gaps = [];
@@ -210,6 +243,7 @@ export function runsOf(body, questions, listing, boardOn = true) {
     for (const raw of section.rows ?? []) {
       if (raw.state === 'running' && ended.some((e) => sameStart(e, raw))) continue;
       const r = { ...raw, state: runState(raw.state), questions: [] };
+      if (r.kind === 'trigger') r.project = projectName(projects, r.project_id);
       r.notice = noticeFor(r, items);
       r.key = r.notice?.id ?? runKey(r);
       // A single turn can park several questions. Only one rides on
@@ -306,9 +340,9 @@ export function checkSummary(job, format) {
 
 // Runs retain their own history and bell links. Only the open stores can
 // supply an answerable row. An old draft alert cannot resurrect a draft.
-export function autopilotView(body, list, notices, boardOn) {
+export function autopilotView(body, list, notices, boardOn, projects) {
   const questions = questionsOf(list);
-  const runs = runsOf(body, questions, notices, boardOn);
+  const runs = runsOf(body, questions, notices, boardOn, projects);
   const gaps = [...runs.gaps, ...askGaps(list)];
   const items = list?.items ?? [];
   const targets = new Map();

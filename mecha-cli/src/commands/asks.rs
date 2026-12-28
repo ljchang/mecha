@@ -25,13 +25,22 @@ async fn board() -> Result<Option<Value>> {
     {
         return Ok(None);
     }
-    let opts = GlobalOpts {
-        global_config_only: true,
-        ..Default::default()
+    let read = async {
+        let opts = GlobalOpts {
+            // Never the caller's directory: the scheduler's is the owner's
+            // home, which setup refuses as a workspace.
+            workspace: Some(mecha_core::work::ensure("web")?),
+            global_config_only: true,
+            ..Default::default()
+        };
+        tokio::time::timeout(READ_LIMIT, super::tasks::read_board(&opts))
+            .await
+            .context("no answer in time")?
     };
-    Ok(Some(
-        tokio::time::timeout(READ_LIMIT, super::tasks::read_board(&opts)).await??,
-    ))
+    // The list and the summary say only that the board was not read.
+    read.await
+        .map(Some)
+        .inspect_err(|e| eprintln!("mecha: could not read the task board: {e:#}"))
 }
 
 fn view(board: &Result<Option<Value>>) -> Board<'_> {

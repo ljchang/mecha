@@ -1305,9 +1305,10 @@ run an instruction.
 
 The shapes are `list-item`, `reach-someone`, `assemble-and-draft`,
 `look-up`, `decide`, `wait-for`, `owner-only` and `unknown`. A
-`look-up` outside mail defaults to `mecha`. Both `reach-someone` and
-`assemble-and-draft` default to `shared`. For mail, that requires
-the default name mecha gives the task. All other tasks default to `yours`.
+`look-up` outside mail defaults to `mecha`. The shapes `reach-someone`,
+`assemble-and-draft`, `decide` and `wait-for` default to `shared`. For mail,
+that requires the default name mecha gives the task. All other tasks
+default to `yours`.
 
 For `assemble-and-draft`, the card offers to gather material and prepare
 a draft. The run calls `propose_plan` first. The terminal shows counts.

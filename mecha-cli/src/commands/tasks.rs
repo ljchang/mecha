@@ -28,11 +28,22 @@ use mecha_core::mail_triage::{
     TriageStore,
 };
 use mecha_core::title::clean_label;
+use mecha_core::{
+    closure::Surface,
+    work_brief::{self, Deliverable},
+};
 use serde_json::{json, Value};
 
 use crate::closure_guard::owner_edit;
 use crate::setup::{find_tool, staged_ids, tool_ctx, withhold_tool};
 use crate::{setup, GlobalOpts};
+
+pub(super) fn active_projects() -> Result<Vec<capture::Project>> {
+    let mut projects: Vec<capture::Project> =
+        serde_json::from_value(super::review::graph_json(&["--json", "projects", "list"])?)?;
+    projects.retain(|p| p.status == "active");
+    Ok(projects)
+}
 
 #[derive(clap::Args, Debug)]
 pub struct Args {
@@ -1133,6 +1144,13 @@ pub(super) fn offer_for(row: &Value) -> Option<&'static str> {
             .then_some("mecha can do the work and stage a reply for you to review.");
     }
     let shape = serde_json::from_value(row["shape"].clone()).ok()?;
+    if shape == Shape::WaitFor
+        && (row["status"] == "waiting"
+            || matches!(row["wait"]["state"].as_str(), Some("waiting" | "expired"))
+            || (!row["waiting_on"].is_null() && row["waiting_on"] != ""))
+    {
+        return None;
+    }
     if eligible && lane == Some(capture::lane_of(shape, mail_name(row))) {
         capture::offer(shape)
     } else {
@@ -1470,34 +1488,92 @@ pub(super) async fn finish_brief(global: &GlobalOpts, task: &str, draft: &str) -
             .await?;
     }
     if item.confirmed(&current) {
-        set(
-            global,
-            task,
-            Some("done".into()),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            true,
-            None,
-            Some(draft),
-        )
-        .await?;
-        items
-            .apply(
-                &item.thread,
-                mecha_core::work_brief::Act::Deliverable(draft.into()),
-                None,
-            )
-            .await?;
+        close_delivery(global, &items, &item, draft, Surface::Outbox).await?;
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Delivery<'a> {
+    item: &'a work_brief::Item,
+    id: &'a str,
+    surface: Surface,
+}
+
+impl Delivery<'_> {
+    fn check(&self, task: &str) -> Result<()> {
+        let store = work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
+        let item = store.for_task(task)?.context("Missing brief.")?;
+        anyhow::ensure!(item.version() == self.item.version(), "The brief changed.");
+        let confirmed = if self.surface == Surface::Outbox {
+            item.confirmed(&super::outbox::open_store()?.item(self.id)?)
+        } else {
+            store.local_delivery(&item)? == Some(self.id)
+        };
+        anyhow::ensure!(confirmed, "No confirmed deliverable.");
+        Ok(())
+    }
+}
+
+async fn close_delivery(
+    global: &GlobalOpts,
+    store: &work_brief::Store,
+    item: &work_brief::Item,
+    id: &str,
+    surface: Surface,
+) -> Result<()> {
+    let task = item.task_id.as_deref().context("Missing task.")?;
+    set(
+        global,
+        task,
+        Some("done".into()),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        true,
+        None,
+        Some(Delivery { item, id, surface }),
+    )
+    .await?;
+    if surface == Surface::Outbox {
+        // The mail has gone. A later edit to the item must not hide that.
+        let act = work_brief::Act::Deliverable(id.into());
+        store.apply(&item.thread, act, None).await?;
+    } else {
+        store.bind_delivery(item, id)?;
+    }
+    Ok(())
+}
+
+pub(super) async fn finish_local(
+    global: &GlobalOpts,
+    store: &work_brief::Store,
+    item: &work_brief::Item,
+) -> Result<bool> {
+    let Some(id) = store.local_delivery(item)? else {
+        return Ok(false);
+    };
+    let surface = match item
+        .approved
+        .as_ref()
+        .context("Missing agreement.")?
+        .deliverable
+    {
+        Deliverable::Report => Surface::Report,
+        Deliverable::Decision => Surface::Decision,
+        _ => return Ok(false),
+    };
+    let _ticket = store.capture_ticket(&item.thread)?;
+    close_delivery(global, store, item, id, surface).await?;
+    println!("Job done.");
+    Ok(true)
 }
 
 /// The thread verbs use exactly the board's write, hooks and actor gates.
@@ -1552,7 +1628,7 @@ async fn set(
     reason: Option<String>,
     only_open: bool,
     reply_action: Option<Option<Finish>>,
-    observed: Option<&str>,
+    observed: Option<Delivery<'_>>,
 ) -> Result<()> {
     let mut args = json!({ "task": task });
     let refiled = project.is_some();
@@ -1679,6 +1755,34 @@ async fn set(
     // leave the closure permanently unconfirmed (review of #293).
     if let Some(b) = before.as_ref() {
         settle_uncertain(task, b["status"].as_str());
+        if let Some(delivery) = observed.filter(|d| d.surface != Surface::Outbox) {
+            delivery.check(task)?;
+            let ptr = &b["captured_from"];
+            anyhow::ensure!(
+                ptr["kind"] == "mail"
+                    && ptr["id"] == delivery.item.thread.thread_id
+                    && ptr["account"] == delivery.item.thread.account,
+                "The task points to different mail."
+            );
+            // A crash after the board write needs only the local binding.
+            if b["status"] == "done" {
+                use mecha_core::closure::ClosureStore;
+                let (last, _) = ClosureStore::open(ClosureStore::default_root()?)?
+                    .latest_with_readout(task)?
+                    .context("Missing task closure.")?;
+                anyhow::ensure!(
+                    [delivery.surface, Surface::Outbox].contains(&last.surface)
+                        && last.to == "done"
+                        && delivery
+                            .item
+                            .runs
+                            .last()
+                            .is_some_and(|r| last.sessions.contains(&r.session_id)),
+                    "Another action closed this task."
+                );
+                return Ok(());
+            }
+        }
         if only_open {
             only_if_open(task, b["status"].as_str())?;
         }
@@ -1721,15 +1825,18 @@ async fn set(
             }
         }
     }
-    if let Some(id) = observed {
-        let item = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?)
-            .for_task(task)?
-            .context("Missing brief.")?;
-        anyhow::ensure!(
-            item.confirmed(&super::outbox::open_store()?.item(id)?),
-            "No confirmed deliverable."
-        );
-        stamp(&mut args, mecha_core::closure::LogWords::harness("outbox"));
+    if let Some(delivery) = observed {
+        if delivery.surface == Surface::Outbox {
+            delivery.check(task)?;
+            stamp(&mut args, mecha_core::closure::LogWords::harness("outbox"));
+        } else {
+            let words = mecha_core::closure::acting_log_words(Some(delivery.surface));
+            anyhow::ensure!(
+                words.surface == delivery.surface.as_str(),
+                "Cannot verify who closed this task."
+            );
+            stamp(&mut args, words);
+        }
     }
     let mut outcome = None;
     let mut sent_item = None;
@@ -1741,6 +1848,9 @@ async fn set(
                 super::actor::acting_actor() == mecha_core::closure::Actor::Owner,
                 "Only the owner can change an owed reply."
             );
+            // A report or decision ends its own job. Like any other finished
+            // work, it leaves a reply that is still owed on the board.
+            let local = observed.is_some_and(|d| d.surface != Surface::Outbox);
             anyhow::ensure!(link.linked, "Refresh Mail to finish linking the task.");
             let unique = triage
                 .list()?
@@ -1766,10 +1876,10 @@ async fn set(
                     .or_else(|| sent_item.as_ref().map(|_| Finish::Sent))
                     .or(requested)
             };
-            if observed.is_some() {
+            if let Some(delivery) = observed.filter(|_| !local) {
                 anyhow::ensure!(
                     outcome == Some(Finish::Sent)
-                        && sent_item.as_ref().map(|d| d.id.as_str()) == observed,
+                        && sent_item.as_ref().map(|d| d.id.as_str()) == Some(delivery.id),
                     "The linked reply is still owed."
                 );
             }
@@ -1843,8 +1953,10 @@ async fn set(
     // of which may refuse it with nothing changed.
     let begun = match (moving, status.as_deref(), before.as_ref()) {
         (Some(kind), Some(to), Some(b)) => {
-            let surface = if observed.is_some() || outcome == Some(Finish::Sent) {
+            let surface = if outcome == Some(Finish::Sent) {
                 Some(mecha_core::closure::Surface::Outbox)
+            } else if let Some(delivery) = observed {
+                Some(delivery.surface)
             } else {
                 flagged
             };
@@ -1891,6 +2003,9 @@ async fn set(
                         "Delivery changed during pre_task_close. Refresh Mail."
                     );
                 }
+            }
+            if let Some(delivery) = observed.filter(|d| d.surface != Surface::Outbox) {
+                delivery.check(task)?;
             }
             if let (Some((r, link)), Some(lock), Some(how)) = (&mut reply, &lock, outcome) {
                 link.closing = Some(how);
@@ -3605,6 +3720,23 @@ fn markers_dir_under(home: &std::path::Path) -> std::path::PathBuf {
 /// ceiling for a delegation without touching what a chat turn gets.
 pub(crate) const TASK_MAX_TURNS: u32 = 200;
 
+pub(super) fn saved_report(
+    report: Option<work_brief::Report>,
+    outcome: &Result<mecha_core::agent::RunOutcome>,
+) -> Result<Option<work_brief::Item>> {
+    match (report, outcome) {
+        (Some(report), Ok(o))
+            if o.stop_reason == mecha_core::message::StopReason::EndTurn
+                && !o.exhausted
+                && o.refusal.is_none()
+                && !o.ended_on_failed_call =>
+        {
+            report.finish(o.stop_cause)
+        }
+        _ => Ok(None),
+    }
+}
+
 pub(super) async fn record_brief_stop(
     store: &mecha_core::work_brief::Store,
     item: Option<&mecha_core::work_brief::Item>,
@@ -4719,6 +4851,9 @@ async fn work(
     }
     if let Some(item) = &work_item {
         anyhow::ensure!(!again, "Only one run can work on a mail brief at a time.");
+        if finish_local(global, &work_store, item).await? {
+            return Ok(());
+        }
         check_brief(&mut prepared.agent, item)?;
         let ptr = &task["captured_from"];
         anyhow::ensure!(
@@ -5078,7 +5213,7 @@ async fn work(
             );
         }
     }
-    if let Some(item) = &work_item {
+    let report = if let Some(item) = &work_item {
         mecha_core::work_brief::execution::Execution::install(
             &mut prepared.agent,
             work_store.clone(),
@@ -5086,8 +5221,11 @@ async fn work(
             &session,
             &mut convo,
             _workflow_run.run_id(),
-        )?;
-    }
+            Some(&asker),
+        )?
+    } else {
+        None
+    };
     let today = board["today"].as_str().unwrap_or_default();
     let notes = task_notes(&task, &mut convo)?;
     let checkpoint = !notes.is_empty()
@@ -5395,7 +5533,7 @@ async fn work(
         &prepared.agent,
         &cx,
         &mut convo,
-        None,
+        Some(run_markers.events(task_id, &session.meta.id)),
         Some({
             // Ctrl-C for the terminal, this file for everything else. Both
             // cancel the same token, so a run stopped from the web keeps its
@@ -5478,6 +5616,7 @@ async fn work(
         &outcome,
     )
     .await;
+    let saved = saved_report(report, &outcome);
     let mut still_waiting = asker.waiting();
     if wake.as_ref().is_some_and(|wait| wait.planned()) || continuing.is_some() {
         let stopped = matches!(
@@ -5589,6 +5728,10 @@ async fn work(
         Err(e) => eprintln!("warning: the board still says {AGENT} has {task_id}: {e:#}"),
     }
 
+    if let Some(item) = saved? {
+        finish_local(global, &work_store, &item).await?;
+        return Ok(());
+    }
     let staged: Vec<String> = staged_ids(&session.meta.id)
         .into_iter()
         .filter(|id| !staged_before.contains(id))
@@ -5752,6 +5895,8 @@ pub(crate) struct Reach {
     mail_thread: Option<String>,
     /// Whether this run can ask the owner to approve a plan before drafting.
     propose_plan: bool,
+    /// Whether this run can save a watch on the task.
+    wait_for: bool,
     /// The graph lookups present, in the order a run would reach for them.
     graph: Vec<String>,
     /// The tools this run may call without asking although nobody is at it,
@@ -5768,6 +5913,7 @@ impl Reach {
         Self {
             mail_thread: named("mail_get_thread"),
             propose_plan: registry.get(mecha_core::tool::plan::NAME).is_some(),
+            wait_for: registry.get(mecha_core::tool::wait_for::NAME).is_some(),
             graph: ["kg_search", "kg_entity", "kg_related", "kg_timeline"]
                 .iter()
                 .filter_map(|bare| named(bare))
@@ -6265,6 +6411,9 @@ fn work_prompt(
         Some("assemble-and-draft") if reach.propose_plan => p.push_str("This is a task to gather material and write a draft. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait. After the answer, do your steps and stage the draft for the owner. Send nothing.\n"),
         Some("look-up") => p.push_str("This is a look-up: find the answer and say where you found it.\n"),
         Some("reach-someone") => p.push_str("This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n"),
+        Some("decide") => p.push_str("Gather real options from what you can read. Explain what each means for the owner, where each fact came from and what is unknown. If you cannot find at least two real options, say so and stop. Otherwise ask the owner to choose with `ask_user`, giving the choices in `options`. Never choose or act on an option yourself. When the owner has answered, write down their choice and the next steps it leaves for them, then stop. Send nothing.\n"),
+        Some("wait-for") if reach.wait_for => p.push_str("Find what you can read that would show the event. Call `wait_for` alone to save the wait. In `then`, say to tell the owner when it happens. If nothing you can read would show it or the wait cannot be saved, say so plainly and use `ask_user` to ask what to watch. Never claim to be watching without a saved wait.\n"),
+        Some("wait-for") => p.push_str("You cannot save a wait here. Say so plainly and do not claim to be watching.\n"),
         // Together means the owner has a part in it. A task just added has
         // no shape yet, so the lane alone must ask for the plan.
         _ if field("lane") == Some("shared") && reach.propose_plan => p.push_str("The owner wants to do this together with you. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait.\n"),
@@ -6411,8 +6560,21 @@ fn work_prompt(
     // finding that put the whole intervention on the user turn (2026-08-04).
     // Reading order now matches the run's: here is what you can find out for
     // yourself, and *then* ask about what is left.
-    p.push_str(
-        "- Before you start, work out what you actually need from the owner, and ask it \
+    // Decisions and waits need evidence before a question.
+    let look_first = matches!(field("shape"), Some("decide" | "wait-for"));
+    if look_first {
+        // The tool's own words say to wait for the answer. A parked question
+        // ends the run, so every shape that asks must be told how.
+        p.push_str(
+            "- Look first, then ask everything in one `ask_user` call. The run ENDS on your \
+         question and resumes later with the owner's answer as the next turn, so a second \
+         question costs them another morning. Do not ask what you can find out. Say where \
+         you got to in your last words, because they are what you will be reading when you \
+         come back.\n",
+        );
+    } else {
+        p.push_str(
+            "- Before you start, work out what you actually need from the owner, and ask it \
          FIRST — in one `ask_user` call covering everything. Not one sentence: list every \
          unknown in the one question. The run ENDS on your question and resumes later with \
          their answer as the next turn, so three questions asked one at a time are three \
@@ -6425,8 +6587,11 @@ fn work_prompt(
          otherwise guess at.\n\
          - If something unexpected comes up later, ask then too; this is about not \
          discovering halfway through that you assumed wrong. Say where you got to in your \
-         last words, because they are what you will be reading when you come back.\n\
-         - If this takes more than a few steps, keep a `todo` list. The owner can watch it, \
+         last words, because they are what you will be reading when you come back.\n",
+        );
+    }
+    p.push_str(
+        "- If this takes more than a few steps, keep a `todo` list. The owner can watch it, \
          and it survives into the conversation if they pick this up later.\n",
     );
     // **`TodoTool::description` already says to pass `serves` when work
@@ -6458,8 +6623,13 @@ fn work_prompt(
     let serves = field("id")
         .map(|id| format!(", with `serves: \"task:{id}\"`"))
         .unwrap_or_default();
+    let opening = if look_first {
+        "If you ask the owner, open the question"
+    } else {
+        "Open that one question"
+    };
     p.push_str(&format!(
-        "- Open that one question with what you take the goal of this task to be: pass it \
+        "- {opening} with what you take the goal of this task to be: pass it \
          as the call's `goal`, one sentence{serves}. The owner confirms or corrects the \
          goal in the same reply as the rest — never ask about the goal on its own.\n"
     ));
@@ -7159,6 +7329,7 @@ mod tests {
         Reach {
             mail_thread: Some("mail__mail_get_thread".into()),
             propose_plan: true,
+            wait_for: true,
             graph: vec!["graph__kg_search".into(), "graph__kg_entity".into()],
             unasked: Vec::new(),
         }
@@ -7419,7 +7590,8 @@ mod tests {
             ("reach-someone", "This is a task to reach someone: find the contact details, or draft the message and stage it for the owner. Send nothing.\n"),
             ("assemble-and-draft", "This is a task to gather material and write a draft. Before anything else, call `propose_plan` with the steps you will take, the steps only the owner can do, and any question you cannot answer, then wait. After the answer, do your steps and stage the draft for the owner. Send nothing.\n"),
             ("assemble-and-draft with extra words", ""),
-            ("decide", ""),
+            ("decide with extra words", ""),
+            ("wait-for with extra words", ""),
             ("unknown", ""),
             ("look-up with extra words", ""),
             ("reach-someone with extra words", ""),
@@ -7434,9 +7606,28 @@ mod tests {
     }
 
     #[test]
+    fn decisions_and_waits_look_first_and_leave_the_choice_to_the_owner() {
+        for (shape, words) in [
+            ("decide", "Gather real options from what you can read. Explain what each means for the owner, where each fact came from and what is unknown. If you cannot find at least two real options, say so and stop. Otherwise ask the owner to choose with `ask_user`, giving the choices in `options`. Never choose or act on an option yourself. When the owner has answered, write down their choice and the next steps it leaves for them, then stop. Send nothing."),
+            ("wait-for", "Find what you can read that would show the event. Call `wait_for` alone to save the wait. In `then`, say to tell the owner when it happens. If nothing you can read would show it or the wait cannot be saved, say so plainly and use `ask_user` to ask what to watch. Never claim to be watching without a saved wait."),
+        ] {
+            let mut task = from_mail();
+            task["shape"] = json!(shape);
+            task["lane"] = json!("shared");
+            let p = work_prompt(&task, "", None, true, &reach());
+            assert!(p.contains(words), "{p}");
+            assert!(!p.contains("propose_plan") && !p.contains("ask it FIRST"), "{p}");
+            for how in ["one `ask_user` call", "The run ENDS on your", "last words"] {
+                assert!(p.contains(how), "{how}: {p}");
+            }
+            assert!(p.contains("mail__mail_get_thread"));
+        }
+    }
+
+    #[test]
     fn a_task_done_together_opens_with_a_plan_before_it_has_a_shape() {
         let together = "The owner wants to do this together with you. Before anything else, call `propose_plan`";
-        for shape in [Value::Null, json!("unknown"), json!("decide")] {
+        for shape in [Value::Null, json!("unknown"), json!("owner-only")] {
             for (lane, asks) in [("shared", true), ("mecha", false), ("yours", false)] {
                 let task = json!({"name":"lamp","shape":shape,"lane":lane});
                 let p = work_prompt(&task, "", None, true, &reach());
@@ -7460,6 +7651,9 @@ mod tests {
         let plain = work_prompt(&task, "", None, false, &reach);
         task["shape"] = json!("assemble-and-draft");
         assert_eq!(work_prompt(&task, "", None, false, &reach), plain);
+        task["shape"] = json!("wait-for");
+        let p = work_prompt(&task, "", None, false, &reach);
+        assert!(p.contains("cannot save a wait") && !p.contains("wait_for"));
     }
 
     /// D4: the seed is the record, and every field of it reaches the run.
@@ -8934,12 +9128,14 @@ mod tests {
         register_questions(&mut registry, None, None, asker.clone(), &session, false).unwrap();
         assert!(registry.get("ask_user").is_some());
         assert!(!Reach::of(&registry).propose_plan);
+        assert!(!Reach::of(&registry).wait_for);
         assert!(registry.get("wait_for").is_none());
 
         let input = json!({"steps":[{"text":"Count lamps","by":"mecha"}],"questions":[]});
         for id in ["crates", "lamps"] {
             register_questions(&mut registry, None, None, asker.clone(), &session, true).unwrap();
             assert!(Reach::of(&registry).propose_plan);
+            assert!(Reach::of(&registry).wait_for);
             assert!(registry.get("wait_for").is_some());
             let plan = registry.get("propose_plan").unwrap();
             let result = plan.call(input.clone(), &ToolCtx::default()).await.unwrap();

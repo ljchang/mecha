@@ -175,7 +175,21 @@ test('each section sorts newest first, including two running rows with starts', 
   assert.deepEqual(out.needs.map((r) => r.started_at), [at(9), at(3)]);
   assert.deepEqual(out.running.map((r) => r.started_at), [at(5), at(2)]);
   assert.deepEqual(out.finished.map((r) => r.started_at), [at(4), at(1)]);
-  assert.equal(resultLine({ ...out.running[0], turn: 4, tool: 'fs_read' }), 'Turn 4 · fs_read');
+  const row = out.running[0];
+  const line = (tool, more = 0) => resultLine({ ...row, live: { turn: 14, tool, more } });
+  assert.equal(line('fs_read'), 'turn 14 · reading a file');
+  assert.equal(line('web_search', 1), 'turn 14 · searching the web and 1 more');
+  assert.equal(line(null), 'turn 14 · thinking');
+  for (const [name, words] of [
+    ['mail__mail_get_thread', 'reading mail'], ['mail__mail_reply', 'drafting mail'],
+    ['mail__calendar_list_events', 'reading the calendar'], ['mail__calendar_hold', 'changing the calendar'],
+    ['kg_task_list', 'reading tasks'], ['kg_search', 'searching notes'], ['docs__docs_read', 'reading a document'],
+    ['files__fs_read', 'reading a file'], ['code', 'running code'],
+  ]) assert.equal(line(name), 'turn 14 · ' + words);
+  for (const name of ['lamp_tool', 'constructor', '__proto__']) {
+    assert.equal(line(name), 'turn 14 · using a tool');
+  }
+  assert.equal(resultLine({ ...row, turns: 4, current_tool: 'lamp_tool' }), 'In progress');
 });
 
 test('a waiting run with no question recorded stays in Needs you, and says so', () => {
@@ -654,6 +668,20 @@ test('Activity splits a schedule at local midnight and filters all sections', ()
   assert.match(activityLine({ ...runs, checks: [{ name: 'private' }] }, {}, now).text, /paused.*1 problem/i);
   assert.doesNotMatch(activityLine({ ...runs, checks: [{ name: 'private' }] }, {}, now).text, /private/);
   assert.match(activityLine(autopilotView({}, { items: [], gaps: [] }, bell()), null, now).text, /could not be read/);
+});
+
+test('live and past schedule runs use the active project name on each read', () => {
+  const live = { ...schedule(10000), state: 'running', project_id: 'p1' };
+  const past = { ...schedule(1), project_id: 'p1' };
+  const names = projects => {
+    const runs = autopilotView(feed([live, past]), { items: [], gaps: [] }, bell(), true, projects);
+    return [...runs.running, ...runs.finished].map(row => row.project);
+  };
+  const project = { node_id: 'p1', status: 'active', name: 'Kites' };
+  assert.deepEqual(names([project]), ['Kites', 'Kites']);
+  assert.deepEqual(names([{ ...project, name: 'Sails' }]), ['Sails', 'Sails']);
+  assert.deepEqual(names([{ ...project, status: 'archived' }, { ...project, node_id: 'sweep' }]), [undefined, undefined]);
+  assert.deepEqual(names(null), [undefined, undefined]);
 });
 
 test('a read bell item still targets the open draft, and only ids carry projects', () => {

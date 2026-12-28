@@ -353,7 +353,7 @@ impl Scheduled {
             // Removed or no longer loadable since this tick listed it.
             return Ok(None);
         };
-        if serde_json::to_vec(&current)? != serde_json::to_vec(t)? {
+        if !t.same_run(current)? {
             return Ok(None);
         }
         // A second daemon can win the lock *after* the first has finished.
