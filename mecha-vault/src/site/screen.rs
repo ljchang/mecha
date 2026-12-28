@@ -281,6 +281,9 @@ mod imp {
             .arg(format!(":{DISPLAY}"))
             .args(["-screen", "0", &format!("{w}x{h}x24")])
             .args(["-nolisten", "tcp", "-nolisten", "local", "-auth", KEY_FILE])
+            // Its OpenGL loads the machine's own graphics driver, and NVIDIA's
+            // crashes the screen in a wall that shows it no device.
+            .args(["-extension", "GLX"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
