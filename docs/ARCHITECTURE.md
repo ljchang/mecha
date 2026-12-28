@@ -5003,7 +5003,8 @@ not break. The live view, a sign-in, a reading and the look for a new site open 
   `reading/question.rs`). Test the actual host even for a frame. A frame
   can load assets where the owner must never be asked to send a write.
   Only a complete, password-checked request can match a signed kind or
-  be held. A fresh Fetch event faces the rule again, including a 307.
+  be held. A fresh Fetch event faces the rule again, including a 307: a
+  status on a write that was never let go is not read as its answer.
   One signature binds the site digest, reading, question, pause, method,
   full address, content type, body digest and act. The two permissions
   alone take the web origin. Setup keeps stored kinds by default and
