@@ -42,7 +42,8 @@
     return () => ctl.abort();
   });
   const notices = $derived(longer ?? listing);
-  const runs = $derived(autopilotView(body, asks, notices, boardOn));
+  let projects = $state(null);
+  const runs = $derived(autopilotView(body, asks, notices, boardOn, projects));
 
   let previous = $state.raw(null);
   const route = $derived(workRoute(view, sub, item, boardOn, runs, untrack(() => previous)));
@@ -51,6 +52,36 @@
   const list = $derived(tab === 'list');
   const activity = $derived(tab === 'activity');
   const schedules = $derived(tab === 'schedules');
+  // Names refresh separately so a slow graph cannot hold up the runs.
+  const labelled = $derived(body?.triggers?.rows?.some(r => r.project_id));
+  $effect(() => {
+    if (!boardOn || !(schedules || (activity && labelled))) return;
+    let request;
+    async function refresh() {
+      if (document.hidden) return;
+      request?.abort();
+      const ctl = request = new AbortController();
+      let list = null;
+      try {
+        const res = await fetch('/api/tasks/projects', { signal: ctl.signal });
+        if (res.ok) list = await res.json();
+      } catch { /* Show schedules without names. */ }
+      if (!ctl.signal.aborted) projects = Array.isArray(list) ? list.filter(p =>
+        p?.node_id && typeof p.name === 'string' && ['active', 'archived'].includes(p.status)) : null;
+    }
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      request?.abort();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      projects = null;
+    };
+  });
+  function created(p) {
+    projects = [p, ...(projects ?? []).filter(other => other.node_id !== p.node_id)];
+  }
   const home = $derived(list || (!boardOn && activity));
   setContext('askReview', { get active() { return home; }, pending: ask => stillAsked(asks, ask) });
   const chips = $derived(REVIEW_CHIPS.filter(([, path]) => {
@@ -233,7 +264,7 @@
         {#if pauseError}<p class="warn" role="alert">{pauseError}</p>{/if}
       </div>
       {#if runListUnread(body)}<p class="warn">The run list could not be read. Only ledger entries are available.</p>{/if}
-      <Jobs bind:ready={jobsReady} active={schedules} sub={route.schedule} paused={!!pause} triggers={body?.triggers} {navigate} />
+      <Jobs {projects} {created} bind:ready={jobsReady} active={schedules} sub={route.schedule} paused={!!pause} triggers={body?.triggers} {navigate} />
       {#if schedules && boardOn}<AutoStarts />{/if}
       <SystemTimers jobs={body ? sectionOf(body, 'jobs') : null} {now} />
       <section bind:this={follow} class:targeted={followups}>

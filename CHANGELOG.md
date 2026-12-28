@@ -114,6 +114,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Give a schedule a project** in Tasks → Schedules or with
+  `mecha trigger add --project ID`. Its runs show the current project
+  name in Activity. Clear the label before a downgrade. Older versions
+  skip schedules with a `project` field.
+
 - Board tasks with recall and work notes enabled receive earlier notes
   for the task even when embeddings are down. Fresh tasks of every shape
   search by name. The first outside read can bring in quarantined notes.

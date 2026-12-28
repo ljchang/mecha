@@ -11430,6 +11430,19 @@ remembers. That is what makes `tick --dry-run` an honest preview instead of a
 second implementation of the schedule, and what lets the daemon be a dumb
 once-a-minute loop (`scripts/mecha-triggers.service`).
 
+**A schedule's project is for display only.** Check an owner's choice
+against active ids from `mecha-graph --json projects list` on save.
+Chat proposals cannot set it. Never ask the graph on load or at fire
+time. A missing graph or an archive must leave the schedule running.
+Keep `Trigger::project` out of the check digest so filing a schedule
+cannot turn an unchanged reading into a run. Omit an unset id because
+older readers reject unknown fields.
+
+Schedules and Activity resolve the current name from the Tasks project
+list. A live or past run takes its id from the current trigger file by
+schedule name. Neither file nor ledger stores the project name. If the
+file is gone or the id has no active match, show no label.
+
 **Pause all is the owner's file.** Only `mecha trigger pause`, `resume`
 and the owner-guarded `POST /api/autopilot/pause` change `pause.json` in
 the trigger store. `TriggerStore::paused` treats an unreadable file as a
@@ -11559,9 +11572,9 @@ workspace that moved.
 
 **Keep the clock and the data separate.** The private
 `locks/<name>.check.json` holds a definition digest, baseline, reach,
-failure count and at most one pending sample. A different definition
-starts over, except that pausing is not an edit, and a failure streak ends
-only with a good reading or a change to what the sample runs with
+failure count and at most one pending sample. Pausing or changing a
+project keeps the reading. Other changes start over. A failure streak
+ends only with a good reading or a change to what the sample runs with
 (`sampled_with`): a new prompt must not silence a broken check. Saving a
 schedule without its check deletes the file. A first reading without a
 seed runs the model. A retry reuses the pending

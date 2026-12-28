@@ -586,11 +586,12 @@ test('Activity shows a mail title in the open detail and links the task by id', 
 });
 
 test('the result warning precedes the answer and the run keeps its drafts and earlier unread history', () => {
-  const row = { key: 'r', kind: 'trigger', name: 'lanterns', state: 'done', questions: [],
+  const row = { key: 'r', kind: 'trigger', name: 'lanterns', project: 'Green lamps', state: 'done', questions: [],
     result: { id: 'r', unread: true }, taint: { untrusted: false } };
   const result = { id: 'r', answer: 'Count the wicks', earlier: ['first'], taint: { untrusted: true },
     drafts: [{ id: 'wax', status: 'pending', summary: 'Request more wax' }] };
   const props = { row, result, now: 0 };
+  assert.match(render(RunCard, { props }).body, /Green lamps/);
   assert.doesNotMatch(render(RunCard, { props }).body, /Count the wicks|Mark read/);
   const html = render(RunCard, { props: { ...props, open: true } }).body;
   assert.match(html, /outside content[\s\S]*Count the wicks[\s\S]*Request more wax[\s\S]*1 earlier run unread[\s\S]*Drafts[\s\S]*Mark read/);

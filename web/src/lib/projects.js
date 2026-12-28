@@ -19,6 +19,11 @@ export function writeFolds(folds) {
   catch { /* Device storage is optional. */ }
 }
 
+export function projectName(projects, id) {
+  if (!id) return;
+  return projects?.find(p => p.status === 'active' && p.node_id === id)?.name;
+}
+
 export function projectChoices(projects, find) {
   const part = find.trim().toLowerCase();
   return projects.filter(p => p.status !== 'archived' && p.name.toLowerCase().includes(part));

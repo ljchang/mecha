@@ -8,9 +8,7 @@
 //! stop is the run marker's cancel request, delete removes the file and
 //! leaves the ledger as the record.
 //!
-//! **The form owns six fields and nothing else.** What to ask, the one-line
-//! description, the schedule, its zone, the optional check, and whether the run is handed what
-//! it said last time — plus on/off. Everything else a trigger file can say
+//! **The form edits only its own fields.** Everything else a trigger file can say
 //! (its tool allowlist, a `notify` command, skills, a provider, a model, a
 //! workspace, `allow` permission) is kept exactly as the file has it on every
 //! save, and listed on the job so it is never invisible. A shell command and a
@@ -63,6 +61,7 @@ pub(super) struct Running {
 #[derive(Debug, Clone, Serialize)]
 pub(super) struct Job {
     pub name: String,
+    pub project_id: Option<String>,
     pub description: Option<String>,
     pub prompt: String,
     pub schedule: String,
@@ -140,6 +139,7 @@ pub(super) fn kept_fields(t: &Trigger) -> Vec<String> {
         schedule: _,
         prompt: _,
         description: _,
+        project: _,
         timezone: _,
         enabled: _,
         carry_last_answer: _,
@@ -298,6 +298,7 @@ fn job_of(
     Job {
         name: t.name.clone(),
         description: t.description.clone(),
+        project_id: t.project.clone(),
         prompt: t.prompt.clone(),
         schedule: t.schedule.to_string(),
         timezone: t.tz(fallback).to_string(),
@@ -494,6 +495,8 @@ pub struct SaveBody {
     pub prompt: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// Omission keeps the saved id. An empty string clears it.
+    pub project: Option<String>,
     pub schedule: String,
     #[serde(default)]
     pub timezone: Option<String>,
@@ -519,6 +522,9 @@ pub(super) fn apply(t: &mut Trigger, body: &SaveBody, fallback: Option<Tz>) -> R
         .parse()
         .map_err(|e| format!("schedule: {e:#}"))?;
     t.prompt = body.prompt.trim().to_string();
+    if let Some(id) = &body.project {
+        t.project = (!id.is_empty()).then(|| id.clone());
+    }
     t.description = body
         .description
         .as_deref()
@@ -591,7 +597,16 @@ fn check_version(store: &TriggerStore, name: &str, version: Option<&str>) -> Res
 }
 
 /// POST /api/jobs/save — create a job, or edit the form's fields of one.
-pub async fn save(State(_): St, Json(body): Json<SaveBody>) -> Response {
+pub async fn save(State(state): St, Json(body): Json<SaveBody>) -> Response {
+    if body.project.as_ref().is_some_and(|id| !id.is_empty()) {
+        if let Some(off) = state
+            .gate
+            .refusal(mecha_core::feature::Feature::Tasks)
+            .await
+        {
+            return refuse(StatusCode::BAD_REQUEST, off.sentence());
+        }
+    }
     submit(body, false).await
 }
 
@@ -635,6 +650,11 @@ async fn submit(body: SaveBody, preview: bool) -> Response {
     }
     blocking(move || {
         let _claim = claim;
+        if body.project.is_some() {
+            if let Err(e) = crate::commands::trigger::check_project(t.project.as_deref()) {
+                return refuse(StatusCode::BAD_REQUEST, e);
+            }
+        }
         let _lock = match store.lock() {
             Ok(l) => l,
             Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -927,6 +947,7 @@ mod tests {
             version: None,
             prompt: "  what changed overnight?  ".into(),
             description: Some("   ".into()),
+            project: None,
             schedule: schedule.into(),
             timezone: Some("Europe/London".into()),
             enabled: Some(false),
@@ -1693,6 +1714,79 @@ echo '{"Ok":[{"text":"'"$n"'","tools":[],"taint":{"private":false,"untrusted":fa
         let (status, why) = post("/api/jobs/save", job).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{why}");
         assert!(why.contains("browse"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn schedule_projects_are_checked_on_save_and_read_from_the_current_file() {
+        use crate::testenv::{GraphBin, HomeGuard};
+        use serde_json::json;
+        let home = HomeGuard::new("schedule-project");
+        let _graph = GraphBin::new(
+            &home,
+            r#"test "$*" = "--json projects list" && cat "$MECHA_HOME/projects""#,
+        );
+        let list = home.dir.join("projects");
+        std::fs::write(
+            &list,
+            json!([
+                {"node_id":"p1","name":"Basket","status":"active","layout":"list"},
+                {"node_id":"p2","name":"Kites","status":"archived","layout":"list"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let mut form = json!({"name":"brief","create":true,"prompt":"Report","schedule":"@daily"});
+        for id in ["p2", "unknown"] {
+            form["project"] = json!(id);
+            assert_eq!(
+                post("/api/jobs/save", form.clone()).await.0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+        form["project"] = json!("p1");
+        let (status, text) = post("/api/jobs/save", form.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let store = TriggerStore::open_default().unwrap();
+        let path = store.path_of("brief");
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("Basket"));
+
+        std::fs::write(
+            &list,
+            r#"[{"node_id":"p1","name":"Basket","status":"archived","layout":"list"}]"#,
+        )
+        .unwrap();
+        let t = store.get("brief").unwrap();
+        let next = t.next_fire(Utc::now(), None).unwrap();
+        let scheduled = store.scheduled(&t, None, next, None);
+        assert!(scheduled.claim(&store, &t, next, None).unwrap().is_some());
+        let now = Utc::now();
+        store
+            .append_run(&RunRecord::started("brief", Some(now), false))
+            .unwrap();
+        assert!(!std::fs::read_to_string(store.ledger_path())
+            .unwrap()
+            .contains("project"));
+
+        std::fs::remove_file(list).unwrap();
+        form["create"] = json!(false);
+        form["version"] = json!(version_of(&path));
+        form["prompt"] = json!("Report briefly");
+        assert_eq!(
+            post("/api/jobs/save", form.clone()).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        form.as_object_mut().unwrap().remove("project");
+        assert_eq!(post("/api/jobs/save", form.clone()).await.0, StatusCode::OK);
+        let jobs = get("/api/jobs").await;
+        assert_eq!(jobs["jobs"][0]["project_id"], "p1");
+        let feed = super::super::review::JSON_CHILD_EXE
+            .scope("/bin/false".into(), get("/api/background"))
+            .await;
+        assert_eq!(feed["triggers"]["rows"][0]["project_id"], "p1");
+        form["version"] = jobs["jobs"][0]["version"].clone();
+        form["project"] = json!("");
+        assert_eq!(post("/api/jobs/save", form).await.0, StatusCode::OK);
+        assert_eq!(store.get("brief").unwrap().project, None);
     }
 
     /// Through the router over a scratch home: create, a duplicate refused,

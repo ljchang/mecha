@@ -280,10 +280,11 @@ impl TriggerStore {
     }
 }
 
-/// Everything but the switch: off and on again is the same schedule.
+/// Pausing or filing a schedule keeps its baseline.
 fn definition(t: &Trigger, tz: Tz) -> Result<String> {
     let t = Trigger {
         enabled: true,
+        project: None,
         ..t.clone()
     };
     let bytes = serde_json::to_vec(&(t, tz.name()))?;
@@ -348,7 +349,7 @@ impl CheckPlan {
     fn save(&self, store: &TriggerStore, t: &Trigger) -> Result<()> {
         let _lock = store.lock()?;
         // A concurrent edit or removal cannot inherit a late reading.
-        if serde_json::to_vec(&store.get(&t.name)?)? == serde_json::to_vec(t)? {
+        if t.same_run(store.get(&t.name)?)? {
             crate::imagelib::write_atomic_mode(
                 &store.check_path(&t.name),
                 &serde_json::to_vec(&self.state)?,
@@ -633,6 +634,9 @@ mod tests {
     #[test]
     fn a_reading_outlives_the_switch_but_not_an_edit() {
         let (_home, store, mut t) = fixture();
+        let mut filed = t.clone();
+        filed.project = Some("proj-basket".into());
+        store.save(&filed, false).unwrap();
         let mut fire = claim(&store, &t, 0);
         let mut check = plan(&store, &t, &fire);
         check
@@ -652,6 +656,7 @@ mod tests {
             state.baseline.map(|v| v.text)
         };
         assert_eq!(baseline(&t).as_deref(), Some("six"));
+        assert_eq!(baseline(&filed).as_deref(), Some("six"));
         t.prompt = "Report it briefly".into();
         assert_eq!(baseline(&t), None);
         assert!(store

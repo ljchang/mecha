@@ -34,6 +34,13 @@ use crate::closure_guard::owner_edit;
 use crate::setup::{find_tool, staged_ids, tool_ctx, withhold_tool};
 use crate::{setup, GlobalOpts};
 
+pub(super) fn active_projects() -> Result<Vec<capture::Project>> {
+    let mut projects: Vec<capture::Project> =
+        serde_json::from_value(super::review::graph_json(&["--json", "projects", "list"])?)?;
+    projects.retain(|p| p.status == "active");
+    Ok(projects)
+}
+
 #[derive(clap::Args, Debug)]
 pub struct Args {
     #[command(subcommand)]

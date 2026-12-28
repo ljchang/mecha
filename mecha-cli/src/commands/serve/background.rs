@@ -17,8 +17,9 @@
 //! jobs section says it cannot read them, never "no jobs".
 //!
 //! **Other reads.** One ledger tail scan, one trigger marker-directory
-//! read, one workflow-store listing, and up to two `systemctl` calls (the
-//! timer list, then every service's state at once), each under a timeout —
+//! read, one trigger file per schedule shown, one workflow-store listing,
+//! and up to two `systemctl` calls (the timer list, then every service's
+//! state at once), each under a timeout —
 //! plus, per row, one question-store read for each `waiting` trigger row
 //! (at most `TRIGGER_ROWS`), one transcript read for each failed trigger row
 //! (its ledger row carries no reading of its taint) and for each `ok` row
@@ -137,6 +138,8 @@ pub(super) struct RunRow {
     pub started_by: StartedBy,
     /// What it is: the schedule or task name, or the follow-up's words.
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     /// Only for a person reading the run card. Keep the stored name intact.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mail_title: Option<String>,
@@ -234,6 +237,7 @@ impl RunRow {
                 Kind::Task => StartedBy::Unknown,
             },
             name,
+            project_id: None,
             mail_title: None,
             mail_thread: None,
             state,
@@ -624,6 +628,15 @@ pub(super) fn trigger_rows(
         Err(e) => return Section::error(format!("{e:#}")),
     };
     rows.extend(ledger);
+    // Both live and finished runs take their label from the current file.
+    let mut projects = HashMap::new();
+    for row in &mut rows {
+        let id = projects.entry(row.name.as_str()).or_insert_with(|| {
+            mecha_core::trigger::Trigger::valid_name(&row.name).ok()?;
+            store.get(&row.name).ok()?.project
+        });
+        row.project_id.clone_from(id);
+    }
     Section::Rows {
         rows,
         unreadable: skipped + live.unreadable,
