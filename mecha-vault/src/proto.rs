@@ -1,6 +1,6 @@
 //! What is said over the vault's socket.
 //!
-//! A frame is four bytes of length and that much JSON. A request to add
+//! A frame is four bytes of length and that much JSON. A request to add or supply mail
 //! is followed by the value as raw bytes, its length stated in the frame:
 //! a secret is never inside the JSON, so it is never a string a parser
 //! copied, and the service reads exactly its bytes into a buffer it wipes.
@@ -77,9 +77,14 @@ pub enum Request {
         turn: String,
         form: crate::site::signin::Form,
     },
+    /// The value follows the frame as for Add.
+    SignInEmailed {
+        turn: String,
+        secret_len: usize,
+    },
     /// The sites that are set up, by name.
     Sites,
-    /// Opens a site it is signed in to, to be read and not written to.
+    /// Opens a site it is signed in to, to be read.
     ReadSite {
         site: String,
     },
@@ -87,6 +92,17 @@ pub enum Request {
     ReadStep {
         turn: String,
         step: crate::site::Step,
+    },
+    Held {
+        site: String,
+    },
+    HeldAnswer {
+        site: String,
+        answer: crate::page::Finish,
+    },
+    HeldRefuse {
+        site: String,
+        question: String,
     },
     ReadEnd {
         turn: String,
@@ -159,6 +175,9 @@ pub enum Response {
     },
     Sites {
         names: Vec<String>,
+    },
+    Held {
+        card: serde_json::Value,
     },
     Read {
         read: crate::reading::Read,

@@ -226,6 +226,7 @@ async fn accept(opts: &GlobalOpts, id: &str) -> Result<BrowseProposal> {
     ctx.recorded_taint = ctx.taint;
     // The steps belong to the chat that asked, at the call that asked.
     ctx.browse_session = Some(p.session_id.clone());
+    ctx.site_questions = true;
     ctx.call_id = Some(p.call_id.clone());
 
     let (p, run) = store.start(&p.id, Utc::now())?;

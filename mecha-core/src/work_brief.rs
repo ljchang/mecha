@@ -30,6 +30,8 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod completion;
+pub use completion::{Report, REPORT_FILE};
 pub mod execution;
 pub mod planning;
 mod store;
@@ -268,6 +270,10 @@ pub struct Item {
     pub outreach: BTreeMap<String, Thread>,
     pub drafts: Vec<String>,
     pub deliverable_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_question: Option<String>,
     /// Ask id to whether it has been answered. Kept for replay safety.
     asks: BTreeMap<String, bool>,
     pending: Vec<Event>,

@@ -26,6 +26,15 @@ pub enum Cmd {
     /// Create a new encrypted store, private authority and key. Refuses a
     /// store that already exists, whole or partial.
     Init,
+    /// Copy the home store: its database, key and authority, together, into
+    /// `~/.mecha/memory-backups/`. The copy is opened before it is kept, and
+    /// the newest seven are kept. On the same disk as the store.
+    BackupHome,
+    /// Put a backup back where the home store was, or list the backups when
+    /// none is named. Refuses while `~/.mecha/memory` is there: stop mecha
+    /// and move it aside first. A session deleted since the backup comes back
+    /// with it.
+    RestoreHome { name: Option<String> },
     /// Explicitly upgrade live encrypted ordinary storage to Task/Plan schema v10.
     EnablePlanning,
     /// Complete only this exact reserved task startup; never execute a model or tool.
@@ -96,6 +105,24 @@ pub enum Cmd {
         seed: u64,
     },
 }
+/// Neither opens the home as a session store: a restore runs where there is
+/// none.
+fn home_copy(cmd: Cmd) -> Result<()> {
+    use mecha_core::{memory_home, memory_session::backup};
+    let home = mecha_core::work::mecha_home()?;
+    let report = match cmd {
+        Cmd::BackupHome => match backup::take(&home, chrono::Utc::now())? {
+            Some(made) => serde_json::json!({"status":"backed_up","backup":made}),
+            None => serde_json::json!({"status":"no_store"}),
+        },
+        Cmd::RestoreHome { name: Some(name) } => {
+            serde_json::json!({"status":"restored","backup":backup::restore(&home, &name)?})
+        }
+        _ => serde_json::json!({"backups":memory_home::backups(&home)?}),
+    };
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
 pub async fn execute(args: Args) -> Result<()> {
     if let Cmd::Recovery(command) = args.cmd {
         ensure!(
@@ -103,6 +130,13 @@ pub async fn execute(args: Args) -> Result<()> {
             "offline recovery takes explicit paths and no --request"
         );
         return command.execute();
+    }
+    if let Cmd::BackupHome | Cmd::RestoreHome { .. } = args.cmd {
+        ensure!(
+            args.request.is_none(),
+            "only the home store is backed up here; it takes no --request"
+        );
+        return home_copy(args.cmd);
     }
     // A manifest is a file a task could have written, so it is held to the
     // workspace rule below; the home store's request is built in code and has
@@ -119,7 +153,9 @@ pub async fn execute(args: Args) -> Result<()> {
     };
     let mut failed = false;
     let report = match args.cmd {
-        Cmd::Recovery(_) => unreachable!("handled before opening a session store"),
+        Cmd::Recovery(_) | Cmd::BackupHome | Cmd::RestoreHome { .. } => {
+            unreachable!("handled before opening a session store")
+        }
         Cmd::Init => {
             // The manifest report is a wire format its callers compare whole;
             // the home store's adds where the store is, since no manifest said.

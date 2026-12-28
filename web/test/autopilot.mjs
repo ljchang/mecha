@@ -670,6 +670,20 @@ test('Activity splits a schedule at local midnight and filters all sections', ()
   assert.match(activityLine(autopilotView({}, { items: [], gaps: [] }, bell()), null, now).text, /could not be read/);
 });
 
+test('live and past schedule runs use the active project name on each read', () => {
+  const live = { ...schedule(10000), state: 'running', project_id: 'p1' };
+  const past = { ...schedule(1), project_id: 'p1' };
+  const names = projects => {
+    const runs = autopilotView(feed([live, past]), { items: [], gaps: [] }, bell(), true, projects);
+    return [...runs.running, ...runs.finished].map(row => row.project);
+  };
+  const project = { node_id: 'p1', status: 'active', name: 'Kites' };
+  assert.deepEqual(names([project]), ['Kites', 'Kites']);
+  assert.deepEqual(names([{ ...project, name: 'Sails' }]), ['Sails', 'Sails']);
+  assert.deepEqual(names([{ ...project, status: 'archived' }, { ...project, node_id: 'sweep' }]), [undefined, undefined]);
+  assert.deepEqual(names(null), [undefined, undefined]);
+});
+
 test('a read bell item still targets the open draft, and only ids carry projects', () => {
   const row = { ...schedule(10, 'needs-you'), session: 's' };
   const draft = { source: 'draft', id: 'd', schedule: row.name, session: 's' };

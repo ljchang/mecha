@@ -3,7 +3,7 @@
 //! The steps are [`mecha_core::browser::record`]'s, the live view
 //! [`mecha_core::browser::control`]'s.
 //!
-//! No passkey (BR6): the open browser is signed in nowhere. A site
+//! Only the vault checks a passkey. A site
 //! session's pictures are the vault's (V16), and are not in this store.
 //!
 //! Every word and picture here is a page's. The page shows them as text and
@@ -110,6 +110,43 @@ pub async fn act(Path(id): Path<String>, Json(request): Json<Request>) -> Respon
     asked(id, request).await
 }
 
+async fn relay(id: String, reply: Option<serde_json::Value>) -> Response {
+    let record = reading(move |root| record::read(root, &id)).await;
+    let site = match record {
+        Ok(Some((run, _))) if run.running && run.run.waiting => run.run.site,
+        _ => None,
+    };
+    let Some(site) = site else {
+        return StatusCode::GONE.into_response();
+    };
+    let Ok(config) = mecha_core::config::Config::load_global() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    match mecha_core::tool::browse_site::held(&config, &site, reply).await {
+        Ok(card) => Json(card).into_response(),
+        Err(e) if e.contains("took too long") || e.contains("time ran out") => {
+            StatusCode::REQUEST_TIMEOUT.into_response()
+        }
+        Err(e) if e.contains("question ended") => StatusCode::GONE.into_response(),
+        Err(_) => StatusCode::BAD_GATEWAY.into_response(),
+    }
+}
+
+pub async fn held(Path(id): Path<String>) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], relay(id, None).await).into_response()
+}
+
+pub async fn answer(
+    Path(id): Path<String>,
+    reply: Result<Json<serde_json::Value>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let said = match reply {
+        Ok(Json(answer)) => relay(id, Some(answer)).await,
+        Err(_) => StatusCode::BAD_REQUEST.into_response(),
+    };
+    ([(header::CACHE_CONTROL, "no-store")], said).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +192,9 @@ mod tests {
         assert_eq!(shown.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(body(shown).await, b"<script>");
         // Running and not listening yet is not ended; ended is.
+        let absent = held(Path(id.clone())).await;
+        assert_eq!(absent.status(), StatusCode::GONE);
+        assert_eq!(absent.headers()[header::CACHE_CONTROL], "no-store");
         let early = live(Path(id.clone())).await;
         assert_eq!(early.status(), StatusCode::SERVICE_UNAVAILABLE);
         drop(recorder);

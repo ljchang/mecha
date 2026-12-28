@@ -51,6 +51,8 @@ async fn delivery_result(
     Ok(resp.json::<Value>().await.ok().as_ref().and_then(sent_mail))
 }
 
+const MESSAGES: &str = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
+
 impl GmailProvider {
     pub fn new(access_token: String) -> Self {
         Self {
@@ -270,10 +272,7 @@ impl GmailProvider {
         let mut tokens = std::collections::BTreeSet::new();
 
         loop {
-            let mut list_url = format!(
-                "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults={page_size}&q={}",
-                urlencode(query)
-            );
+            let mut list_url = format!("{MESSAGES}?maxResults={page_size}&q={}", urlencode(query));
             if let Some(ref token) = page_token {
                 list_url.push_str(&format!("&pageToken={}", urlencode(token)));
             }
@@ -349,10 +348,7 @@ impl GmailProvider {
                 },
                 since.timestamp()
             );
-            let mut url = format!(
-                "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults={size}&q={}",
-                urlencode(&query)
-            );
+            let mut url = format!("{MESSAGES}?maxResults={size}&q={}", urlencode(&query));
             if !inbox_only {
                 url.push_str("&includeSpamTrash=true");
             }
@@ -392,6 +388,59 @@ impl GmailProvider {
             .as_array()
             .map(|labels| labels.iter().any(|l| l == "INBOX"));
         Ok((parse_gmail_message(HeaderRead::Full, &raw), in_inbox))
+    }
+
+    pub(crate) async fn sign_in(
+        &self,
+        q: &crate::signin::Query,
+    ) -> Result<Vec<crate::signin::Message>, MailError> {
+        use crate::signin::{incomplete, MAX};
+        let query = urlencode(&format!(
+            "in:anywhere from:{} after:{}",
+            q.from,
+            q.since.saturating_sub(1)
+        ));
+        let first = format!("{MESSAGES}?includeSpamTrash=true&maxResults={MAX}&q={query}");
+        let mut url = first.clone();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut count = 0;
+        let mut messages = Vec::new();
+        loop {
+            let page = self.get_json(&url).await?;
+            for item in Self::list_messages(&page)? {
+                count += 1;
+                if count > MAX {
+                    return Err(incomplete());
+                }
+                let id = item["id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(incomplete)?;
+                let raw = self.get_message(&urlencode(id)).await?;
+                if raw["id"] != id {
+                    return Err(incomplete());
+                }
+                let mut m = parse_gmail_message(HeaderRead::Full, &raw);
+                if !m
+                    .labels
+                    .iter()
+                    .any(|label| matches!(label.as_str(), "SPAM" | "TRASH"))
+                {
+                    (m.body_text, m.body_html) = sign_in_parts(&raw["payload"])?;
+                }
+                if let Some(row) = q.candidate(m, crate::accounts::Provider::Google)? {
+                    messages.push(row)
+                }
+            }
+            let Some(token) = Self::next_list_token(&page, &mut seen)? else {
+                break;
+            };
+            if seen.len() >= MAX {
+                return Err(incomplete());
+            }
+            url = format!("{first}&pageToken={}", urlencode(&token));
+        }
+        Ok(messages)
     }
 
     pub(crate) async fn arrivals(
@@ -988,7 +1037,7 @@ fn append_address_header(target: &mut String, value: &str) {
 
 /// A From is exactly one mailbox. A list, group, duplicate field or syntax
 /// error is unknown (empty address), never a best-effort identity.
-fn parse_email_address(raw: &str) -> (String, String) {
+pub(crate) fn parse_email_address(raw: &str) -> (String, String) {
     let Some(address) = mailboxes(raw).and_then(|list| list.extract_single_info()) else {
         return Default::default();
     };
@@ -1106,7 +1155,50 @@ fn without_comments(raw: &str) -> Option<String> {
     (depth == 0 && !quoted && !escaped && !group).then_some(result)
 }
 
-/// Extract text and HTML body parts from a Gmail payload, recursively.
+/// A second text part can hold a different code. Read all of them.
+fn sign_in_parts(payload: &Value) -> Result<(String, String), MailError> {
+    use crate::signin::incomplete;
+    let (mut text, mut html) = (String::new(), String::new());
+    let mut parts = vec![payload];
+    while let Some(part) = parts.pop() {
+        let mime = part["mimeType"].as_str().ok_or_else(incomplete)?;
+        if mime.starts_with("multipart/") {
+            parts.extend(
+                part["parts"]
+                    .as_array()
+                    .ok_or_else(incomplete)?
+                    .iter()
+                    .rev(),
+            );
+        } else if matches!(mime, "text/html" | "text/plain")
+            && part["filename"].as_str().unwrap_or_default().is_empty()
+        {
+            // An empty part has a size and no data. One too big has neither.
+            if part["body"]["size"] == 0 {
+                continue;
+            }
+            let data = part["body"]["data"].as_str().ok_or_else(incomplete)?;
+            if data.len() > 200_000 {
+                return Err(incomplete());
+            }
+            let decoded = URL_SAFE
+                .decode(data)
+                .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(data))
+                .map_err(|_| incomplete())?;
+            let out = if mime == "text/plain" {
+                &mut text
+            } else {
+                &mut html
+            };
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(std::str::from_utf8(&decoded).map_err(|_| incomplete())?);
+        }
+    }
+    Ok((text, html))
+}
+
 fn extract_body_parts(payload: &Value) -> (String, String) {
     let mut body_text = String::new();
     let mut body_html = String::new();
@@ -1383,6 +1475,81 @@ pub(crate) fn urlencode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn sign_in_reads_all_folders_and_counts_spam_without_using_it() {
+        let mut provider = GmailProvider::new(String::new());
+        let mail = |id: &str, to: &str, folder: &str| {
+            json!({
+                "id": id,"internalDate":"1700000000123","labelIds":[folder],
+                "payload":{"headers":[{"name":"From","value":"Acme <send@acme.example>"},
+                   {"name":"To","value":to},{"name":"Date","value":"a lie"},
+                   {"name":"Authentication-Results","value":"mx.google.com; dmarc=pass header.from=acme.example"}],
+                   "mimeType":"text/plain","body":{"data":URL_SAFE.encode("123456")}}
+            })
+        };
+        let owner = "owner@acme.example";
+        let q = crate::signin::Query {
+            to: owner.into(),
+            from: "send@acme.example".into(),
+            since: 1700000000,
+        };
+        provider.scripted_reads = Some(std::sync::Arc::new(std::sync::Mutex::new(
+            [
+                json!({"messages":[{"id":"a"}],"nextPageToken":"more"}),
+                mail("a", owner, "INBOX"),
+                json!({"messages":[{"id":"b"},{"id":"c"}]}),
+                mail("b", owner, "SPAM"),
+                mail("c", "other@acme.example", "INBOX"),
+            ]
+            .into(),
+        )));
+        let rows = json!(provider.sign_in(&q).await.unwrap());
+        assert_eq!(rows.as_array().unwrap().len(), 3);
+        assert_eq!(rows[0]["received"], 1700000000);
+        assert_eq!(rows[0]["trusted"], true);
+        assert_eq!(rows[0]["addressed"], true);
+        assert_eq!(rows[1]["trusted"], false);
+        assert_eq!(rows[1]["text"], "");
+        assert_eq!(rows[2]["addressed"], false);
+        let urls = provider.read_urls.lock().unwrap();
+        assert!(
+            urls[0].contains("includeSpamTrash=true") && urls[0].contains("after%3A1699999999")
+        );
+        assert!(urls[2].contains("pageToken=more"));
+        let two = |first: serde_json::Value| {
+            sign_in_parts(&json!({"mimeType":"multipart/alternative","parts":[
+                {"mimeType":"text/plain","body":first},
+                {"mimeType":"text/html","body":{"size":6,"data":URL_SAFE.encode("123456")}}
+            ]}))
+        };
+        assert_eq!(two(json!({"size":0})).unwrap().1, "123456");
+        assert!(two(json!({"size":9,"attachmentId":"x"})).is_err());
+        for name in ["Cc", "Bcc", "To"] {
+            let mut copied = mail("d", owner, "INBOX");
+            copied["payload"]["headers"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"name":name, "value":"other@acme.example"}));
+            let row = q
+                .candidate(
+                    parse_gmail_message(HeaderRead::Full, &copied),
+                    crate::accounts::Provider::Google,
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(json!(row)["addressed"], false);
+        }
+        let mut other = mail("d", owner, "INBOX");
+        other["payload"]["headers"][0]["value"] = json!("other@acme.example");
+        assert!(q
+            .candidate(
+                parse_gmail_message(HeaderRead::Full, &other),
+                crate::accounts::Provider::Google
+            )
+            .unwrap()
+            .is_none());
+    }
+
     #[test]
     fn review_delivery_gmail_success_without_pointers_still_succeeds() {
         for body in [

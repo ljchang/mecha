@@ -57,6 +57,8 @@ pub struct BrowseRun {
     /// view of one here, and no picture (V16).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
     pub started_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<DateTime<Utc>>,
@@ -163,7 +165,29 @@ struct State {
     steps: u32,
 }
 
+pub struct Waiting<'a>(&'a Recorder);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = self.0.set_waiting(false) {
+            tracing::warn!("could not clear the browser wait: {e}");
+        }
+    }
+}
+
 impl Recorder {
+    fn set_waiting(&self, waiting: bool) -> Result<()> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.run.waiting = waiting;
+        write_private(&self.dir.join(RUN), &serde_json::to_vec_pretty(&state.run)?)?;
+        Ok(())
+    }
+
+    pub fn waiting(&self) -> Result<Waiting<'_>> {
+        self.set_waiting(true)?;
+        Ok(Waiting(self))
+    }
+
     /// Begin a record, and clear out the ones past [`KEEP`].
     pub fn start(
         root: &Path,
@@ -193,6 +217,7 @@ impl Recorder {
             call_id: call_id.map(String::from),
             task: short(task),
             site: site.map(String::from),
+            waiting: false,
             started_at: now,
             ended_at: None,
         };
@@ -263,6 +288,7 @@ impl Recorder {
 impl Drop for Recorder {
     fn drop(&mut self) {
         let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
+        state.run.waiting = false;
         state.run.ended_at = Some(Utc::now());
         // A forgotten session's record is gone, and is not written back.
         if !self.dir.is_dir() {
@@ -311,7 +337,9 @@ fn sweep(root: &Path, now: DateTime<Utc>) {
 
 fn read_run(dir: &Path) -> Result<BrowseRun> {
     let text = std::fs::read_to_string(dir.join(RUN))?;
-    Ok(serde_json::from_str(&text)?)
+    let mut run: BrowseRun = serde_json::from_str(&text)?;
+    run.waiting &= run.ended_at.is_none() && run.site.is_some() && running(dir);
+    Ok(run)
 }
 
 /// Whose state a reader is told.
@@ -552,6 +580,24 @@ mod tests {
             assert!(read(&root, id).unwrap().is_none(), "{id}");
             assert!(shot(&root, id, 1).is_none(), "{id}");
         }
+    }
+
+    #[test]
+    fn waiting_lasts_only_as_long_as_the_question_and_its_run() {
+        let old = r#"{"id":"a","session_id":"s","task":"t","started_at":"2026-12-28T00:00:00Z"}"#;
+        let run: BrowseRun = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_string(&run).unwrap(), old);
+        let dir = TestDir::new("waiting");
+        let root = root_under(&dir);
+        let recorder = Recorder::start_on(&root, "s", None, Some("acme"), "t", Utc::now()).unwrap();
+        let waiting = recorder.waiting().unwrap();
+        assert!(list(&root).unwrap().0[0].run.waiting);
+        let copy = root.join("died");
+        crate::create_private_dir(&copy).unwrap();
+        std::fs::copy(recorder.dir().join(RUN), copy.join(RUN)).unwrap();
+        assert!(!read_run(&copy).unwrap().waiting);
+        drop(waiting);
+        assert!(!read_run(recorder.dir()).unwrap().waiting);
     }
 
     #[test]

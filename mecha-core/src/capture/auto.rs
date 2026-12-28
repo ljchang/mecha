@@ -1,6 +1,5 @@
 //! The owner's choices live outside layered config. Keep unfamiliar keys
-//! through edits, but only a kind with an offer can start work.
-use super::{offer, Shape};
+//! through edits. A new offer must not enable automatic starts.
 use anyhow::{ensure, Context, Result};
 use chrono::{DateTime, Utc};
 use std::{collections::BTreeMap, fs::File, io::Write, path::Path};
@@ -10,12 +9,7 @@ pub struct AutoStarts(BTreeMap<String, DateTime<Utc>>);
 
 impl AutoStarts {
     pub fn kinds() -> impl Iterator<Item = &'static str> {
-        Shape::WORDS.into_iter().filter(|word| {
-            serde_json::from_value((*word).into())
-                .ok()
-                .and_then(offer)
-                .is_some()
-        })
+        ["reach-someone", "assemble-and-draft", "look-up"].into_iter()
     }
 
     pub fn since(&self, word: &str) -> Option<DateTime<Utc>> {

@@ -30,7 +30,7 @@ fn component(name: &OsStr) -> io::Result<CString> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in filename"))
 }
 
-fn open_at(parent: &File, name: &OsStr, flags: i32) -> io::Result<File> {
+pub(crate) fn open_at(parent: &File, name: &OsStr, flags: i32) -> io::Result<File> {
     let name = component(name)?;
     // SAFETY: parent is a live directory descriptor; name is NUL terminated.
     // A successful descriptor is transferred exactly once to File.

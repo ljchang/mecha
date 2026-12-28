@@ -4,7 +4,7 @@
 //! D13. A delegated run that needed a decision ended rather than waited; this
 //! is where the owner finds the question and where the answer goes back in.
 //!
-//! **Answering is resuming**, and there is deliberately no other way to reply.
+//! A final decision ends its mail job. Other answers resume the run.
 //! The answer becomes the next user turn of the conversation that asked, in
 //! the jail it asked from, with its plan restored — because a reply that did
 //! not continue the conversation would be a note to nobody. That also means
@@ -305,6 +305,40 @@ async fn answer_and_resume(
     );
     let store = store()?;
     let q = store.find(id)?;
+    if q.kind == QuestionKind::Ask && q.resume == mecha_core::questions::Resume::Background {
+        if let Some(task) = q.task_id.as_deref() {
+            let items = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
+            if let Ok(Some(item)) = items.for_run(task, true, Some(&q.session_id)) {
+                if item.asks_decision(&q) {
+                    q.check_plan_answers(answer, plan_answers.as_deref())?;
+                    anyhow::ensure!(!answer.trim().is_empty(), "Give your decision.");
+                    warn_if_tainted(&q);
+                    if q.is_open() {
+                        store.answer_with(&q.id, answer, |locked| {
+                            let current = items.get(&item.thread)?.context("Missing brief.")?;
+                            anyhow::ensure!(
+                                current.version() == item.version()
+                                    && current.asks_decision(locked),
+                                "This decision changed."
+                            );
+                            anyhow::ensure!(
+                                super::tasks::markers()?.running(task).is_none(),
+                                "The job is still running. Try again shortly."
+                            );
+                            Ok(())
+                        })?;
+                    } else if q.answer.as_deref() != Some(answer) {
+                        q.ensure_answerable()?;
+                    }
+                    anyhow::ensure!(
+                        super::tasks::finish_local(global, &items, &item).await?,
+                        "No decision was recorded."
+                    );
+                    return Ok(());
+                }
+            }
+        }
+    }
     q.ensure_answerable()?;
     q.check_plan_answers(answer, plan_answers.as_deref())?;
     if q.kind == QuestionKind::Wait {
@@ -502,6 +536,11 @@ async fn answer_and_resume(
                 && item.runs.iter().any(|r| r.session_id == meta.id),
             "This question does not belong to the running brief."
         );
+        // The first read of the brief failed. Never turn a decision into a run.
+        anyhow::ensure!(
+            !item.asks_decision(&q),
+            "Couldn't read this job a moment ago. Answer again."
+        );
         super::tasks::check_brief(&mut prepared.agent, item)?;
     }
 
@@ -572,6 +611,7 @@ async fn answer_and_resume(
     // A dismissal can win during setup. Recheck under the question
     // lock before claiming the task, then release it before any board RPC.
     let mut workflow = None;
+    let mut report = None;
     let run_markers = super::tasks::markers()?;
     #[cfg(feature = "memory-prototype")]
     let mut memory = super::tasks::TaskMemory::default();
@@ -635,13 +675,14 @@ async fn answer_and_resume(
             // A run visible as running must be stoppable. Name its transcript
             // too, so a concurrent resume sees that this process holds it.
             if let Some(item) = &work_item {
-                mecha_core::work_brief::execution::Execution::install(
+                report = mecha_core::work_brief::execution::Execution::install(
                     &mut prepared.agent,
                     work_store.clone(),
                     item,
                     &session,
                     &mut prior,
                     guard.run_id(),
+                    Some(&asker),
                 )?;
             }
             run_markers.mark_running_for(id, None, Some(&q.session_id))?;
@@ -843,6 +884,7 @@ async fn answer_and_resume(
     if let Some(task) = q.task_id.as_deref() {
         run_markers.clear(task);
     }
+    let saved = super::tasks::saved_report(report, &outcome);
     if let Some((store, id, guard)) = &workflow {
         super::tasks::notify_task_run(
             id,
@@ -931,6 +973,10 @@ async fn answer_and_resume(
         }
     }
 
+    if let Some(item) = saved? {
+        super::tasks::finish_local(global, &work_store, &item).await?;
+        return Ok(());
+    }
     let staged: Vec<String> = staged_ids(&q.session_id)
         .into_iter()
         .filter(|s| !staged_before.contains(s))

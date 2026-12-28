@@ -451,7 +451,8 @@ are never accepted automatically (`ASSISTANT-FOLLOW-THROUGH-DESIGN.md`
 private data, a site's words and a browser that names addresses from its
 first page. The interlock passes that one tool (`tool::site_bound`,
 `BROWSER-DESIGN.md` §8) because its run can send nowhere but that site, and
-to that site nothing but `GET` and `HEAD`. The mark is made in code: no
+to that site only `GET`, `HEAD` and requests the vault admits under a
+passkey signature for one request or a kind. The mark is made in code: no
 config, name or MCP server can claim it, and a second tool in the run ends
 it.
 
@@ -462,8 +463,7 @@ conversation asks by `propose_browse` with a `site`, which the owner
 releases.
 
 What it leaves open is in `BROWSER-DESIGN.md` §8.1: another person's words
-inside the owner's account can make the answer false, though they cannot
-send it anywhere, and a site that acts on a `GET` is acted on.
+inside the owner's account can make the answer false, or prompt a request for approval, and a site that acts on a `GET` is acted on.
 
 ## A proposed browse — a task written beside private data
 

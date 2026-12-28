@@ -5841,7 +5841,7 @@ docs_read = "read"
     }
 
     /// The interlock passes this driver because it holds one tool, which
-    /// reaches one site and cannot write. Its whole registry, as a run has it.
+    /// reaches one site and leaves approval to the vault. Its whole registry, as a run has it.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn the_site_driver_holds_its_browser_and_nothing_else() {

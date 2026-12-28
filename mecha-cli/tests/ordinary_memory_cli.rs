@@ -1635,6 +1635,8 @@ memory = "recall_notes"
         .await,
     );
     assert_eq!(report["recall"]["bytes"], 0);
+    // An empty result is a miss only if the search was answered.
+    assert_eq!(report["recall"]["unanswered"], 0, "{report}");
     first.status = TrialStatus::Running;
     first.session_id = Some(report["session"].as_str().unwrap().into());
     store.save_trial(first).unwrap();
@@ -1667,6 +1669,7 @@ memory = "recall_notes"
     );
     let delivery = &result["recall"];
     assert_eq!(delivery["notes"], 1, "{result}");
+    assert_eq!(delivery["unanswered"], 0, "{result}");
     assert_eq!(delivery["passages"], 0);
     assert_eq!(delivery["note_ids"].as_array().unwrap().len(), 1);
     assert!(delivery["bytes"].as_u64().unwrap() > 0);
@@ -1718,6 +1721,7 @@ memory = "recall_notes"
         &f.output(run("Which clips for the spindle rack?"), "plain")
             .await,
     );
+    assert_eq!(result["recall"]["unanswered"], 0, "{result}");
     assert_eq!(result["recall"]["notes"], 0);
     assert!(
         result["recall"]["passages"].as_u64().unwrap() > 0,

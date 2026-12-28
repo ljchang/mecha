@@ -68,3 +68,20 @@ for (const key of ['Enter', 'Backspace', 'Delete', 'Escape', 'PageUp', 'PageDown
 const modes = [...rust.match(/pub enum Mode \{([\s\S]*?)\n\}/)[1].matchAll(/^\s*(\w+),/gm)].map(([, v]) => v.toLowerCase());
 assert.deepEqual(modes, ['running', 'paused', 'yours']);
 for (const mode of modes) assert.notEqual(modeLine(mode), modeLine(undefined));
+
+import { heldProblem, lastPressed, passkeyProblem, passkeyAnswer, passkeyOptions } from '../src/lib/browser-view.js';
+assert.equal(lastPressed([{ action: 'click', on: 'button "Save"' }, { action: 'read' }]), 'button "Save"');
+assert.equal(lastPressed([{ action: 'open', on: 'address' }]), '');
+assert.equal(lastPressed([{ action: 'type', on: '<tag>', with: 'private' }]), '<tag>');
+assert.match(heldProblem(408), /time ran out/);
+assert.match(heldProblem(410), /site was closed/);
+assert.match(passkeyProblem('AbortError'), /cancelled/);
+assert.match(passkeyProblem('SecurityError', 'acme.example'), /https:\/\/acme\.example\./);
+assert.equal(passkeyProblem('TypeError'), heldProblem());
+const bytes = new Uint8Array([251, 255]);
+assert.deepEqual(passkeyOptions({ challenge: '-_8', host: 'acme.example' }), {
+  challenge: bytes, rpId: 'acme.example', userVerification: 'required',
+});
+assert.deepEqual(passkeyAnswer('abc', { rawId: bytes, response: {
+  clientDataJSON: bytes, authenticatorData: new Uint8Array([0]), signature: new Uint8Array([1]),
+} }), { challenge: 'abc', signed: { id: '-_8', client_data: '-_8', authenticator_data: 'AA', signature: 'AQ' } });

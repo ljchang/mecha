@@ -35,6 +35,8 @@ path = "src/bin/mecha-docs.rs"
 # Cuts an email's own HTML to a list of harmless tags before a browser
 # prints it (`pdf.rs`).
 ammonia = "4"
+html5ever = "0.38"
+markup5ever_rcdom = "0.38"
 url = "2"
 mecha-core = { path = "../mecha-core", version = "0.1.1", default-features = false }
 # The list of addresses a picture is never asked of. It was this crate's

@@ -4656,9 +4656,9 @@ file as a part mecha's saving code takes (a `resource` with a `blob`
 and mecha's file-name key), under `<vendor>-<month>-<id>.pdf`, every
 part of it checked; a vendor that failed is a line, and only a refusal
 of the whole call (no need list, a vault that cannot be reached) is an
-error result, with the vault's closed word in it. **Five methods are
+error result, with the vault's closed word in it. **These methods are
 mecha's own code's and are not tools** (`mecha/vault/need`, `saved`,
-`vendors`, `sign-in`, `sign-in/with`): a model reaches a server only through the tools it lists,
+`vendors`, `sign-in`, `sign-in/with`, `sign-in/emailed`): a model reaches a server only through the tools it lists,
 and these are not listed. Each file part carries, beside its name, the
 object to hand back to `saved` once the file is written. `vendors`
 answers the vendors whose definition is the one their entry is approved
@@ -4855,7 +4855,7 @@ the vault then runs from boot.
   signature opens the listing for ten minutes; its token is a header, kept
   in the page's memory, and changes nothing that is there. No answer sets a
   cookie, since a cookie is the host's whatever the port.
-- **A site and its password are one form and one signature** (`Setup`,
+- **A site and its password, if any, are one form and one signature** (`Setup`,
   `set_up`; the owner, 2026-12-23: "I definitely want them combined"). The
   value is the whole body of its request, never inside JSON, and waits in
   memory until the signature comes, or is dropped with its question
@@ -4864,6 +4864,10 @@ the vault then runs from boot.
   typed the stored one is sealed again to the entry as it now reads
   (`Store::settle`), so a wrong address is mended without the value.
   The password goes only to an origin on the site's own `hosts`.
+  With no password entry the signed site names the login and must state
+  what the site emails. Removing a password checks its old binding too.
+  Omit both new fields on old sites. The vault verifies the mark on the
+  whole list from its serialized bytes, so a new null would lose every site.
 - **What the form is filled in with is found by looking** (`site/find.rs`):
   the vault opens the address in a private window of a profile no site has
   (`Visit::looking`), which holds nothing and has nothing typed into it.
@@ -4982,7 +4986,16 @@ not break. The live view, a sign-in, a reading and the look for a new site open 
   A start page with nothing to fill in may be pressed on, to follow its link
   to the sign-in, and only before a password or a code is typed: after that
   the page may be the owner's account.
-- **mecha's half is `mecha-core/src/site_signin.rs`**, by two of the relay's
+- **Only a press opens the mail window** (`signing.rs`). The clock is
+  taken just before the click or Enter. A code field with no stored seed or
+  a page asking the owner to check mail for a link can then ask once, with
+  a fresh turn. The vault checks the signed rule again. The value follows
+  the socket frame as a secret. Only the account check follows it in the
+  browser, since even a redirect can repeat a ticket. On failure close the
+  browser before forgetting its profile or it can write the session back.
+  Three attempts per site per hour and spent values are remembered in
+  memory for an hour, like the password rest. Restarting loses these limits.
+- **mecha's half is `mecha-core/src/site_signin.rs`**, by three of the relay's
   methods that are no tools. A quarantined pass sees the labels as quoted
   data and answers four numbers, each a place in the list it was shown. A
   number not on the page, one field given two jobs, or a password aimed at a
@@ -4997,7 +5010,30 @@ not break. The live view, a sign-in, a reading and the look for a new site open 
   a sign-in to the same site. The owner's live view stops it in the middle of
   an act, where a sign-in is waited for. A page showing the stored password,
   as it is or re-encoded (`Store::shown_in`), ends it and is not handed over.
-  Left alone for five minutes, or after thirty, it closes.
+  Left alone for five minutes, or after thirty, it closes. An open
+  question suspends the idle limit for up to fifteen minutes.
+- **The vault owns the pause and the permission** (`site/reads.rs`,
+  `reading/question.rs`). Test the actual host even for a frame. A frame
+  can load assets where the owner must never be asked to send a write.
+  Only a complete, password-checked request can match a signed kind or
+  be held. A fresh Fetch event faces the rule again, including a 307: a
+  status on a write that was never let go is not read as its answer. An
+  ordinary form's request is its page's own navigation, and Chrome does not
+  describe that page while it is held: the step ends there and says so. It
+  once waited 50 s and told the driver a press that worked had failed. A tab
+  a page opens answers `Network.enable` only once it runs, so what is left
+  after the request rule is sent in order with the run and waited for
+  together. Before that no ordinary link to a new tab opened. One whose first
+  page was dropped is closed, and it is not closed while that page is held.
+  One signature binds the site digest, reading, question, pause, method,
+  full address, content type, body digest and act. The two permissions
+  alone take the web origin. Setup keeps stored kinds by default and
+  accepts only removal positions. Letting the form supply a pattern
+  would let it invent a permission the vault would never derive.
+- **A poll holds no reading lock.** Wait takes a receiver for at most
+  fifty seconds. Otherwise the owner could neither answer nor take the
+  site while the driver waited. Dropping the question withdraws its
+  challenges. Closing shuts the proxy before releasing pauses.
 - **mecha's half is `mecha-core/src/tool/browse_site.rs`**, by relay methods
   that are no tools. The interlock's exemption is `tool::site_bound`: a mark
   only code in `tool/` can make. `Agent::is_site_driver` passes the site's
@@ -5718,9 +5754,28 @@ anywhere else goes through it and is refused when armed.
 
 ## The browser
 
+**Signing in by email stays inside the opening of a site**
+(`site_signin/emailed.rs`). The pass learns only whether to choose
+passwordless sign-in. The operator's enabled global mail server alone may
+answer. A project could otherwise supply its own verdict and link. Count
+even untrusted and misaddressed arrivals before matching, then confirm the
+same single message five seconds later. The 100 seconds start at the
+vault's press and include the pass and the second poll. Stop drops the
+wait with the opening. The vault's 180 seconds for a choice outlast it.
+Both sides compile the same segment and code checks. The browser driver
+opens a fresh view after the account check.
+
 `browse` (`tool/browse.rs`) is a driver run with one tool, `browser`, over
 real Chrome (`browser/`). The design and its rulings are
 `docs/BROWSER-DESIGN.md`; this section is what a change must not break.
+**A site driver asks and the vault sends** (`tool/browse_site.rs`).
+The one-tool exemption and Read effect stand. Only a kept web chat or
+a browse released from one sets `ToolCtx::site_questions`. A record
+alone proves nothing about attendance. Its waiting bit is scoped to the
+polls and a live run lock. The owner route in `serve/browser_runs.rs`
+uses the global relay and keeps neither the body nor the search.
+`BrowserView` quotes the control separately from the vault's words.
+
 The open browser, signed in nowhere, on Linux and on a Mac (step 7).
 
 - **Only stdio crosses the browser wall.** Linux uses
@@ -5865,6 +5920,15 @@ text. `forget` removes a session's proposals and answers.
   owner's hand.
 
 ## mecha-mail
+
+**Sign-in mail is a harness method only** (`mecha/mail/sign-in`).
+`signin.rs` requires the account's own address. A failed page or an
+oversized answer fails the lookup because the missing part might be a
+second answer. Gmail's full message supplies the ordered authentication
+results and internal arrival time. `authenticated.rs` counts the pinned
+provider's claims before parsing the first. Graph gives no evidence that
+its header collection is whole. One visible claim there cannot exclude a
+second one, so Outlook always needs the owner.
 
 `mecha-mail/` is a **library plus four thin MCP binaries**, and it is how
 personal context gets in: an assistant that cannot see your mail or your
@@ -7334,8 +7398,8 @@ graph dropped the reading. For other names, including earlier mail captures,
 `capture::read_shape` asks one quarantined question about the name alone,
 with no tools or history. Only a closed shape survives. An unknown shape
 defaults to Yours and an unknown lane always means Yours. `capture::lane_of`
-gives a non-mail look-up to mecha and makes `ReachSomeone` and
-`AssembleAndDraft` Shared. For mail, only a name matching
+gives a non-mail look-up to mecha and makes `ReachSomeone`,
+`AssembleAndDraft`, `Decide` and `WaitFor` Shared. For mail, only a name matching
 `capture::is_harness_mail_name` can be shared.
 Older names may carry sender prose into the opening instruction. Mail
 look-ups and all other shapes stay Yours. For a non-mail task the owner
@@ -7355,6 +7419,11 @@ makes the call or sends the message. For `AssembleAndDraft`, mecha
 offers to gather material and write a draft after the owner approves
 the plan. Only a run with `propose_plan` in its registry gets the
 instruction to call it first. The draft still goes through the outbox.
+`Decide` asks the owner to choose with `ask_user` only after finding at
+least two real options. The run gives sources and gaps and takes no action
+on the choice. `WaitFor` uses `wait_for` or asks what to watch if it cannot
+save a check. Suppress that offer while the status is `waiting`, a wait
+is open (`waiting` or `expired`), or `waiting_on` names someone.
 A refused or cut-off reply is read as `unknown`, not retried: asking
 the same name again gets the same answer, and it would hold every
 later task behind it. A provider error, or a graph read or write
@@ -7417,8 +7486,10 @@ against the harness application it replaces.
 **Only the owner can turn an offer into an automatic start** (W1).
 `capture::auto::AutoStarts` keeps the time each kind was turned on in
 `task-auto.json` under the mecha home. A project must never supply it.
-Unknown keys survive edits. An unreadable file stops starts and reaches
-doctor. The card and the sweep both use `tasks::offer_for`. A reply owed
+Only `reach-someone`, `assemble-and-draft` and `look-up` can start this way.
+Keep `AutoStarts::kinds` separate from offers so a saved key cannot turn
+on a new offer. Unknown keys survive edits. An unreadable file stops starts
+and reaches doctor. The card and the sweep both use `tasks::offer_for`. A reply owed
 has its own manual Start. The ordinary offer checks the actual mail name
 even when a stale lane says Shared.
 
@@ -7513,8 +7584,9 @@ Notes travel on stdin and stay out of the receipt and the child's arguments.
 After creation the web handler calls `task_work` for mecha or Together.
 A refusal is part of a successful capture response so the form closes and
 the owner sees why the task did not start. Editing a lane never starts work.
-A shared lane asks for the plan by itself in `work_prompt`: a task just
-added has no shape yet, and Together says the owner has a part in it.
+When the shape has no instruction of its own, a shared lane asks for a plan
+in `work_prompt`. A task just added may have no shape yet, and Together says
+the owner has a part in it.
 
 **A filing changes no status.** `TaskBoard` uses one pointer capture and
 edge scroller for Projects and Board. A folded project keeps its drop target.
@@ -7959,7 +8031,7 @@ run's *outbound* act surviving the run's end, and nothing let a run's
 a page open in a hand and wrong for a task, where the honest case is that
 nobody answers until morning. So `ParkingAsker` cancels the run's own token
 (keeping the partial turn, exactly as Ctrl-C does), stores the question, and
-`waiting_on` moves to the owner; answering **is** resuming — the answer
+`waiting_on` moves to the owner. An answer normally resumes the run. It
 becomes the next user turn of the conversation that asked, in the jail it
 asked from, with its plan rehydrated. No slot and no cached prefix are held
 overnight, and the ball-passing needed no new noun, because `waiting_on`
@@ -11243,7 +11315,28 @@ uses the existing task runner and the owner's reviewed version.
   reply-all from the approved address count. Keep the envelope policy
   on the outbox item. Check all new recipients and require explicit
   approval for extras on the held reply list. Only an owner release
-  with a matching delivery receipt can finish the brief.
+  with a matching delivery receipt can finish a mail deliverable.
+- **A local deliverable needs its own evidence.** A completed task run
+  or question resume must change the bytes of `report.md` in its task
+  folder. Read at most 1 MiB plus one byte through directory descriptors
+  without following links. Refuse a shared or nonregular file, blank or
+  invalid text and unfilled blanks. Keep the digest on the item before
+  moving the board. The file route checks the digest again on open.
+  A previous run can leave a perfectly good file in the same folder.
+- **Only `ask_decision` reserves the final question id.** Save it on the
+  running item under the question lock before publishing the question.
+  Several questions can park in one turn. Only an owner answer on that
+  id and task in a recorded session counts. It needs no model resume.
+  Missing evidence on an older record proves nothing.
+- **Close through `tasks::set` before binding the id.** The graph and
+  closure log name the harness for a report and the owner for a decision.
+  As for a confirmed send, run the close hooks and skip closure appraisal.
+  Recheck the evidence on retry. A matching closure already on the board
+  needs only the binding.
+- **A reply still owed never holds a report or decision open.** The owner
+  can choose Reply after while a decision waits. The job ends and the task
+  stays for the reply, as for any other finished work. Refusing the close
+  spent the owner's answer and left the job stuck.
 - **One door writes** (`Store::record`, also used by `Store::apply`). It takes an act, not a record, and
   validates the whole item before it saves. A refusal names the field and
   its limit. A provider's id never becomes a path.
@@ -11440,6 +11533,19 @@ remembers. That is what makes `tick --dry-run` an honest preview instead of a
 second implementation of the schedule, and what lets the daemon be a dumb
 once-a-minute loop (`scripts/mecha-triggers.service`).
 
+**A schedule's project is for display only.** Check an owner's choice
+against active ids from `mecha-graph --json projects list` on save.
+Chat proposals cannot set it. Never ask the graph on load or at fire
+time. A missing graph or an archive must leave the schedule running.
+Keep `Trigger::project` out of the check digest so filing a schedule
+cannot turn an unchanged reading into a run. Omit an unset id because
+older readers reject unknown fields.
+
+Schedules and Activity resolve the current name from the Tasks project
+list. A live or past run takes its id from the current trigger file by
+schedule name. Neither file nor ledger stores the project name. If the
+file is gone or the id has no active match, show no label.
+
 **Pause all is the owner's file.** Only `mecha trigger pause`, `resume`
 and the owner-guarded `POST /api/autopilot/pause` change `pause.json` in
 the trigger store. `TriggerStore::paused` treats an unreadable file as a
@@ -11569,9 +11675,9 @@ workspace that moved.
 
 **Keep the clock and the data separate.** The private
 `locks/<name>.check.json` holds a definition digest, baseline, reach,
-failure count and at most one pending sample. A different definition
-starts over, except that pausing is not an edit, and a failure streak ends
-only with a good reading or a change to what the sample runs with
+failure count and at most one pending sample. Pausing or changing a
+project keeps the reading. Other changes start over. A failure streak
+ends only with a good reading or a change to what the sample runs with
 (`sampled_with`): a new prompt must not silence a broken check. Saving a
 schedule without its check deletes the file. A first reading without a
 seed runs the model. A retry reuses the pending
@@ -17538,11 +17644,30 @@ the checks against the running CLI and web server.
   `[memory]` path setting to strip. **The admission is the caller's, never
   the path's**: `memory::sql::validate_path` refuses every directory under
   `.mecha` unless the `StorageAccess` it is handed was admitted to exactly
-  that directory (`admitting_home_store`), and only `memory_session`'s
-  authority builds one, for a request whose database is in this process's
-  own home store. A rule by spelling once admitted a fixture reader to the live
+  that directory (`admitting_home_store`), and only `memory_session` builds
+  one: its authority, for a request whose database is in this process's own
+  home store, and `memory_session::backup`, for a copy it is making or
+  putting back under `<home>/memory-backups/`. A rule by spelling once admitted a fixture reader to the live
   store too (review of #862). The offline backup and restore commands
   take explicit paths and acquire no home admission.
+- **A backup of the home store is its three parts or nothing**
+  (`memory_session::backup`, `memory-session backup-home`). The database
+  opens only with its key and its records are read only through the
+  authority's files. **The database is copied before the authority**: a
+  session forgotten in between then leaves a record no reader will serve,
+  where the other order would keep it whole. **A copy is opened with its own
+  copied key before it is kept**, so copies of a damaged store never push
+  out the older ones (`BACKUPS_KEPT`). `restore-home` places a copy only
+  where no store is, after checking every digest. The identity names the
+  store's path, so a copy opens only at the mecha home it came from.
+- **Forgetting does not reach into a backup, and says so.** A copy is whole
+  and sealed, so `forget::forget` names the backups in its residue; they age
+  out as newer ones are made. A restore therefore brings back sessions
+  forgotten after the copy. The copies are on the store's own disk: they
+  guard against damage and deletion, not against losing the disk. The timer
+  is `scripts/mecha-memory-backup.timer`, apart from `ruminate.sh` because
+  that script skips the night when the model server is down, and the doctor
+  says when the newest copy is over 36 hours old.
 - **Board work records one observation per run in the home store.**
   With `memory-prototype` and `[features] memory = true`, attended and
   unattended starts use `SessionMemory::begin_task` after the goal anchor

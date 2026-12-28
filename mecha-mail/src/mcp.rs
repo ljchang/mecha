@@ -114,6 +114,10 @@ pub trait ToolProvider: Send + Sync {
     fn tools(&self) -> Vec<Value>;
 
     /// A separate RPC, never a tools/list entry or tools/call target.
+    async fn mail_sign_in(&self, _params: &Value) -> Option<Value> {
+        None
+    }
+
     async fn mail_arrivals(&self, _params: &Value) -> Option<Value> {
         None
     }
@@ -204,6 +208,12 @@ pub async fn serve(provider: impl ToolProvider) -> anyhow::Result<()> {
                 "jsonrpc": "2.0", "id": id,
                 "result": {"tools": provider.tools()}
             }),
+            "mecha/mail/sign-in" => match provider.mail_sign_in(&message["params"]).await {
+                Some(data) => json!({"jsonrpc":"2.0","id":id,"result":data}),
+                None => {
+                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":"Cannot check sign-in mail"}})
+                }
+            },
             "mecha/mail/arrivals" => match provider.mail_arrivals(&message["params"]).await {
                 Some(data) => json!({"jsonrpc":"2.0","id":id,"result":data}),
                 None => {

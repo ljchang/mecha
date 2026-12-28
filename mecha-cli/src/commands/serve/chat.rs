@@ -4431,6 +4431,18 @@ pub(super) fn started_by_a_run() -> bool {
     *crate::setup::startup_shell_reading() != mecha_core::closure::ShellReading::NotRegistered
 }
 
+/// Whether a turn may put a site's write before the owner, for their passkey:
+/// only in a chat that is kept, where they are typing.
+fn shows_site_questions(
+    kept: bool,
+    task: bool,
+    spoken: bool,
+    unattended: bool,
+    by_a_run: bool,
+) -> bool {
+    kept && !task && !spoken && !unattended && !by_a_run
+}
+
 /// Which door a turn came through, and what that changes about it.
 struct TurnOpts {
     owner_input: bool,
@@ -5361,6 +5373,13 @@ fn begin_turn(
     // Nothing kept, nothing recorded: an incognito chat's browse leaves no
     // step and no picture.
     tools.browse_session.clone_from(&tools.recorded_session);
+    tools.site_questions = shows_site_questions(
+        tools.recorded_session.is_some(),
+        ws.task.is_some(),
+        opts.spoken,
+        opts.unattended,
+        started_by_a_run(),
+    );
     if let Some(shared) = &bound.agent.context().outbox {
         if let Ok(store) = OutboxStore::open_like(&shared.store, &chat.outbox_root) {
             let mine = OutboxRoute::new(
@@ -8060,6 +8079,34 @@ mod tests {
                 && code.matches("browse_session").count() == 1,
             "a served turn no longer keeps an incognito chat's browse off the step record"
         );
+    }
+
+    /// Any one of them alone keeps the card away. That a turn asks with its
+    /// own five is read from the source, as below.
+    #[test]
+    fn only_an_attended_kept_chat_shows_a_sites_question() {
+        assert!(super::shows_site_questions(
+            true, false, false, false, false
+        ));
+        assert!(!super::shows_site_questions(
+            false, false, false, false, false
+        ));
+        for n in 0..4 {
+            let on = |at| at == n;
+            assert!(!super::shows_site_questions(
+                true,
+                on(0),
+                on(1),
+                on(2),
+                on(3)
+            ));
+        }
+        let code: String = include_str!("chat.rs").split_whitespace().collect();
+        let asked = [
+            "tools.site_questions=shows_site_questions(tools.recorded_session.is_some(),",
+            "ws.task.is_some(),opts.spoken,opts.unattended,started_by_a_run(),);",
+        ];
+        assert!(code.contains(&asked.concat()));
     }
 
     #[test]

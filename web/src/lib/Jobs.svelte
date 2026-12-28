@@ -7,6 +7,7 @@
   import { openChatHref, when } from './background.js';
   import { atIn, nextWords, OUTSIDE_WORDS, permissionWords, proposedChip, proposedWords, scheduleWords } from './jobs.js';
   import { takeJobDraft } from './job-handoff.js';
+  import { projectName } from './projects.js';
   import JobForm from './JobForm.svelte';
   // Tasks → Schedules (`#autopilot/schedules`): what is set up to run
   // on its own (ASSISTANT-FOLLOW-THROUGH-DESIGN.md §Jobs from the web, step
@@ -16,7 +17,7 @@
   // runs. What a run came back with is in Tasks → Activity.
   //
   // `sub` is `new` when a link opens the form (`#autopilot/schedules/new`).
-  let { active, ready = $bindable(false), sub = null, navigate = () => {}, paused = false, triggers = null } = $props();
+  let { active, projects, created, ready = $bindable(false), sub = null, navigate = () => {}, paused = false, triggers = null } = $props();
   const noun = 'schedule';
 
   let body = $state(null);
@@ -124,7 +125,7 @@
        answered would write UTC (review of #938). -->
   {#if editing && body}
     {#key editing.job?.name ?? '+new'}
-      <JobForm {noun} paused={allPaused} job={editing.job} draft={editing.draft ?? null} defaultTimezone={body.default_timezone} onclose={closeForm} onsaved={saved} />
+      <JobForm {projects} {created} {noun} paused={allPaused} job={editing.job} draft={editing.draft ?? null} defaultTimezone={body.default_timezone} onclose={closeForm} onsaved={saved} />
     {/key}
   {:else}
     <header>
@@ -159,6 +160,7 @@
 
   {#if !editing}
     {#each jobs as j (j.name)}
+      {@const project = projectName(projects, j.project_id)}
       <article class:paused={!j.enabled} class:live={j.running}>
         <div class="head">
           {#if j.running}<span class="chip agent">{j.running.checking ? 'checking' : 'running'}</span>{:else if !j.enabled}<span class="chip">paused</span>{/if}
@@ -166,7 +168,7 @@
           {#if j.proposed}<span class="chip" title={proposedWords(j.proposed, j.outside)}>{proposedChip(j.proposed, j.outside)}</span>{:else if j.outside}<span class="chip" title={OUTSIDE_WORDS}>read outside content</span>{/if}
           <span class="when">{scheduleWords(j.schedule)} · {j.timezone}</span>
         </div>
-        <h3>{j.name}</h3>
+        <h3>{j.name}{#if project} · <bdi>{project}</bdi>{/if}</h3>
         {#if j.check}
           <details>
             <summary>Watching <bdi>{j.check.watching}</bdi></summary>

@@ -130,6 +130,8 @@ pub enum Surface {
     GraphTui,
     /// Internal only. No --surface value names this observed delivery.
     Outbox,
+    Report,
+    Decision,
     #[serde(other)]
     Unknown,
 }
@@ -159,6 +161,8 @@ impl Surface {
             Surface::Chat => "chat",
             Surface::GraphTui => "graph-tui",
             Surface::Outbox => "outbox",
+            Surface::Report => "report",
+            Surface::Decision => "decision",
             Surface::Unknown => "unknown",
         }
     }
@@ -173,7 +177,7 @@ pub enum Actor {
     /// A model in a conversation the owner is present in ran it, behind the
     /// approver — the owner's approval, not the owner's keystroke.
     OwnerApproved,
-    /// A confirmed reply closed its linked task. Never a caller-supplied flag.
+    /// A verified delivery closed its linked task. Never a caller-supplied flag.
     Harness,
     #[serde(other)]
     Unknown,
@@ -644,8 +648,8 @@ fn cause(
              posture is unknown"
         )),
         (ShellReading::NotRegistered, PostureReading::NotInRun) => {
-            if flagged == Some(Surface::Outbox) {
-                return Ok((Actor::Harness, Surface::Outbox));
+            if let Some(surface @ (Surface::Outbox | Surface::Report)) = flagged {
+                return Ok((Actor::Harness, surface));
             }
             Ok((Actor::Owner, flagged.unwrap_or(Surface::Cli)))
         }

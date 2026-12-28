@@ -1,4 +1,5 @@
 import { askGaps, askKey, questionsOf } from './asks.js';
+import { projectName } from './projects.js';
 import { runBadge, runState, sectionOf } from './background.js';
 import { conclusionOf, shown } from './notifications.js';
 import { toolPhrase } from './persona.js';
@@ -215,7 +216,7 @@ export function hasMoreUnread(listing) {
   return total > listing.items.filter((n) => !n.read).length;
 }
 
-export function runsOf(body, questions, listing, boardOn = true) {
+export function runsOf(body, questions, listing, boardOn = true, projects) {
   const notices = shown(listing);
   const { items, state, unread, atLeast } = notices;
   const gaps = [];
@@ -242,6 +243,7 @@ export function runsOf(body, questions, listing, boardOn = true) {
     for (const raw of section.rows ?? []) {
       if (raw.state === 'running' && ended.some((e) => sameStart(e, raw))) continue;
       const r = { ...raw, state: runState(raw.state), questions: [] };
+      if (r.kind === 'trigger') r.project = projectName(projects, r.project_id);
       r.notice = noticeFor(r, items);
       r.key = r.notice?.id ?? runKey(r);
       // A single turn can park several questions. Only one rides on
@@ -338,9 +340,9 @@ export function checkSummary(job, format) {
 
 // Runs retain their own history and bell links. Only the open stores can
 // supply an answerable row. An old draft alert cannot resurrect a draft.
-export function autopilotView(body, list, notices, boardOn) {
+export function autopilotView(body, list, notices, boardOn, projects) {
   const questions = questionsOf(list);
-  const runs = runsOf(body, questions, notices, boardOn);
+  const runs = runsOf(body, questions, notices, boardOn, projects);
   const gaps = [...runs.gaps, ...askGaps(list)];
   const items = list?.items ?? [];
   const targets = new Map();

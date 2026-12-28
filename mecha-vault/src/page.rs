@@ -139,29 +139,74 @@ impl Act {
 struct Setup {
     site: Site,
     was_site: Option<Digest>,
-    entry: NewEntry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    entry: Option<NewEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    remove_allowed: Vec<usize>,
     was_entry: Option<Digest>,
 }
 
 impl Setup {
+    // The form carries only positions. Even an old form keeps every grant.
+    fn keep_allowed(&mut self, store: &Store) -> Result<(), Refused> {
+        if !self.site.allowed.is_empty() {
+            return Err(Refused::new(
+                400,
+                "only a request from the site can add a kind",
+            ));
+        }
+        let old = store
+            .sites()?
+            .into_iter()
+            .find(|s| s.name == self.site.name);
+        if let Some(site) = old {
+            if self.was_site != Some(site.digest()) {
+                return Err(Refused::new(409, "the site is not as it was shown"));
+            }
+            for (i, kind) in site.allowed.into_iter().enumerate() {
+                if !self.remove_allowed.contains(&i) {
+                    self.site.allowed.push(kind);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// What can be said to be wrong before a passkey is asked for.
     fn check(&self, definitions: &Definitions, typed: bool) -> Result<(), Refused> {
         let bad = |why: String| Err(Refused::new(400, why));
-        if let Err(why) = self.site.check().and_then(|()| self.entry.check()) {
+        self.site
+            .check()
+            .map_err(|e| Refused::new(400, e.to_string()))?;
+        let Some(entry) = &self.entry else {
+            if typed || self.site.login.is_none() {
+                return bad("give a password or set up sign-in by email".into());
+            }
+            return Ok(());
+        };
+        if self.site.login.is_some() {
+            return bad("a password entry already names the login".into());
+        }
+        if self.site.emailed.is_some()
+            && !crate::enrolled::address(entry.username.as_deref().unwrap_or(&self.site.account))
+        {
+            return bad("the login must be an email address".into());
+        }
+        if let Err(why) = entry.check() {
             return bad(why.to_string());
         }
         let handle = self.site.signs_in_with();
-        if handle.is_err() || handle.ok().as_ref() != Some(&self.entry.handle) {
+        if handle.is_err() || handle.ok().as_ref() != Some(&entry.handle) {
             return bad("that password is not this site's".into());
         }
         let opens = |o: &crate::entry::Origin| self.site.may_open(o.host());
-        if let Some(origin) = self.entry.origins.iter().find(|o| !opens(o)) {
+        if let Some(origin) = entry.origins.iter().find(|o| !opens(o)) {
             return bad(format!("{origin} is not one of the site's own addresses"));
         }
         if !typed && self.was_entry.is_none() {
             return bad("type the password".into());
         }
-        match definitions.of(&self.entry.handle) {
+        match definitions.of(&entry.handle) {
             Ok(None) => Ok(()),
             Ok(Some(_)) => bad("a vendor's definition has that name; choose another".into()),
             Err(unreadable) => bad(unreadable.to_string()),
@@ -170,19 +215,37 @@ impl Setup {
 
     fn says(&self) -> String {
         let mut says = words::describe_site(&self.site);
+        let Some(entry) = &self.entry else {
+            if self.was_entry.is_some() {
+                says += "  The stored password will be removed.\n";
+            }
+            return says;
+        };
         // What is typed as the login, which is not always what the site
         // then shows. Quoted, so that it draws no row of its own.
-        if let Some(login) = &self.entry.username {
+        if let Some(login) = &entry.username {
             says += &format!("  {:<12}{login:?}\n", "login");
         }
-        for origin in &self.entry.origins {
+        for origin in &entry.origins {
             says += &format!("  {:<12}{origin}, and nowhere else\n", "types it at");
         }
         says
     }
 }
 
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Permission {
+    Send,
+    Allow,
+}
+
 enum Asking {
+    Request {
+        permission: Permission,
+        shown: Digest,
+        question: String,
+    },
     /// The value waits here, and is wiped with the question.
     Setup(Box<Setup>, Option<Secret>),
     /// Enrolling, with the invitation it was asked under.
@@ -194,6 +257,16 @@ enum Asking {
 }
 
 impl Asking {
+    fn page(&self, vault: &Page) -> Page {
+        match self {
+            Self::Request {
+                permission: Permission::Send | Permission::Allow,
+                ..
+            } => Page::parse(&format!("https://{}", vault.host())).expect("the vault's host"),
+            _ => vault.clone(),
+        }
+    }
+
     /// Whether anyone at all could have asked it.
     fn by_anyone(&self) -> bool {
         matches!(self, Asking::Act(Act::Open))
@@ -230,7 +303,7 @@ pub struct Door {
     live: live::Lives,
     opener: Option<live::Opener>,
     windows: Option<live::Windows>,
-    forgetter: Option<live::Forgetter>,
+    pub(crate) forgetter: Option<live::Forgetter>,
     /// Whether it has its port, so that no one is sent to a page that is
     /// not there.
     listening: std::sync::atomic::AtomicBool,
@@ -406,6 +479,51 @@ impl Door {
         Ok(held.asked.remove(at))
     }
 
+    pub(crate) fn offer(
+        &self,
+        permission: Permission,
+        shown: Digest,
+        question: &str,
+    ) -> Result<Value, String> {
+        let record = serde_json::to_vec(&("mecha-vault permission v1", permission, shown))
+            .expect("permission");
+        self.ask(
+            Asking::Request {
+                permission,
+                shown,
+                question: question.into(),
+            },
+            &Digest::of(&record),
+        )
+        .map_err(|e| e.why)
+    }
+
+    pub(crate) fn withdraw(&self, id: &str) {
+        self.held()
+            .asked
+            .retain(|a| !matches!(&a.asking,Asking::Request{question,..} if question==id));
+    }
+
+    pub(crate) fn permission(
+        &self,
+        store: &Store,
+        answer: &Finish,
+        current: Digest,
+    ) -> Result<Permission, String> {
+        let asked = self.answered(&answer.challenge).map_err(|e| e.why)?;
+        let Asking::Request {
+            permission, shown, ..
+        } = &asked.asking
+        else {
+            return Err("that was for another act".into());
+        };
+        if *shown != current {
+            return Err("the request changed".into());
+        }
+        self.signed(store, answer, &asked).map_err(|e| e.why)?;
+        Ok(*permission)
+    }
+
     fn enrol_begin(&self, code: &str, name: &str) -> Result<Value, Refused> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > MAX_NAME || name.contains(char::is_control) {
@@ -511,9 +629,14 @@ impl Door {
 
     fn signed(&self, store: &Store, answer: &Finish, asked: &Asked) -> Result<(), Refused> {
         let keys: Vec<_> = store.passkeys()?.into_iter().map(|k| k.key).collect();
-        proven(&answer.signed, &self.page, &asked.challenge, &keys)
-            .map(|_| ())
-            .map_err(|why| Refused::new(403, why.to_string()))
+        proven(
+            &answer.signed,
+            &asked.asking.page(&self.page),
+            &asked.challenge,
+            &keys,
+        )
+        .map(|_| ())
+        .map_err(|why| Refused::new(403, why.to_string()))
     }
 
     async fn forget_site(&self, service: &Service, name: String) -> Result<(), String> {
@@ -548,6 +671,7 @@ impl Door {
                     self.done(act, store, definitions, now, service.signings.clone())
                 }
                 Asking::Setup(setup, secret) => set_up(*setup, secret, store, definitions, now),
+                Asking::Request { .. } => Err(refused("that was for a site request".into())),
                 Asking::Enrol { .. } => Err(refused("that was for an enrolment".into())),
             }
         })
@@ -687,10 +811,28 @@ fn set_up(
         let why = format!("the site {name} is not as it was shown; look at it again");
         return Err(Refused::new(409, why));
     }
-    let entry = store.settle(setup.entry, secret, setup.was_entry.as_ref(), now)?;
-    let approved = crate::service::approved_for(definitions, &entry.handle)?;
-    store.approve(&entry.handle, &approved, now)?;
+    let mut unused = None;
+    if let Some(entry) = setup.entry {
+        let entry = store.settle(entry, secret, setup.was_entry.as_ref(), now)?;
+        let approved = crate::service::approved_for(definitions, &entry.handle)?;
+        store.approve(&entry.handle, &approved, now)?;
+    } else {
+        let handle = setup.site.signs_in_with().map_err(Refusal::from)?;
+        let there = match store.get(&handle) {
+            Ok(listed) => Some(listed.entry.binding()),
+            Err(Refusal::NoSuchEntry(_)) => None,
+            Err(e) => return Err(e.into()),
+        };
+        if there != setup.was_entry {
+            return Err(Refused::new(409, "the stored password has changed"));
+        }
+        unused = there.map(|_| handle);
+    }
     store.enrol_site(setup.site, setup.was_site.as_ref())?;
+    // Last: a password left behind is not used, and one lost is lost for good.
+    if let Some(handle) = unused {
+        store.remove(&handle)?;
+    }
     Ok(json!({ "done": "set up" }))
 }
 
@@ -753,7 +895,7 @@ fn listing(store: &Store, definitions: &Definitions) -> Result<Value, Refused> {
     };
     let sites: Vec<_> = sites
         .iter()
-        .map(|s| json!({ "site": s, "says": words::describe_site(s), "shown": s.digest() }))
+        .map(|s| json!({ "site": s, "kinds": s.allowed.iter().map(|k|k.words()).collect::<Vec<_>>(), "says": words::describe_site(s), "shown": s.digest() }))
         .collect();
     Ok(
         json!({ "entries": entries, "sites": sites, "sites_unreadable": sites_unreadable, "unreadable": unreadable, "passkeys": keys }),
@@ -780,9 +922,9 @@ struct EnrolFinish {
     enrolment: Enrolment,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Finish {
+pub struct Finish {
     challenge: String,
     signed: Signed,
 }
@@ -929,8 +1071,11 @@ impl Door {
                 let setup = entry
                     .and_then(|e| URL_SAFE_NO_PAD.decode(e).ok())
                     .ok_or_else(|| Refused::new(400, "that request cannot be read"))?;
-                let setup: Setup = read_said(&setup)?;
-                service.with_store(|_, definitions, _| setup.check(definitions, typed))?;
+                let mut setup: Setup = read_said(&setup)?;
+                service.with_store(|store, definitions, _| {
+                    setup.keep_allowed(store)?;
+                    setup.check(definitions, typed)
+                })?;
                 let secret = secret.map_err(|e| Refused::new(400, e.to_string()))?;
                 let said = serde_json::to_vec(&(&setup, typed))
                     .map_err(|e| Refused::new(500, e.to_string()))?;

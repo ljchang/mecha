@@ -3,7 +3,7 @@
 //! How a page is read and acted on is mecha-core's own source, as the open
 //! browser has it. What is here is what a signed-in site adds.
 //!
-//! - *Only a view opened to read is driven*, so no act can send a write.
+//! - *Only a view opened to read is driven*, so the request rule holds.
 //! - *Only the site's own pages are read or acted on.* The address is asked
 //!   before an act and again after it, since an act may lead off the site.
 //! - *The newest page is the one read*, as it is the one the owner sees.
@@ -16,6 +16,14 @@ use super::view::View;
 
 /// The most typed at once.
 const MAX_TYPED: usize = 2000;
+
+/// How long a press has to finish once what it sent is held.
+const LET_UP: std::time::Duration = std::time::Duration::from_millis(300);
+
+const OFF: &str = "it leads to a page that is not one of this site's own, which is not opened";
+
+const LEAVING: &str = "(done. The page is waiting on the request held below, and can be read \
+                       again once that is answered. Any other action drops it)";
 
 /// One thing done to the page. A `reference` is from the last reading.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +47,10 @@ pub enum Step {
         option: String,
     },
     Back,
+    Ask {
+        request: String,
+    },
+    Wait,
 }
 
 /// The page being driven, and whose tab it is.
@@ -51,16 +63,38 @@ impl View {
     pub async fn step(&self, step: &Step) -> Result<String> {
         self.refused()?;
         let mut driven = self.page().lock().await;
+        let reads = self.reads.as_ref().expect("checked above");
+        self.dropped(&reads.clear(&self.cdp).await);
+        self.leave_a_blank().await?;
+        let _acting = reads.acting(step);
+        tokio::select! {
+            done = self.act_and_read(step, &mut driven) => done,
+            // A form's request is the page's own navigation. Chrome does not
+            // describe the page while it is held, so nothing is waited for
+            // but the end of the press, whose key or button is still down.
+            _ = async {
+                reads.leaving().await;
+                tokio::time::sleep(LET_UP).await;
+            } => {
+                self.refused()?;
+                Ok(LEAVING.into())
+            }
+        }
+    }
+
+    async fn act_and_read(&self, step: &Step, driven: &mut Driven) -> Result<String> {
+        let tabs = self.tabs();
         // Back and an address are the ways off a page that is not the site's.
         match step {
             Step::Back => {}
-            Step::Open { .. } => drop(self.tab(&mut driven, self.top()?).await?),
-            _ => drop(self.on_top(&mut driven).await?),
+            Step::Open { .. } => drop(self.tab(driven, self.top()?).await?),
+            _ => drop(self.on_top(driven).await?),
         }
         let done = match (step, &mut driven.0) {
+            (Step::Ask { .. } | Step::Wait, _) => bail!("that is for the reading"),
             (Step::Read, _) => Ok(()),
             (Step::Back, _) => {
-                let page = self.tab(&mut driven, self.top()?).await?;
+                let page = self.tab(driven, self.top()?).await?;
                 page.settled(self.act(&super::view::Hand::Back)).await
             }
             (_, None) => bail!("the site closed its page"),
@@ -89,12 +123,16 @@ impl View {
                 page.choose(reference, option).await
             }
         };
-        let page = self.on_top(&mut driven).await?;
+        self.opening(tabs).await;
+        self.leave_a_blank().await?;
+        let page = self.on_top(driven).await?;
         let reading = page.read().await?.render();
         // It may have gone on by itself between the two.
         self.driven().await?;
         self.refused()?;
+        let off = self.reads.as_ref().is_some_and(|r| r.led_off());
         Ok(match done {
+            Ok(()) if off => format!("(not done: {OFF})\n{reading}"),
             Ok(()) => reading,
             Err(why) => format!("(not done: {why:#})\n{reading}"),
         })

@@ -20,6 +20,10 @@ pub struct BackupReport {
     pub scope: &'static str,
 }
 impl Memory {
+    /// SQLite's own check of the whole file, and of its foreign keys.
+    pub(crate) fn check_integrity(&self) -> Result<()> {
+        inventory::integrity(&self.conn)
+    }
     /// Writes a new encrypted schema-preserving snapshot, never replaces a live file.
     /// Keys, raw JSONL and external authority/artifact files are not backed up.
     pub fn backup_encrypted(

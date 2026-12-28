@@ -61,7 +61,10 @@ introduction and envelope. A zero distinguishes a miss from a delivery the
 model ignored. `notes_write` records the writer's seconds and token usage.
 The arm pays for both. A failed write fails the row, and so does a search
 that was not answered (`recall.unanswered`): a run that could not look is not
-one that looked and found nothing.
+one that looked and found nothing. The report's pass rate covers graded rows
+only, so both kinds of failure leave it, and only the arms with recall can
+have them. §5 keeps every planned task in the denominator: read the failed
+rows per arm beside the rate, and count them as not passed when comparing arms.
 
 ## 4. Task families
 

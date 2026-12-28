@@ -54,6 +54,8 @@ pub enum QuestionKind {
     Ask,
 }
 
+type LinkDecision<'a> = &'a dyn Fn(&QuestionStore, &Question) -> Result<()>;
+
 // Only the store constructs the public sentence and option for a plan.
 enum Prompt<'a> {
     Ask(
@@ -62,6 +64,7 @@ enum Prompt<'a> {
         Option<&'a crate::goal::GoalHypothesis>,
     ),
     Plan(&'a ProposedPlan),
+    Decision(&'a str, Vec<String>, LinkDecision<'a>),
 }
 
 /// How an answered question goes back into its conversation
@@ -347,10 +350,13 @@ pub struct QuestionLock {
 
 impl QuestionStore {
     pub fn default_root() -> Result<PathBuf> {
-        if let Ok(dir) = std::env::var("MECHA_QUESTIONS_DIR") {
-            return Ok(PathBuf::from(dir));
-        }
-        Ok(crate::work::mecha_home()?.join("questions"))
+        Ok(Self::root_in(&crate::work::mecha_home()?))
+    }
+
+    pub(crate) fn root_in(home: &Path) -> PathBuf {
+        std::env::var("MECHA_QUESTIONS_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| home.join("questions"))
     }
 
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
@@ -582,7 +588,12 @@ impl QuestionStore {
         taint: Taint,
         trigger: Option<String>,
     ) -> Result<Question> {
+        let mut link = None;
         let (kind, question, options, goal, plan) = match prompt {
+            Prompt::Decision(text, options, bind) => {
+                link = Some(bind);
+                (QuestionKind::Ask, text.to_owned(), options, None, None)
+            }
             Prompt::Ask(text, options, goal) => (
                 QuestionKind::Ask,
                 text.to_owned(),
@@ -618,6 +629,10 @@ impl QuestionStore {
             trigger,
         };
         let _lock = self.lock()?;
+        // Bind the id before the question is visible to an answerer.
+        if let Some(link) = link {
+            link(self, &q)?;
+        }
         self.put(&q)?;
         Ok(q)
     }
@@ -947,6 +962,17 @@ impl ParkingAsker {
             "The question could not be stored ({e:#}), so nobody will see it. Do not wait \
                  on an answer — carry on if you can, and say what you needed if you cannot."
         )
+    }
+
+    pub(crate) fn park_decision(
+        &self,
+        ctx: &crate::tool::ToolCtx,
+        text: &str,
+        options: Vec<String>,
+        link: LinkDecision<'_>,
+    ) -> Result<()> {
+        self.park_in(ctx, Prompt::Decision(text, options, link))?;
+        Ok(())
     }
 
     fn park_in(&self, ctx: &crate::tool::ToolCtx, prompt: Prompt<'_>) -> Result<String> {

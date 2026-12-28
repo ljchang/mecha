@@ -14,6 +14,13 @@ P1c-2 (2026-11-06) adds opt-in unattended execution, doctor and backlog.
 P2–P7 remain; see §11. The original design below is retained,
 with review corrections marked where they change it.*
 
+*2026-12-28. The authenticated sender decision in §5.4 is implemented
+for site sign-in in `mecha-mail/src/authenticated.rs`. P0 preserves
+provider order. Graph still reports unknown header completeness, so even
+a single visible `compauth` claim is insufficient. Gmail fixtures cover
+the unique topmost provider claim and aligned DMARC. This adds no mail
+rule action and does not establish the live provider gate.*
+
 **One word, two meanings, kept apart here:** *the digest* (§7) is the
 morning summary of what rules did; a rule's *digest* in §3 and §6.2 is a hash
 of its files, which an approval is bound to. `do = "digest"` is the action
