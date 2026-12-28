@@ -626,6 +626,10 @@ An unattended wait in Needs you is not built.
   and is not implied by this design.
 - **A `GET` with a side effect.** Some sites act on a `GET` (a one-click
   unsubscribe, a share link). The request rule passes it.
+- **A stored GraphQL operation.** A site can send an operation's hash and
+  not its text. The vault cannot tell a query from a mutation there, and a
+  kind leaves every variable free, so allowing one can allow a change with
+  any arguments, unattended. The card says the text was not sent.
 - **The body pattern of an allowed `POST`** is only as tight as it was
   written.
 - **Approval fatigue.** A held write the owner approves without reading

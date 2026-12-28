@@ -235,17 +235,24 @@ impl Service {
         let store = self.store.clone();
         let original = site.clone();
         visit.place.check = Some(Arc::new(move |text| {
-            let store = store.lock().ok()?;
-            if store.shown_in(&original.signs_in_with().ok()?, text).ok()? {
-                return None;
-            }
-            let mut current = store
-                .sites()
-                .ok()?
+            const UNREADABLE: &str = "the vault's store could not be read";
+            const CHANGED: &str = "the site was changed or removed on the vault's page";
+            let store = store.lock().map_err(|_| UNREADABLE)?;
+            let password = original.signs_in_with().map_err(|_| UNREADABLE)?;
+            let sites = store.sites().map_err(|_| UNREADABLE)?;
+            let mut current = sites
                 .into_iter()
-                .find(|s| s.name == original.name)?;
+                .find(|s| s.name == original.name)
+                .ok_or(CHANGED)?;
             let kinds = std::mem::replace(&mut current.allowed, original.allowed.clone());
-            (current == original).then_some(kinds)
+            if current != original {
+                return Err(CHANGED);
+            }
+            // Removed with its site, it is a change; gone alone, it is unknown.
+            if store.shown_in(&password, text).map_err(|_| UNREADABLE)? {
+                return Err("the request could show the stored password, so it is not read");
+            }
+            Ok(kinds)
         }));
         let view = match opener(visit).await {
             Ok(view) => view,
