@@ -17631,11 +17631,30 @@ the checks against the running CLI and web server.
   `[memory]` path setting to strip. **The admission is the caller's, never
   the path's**: `memory::sql::validate_path` refuses every directory under
   `.mecha` unless the `StorageAccess` it is handed was admitted to exactly
-  that directory (`admitting_home_store`), and only `memory_session`'s
-  authority builds one, for a request whose database is in this process's
-  own home store. A rule by spelling once admitted a fixture reader to the live
+  that directory (`admitting_home_store`), and only `memory_session` builds
+  one: its authority, for a request whose database is in this process's own
+  home store, and `memory_session::backup`, for a copy it is making or
+  putting back under `<home>/memory-backups/`. A rule by spelling once admitted a fixture reader to the live
   store too (review of #862). The offline backup and restore commands
   take explicit paths and acquire no home admission.
+- **A backup of the home store is its three parts or nothing**
+  (`memory_session::backup`, `memory-session backup-home`). The database
+  opens only with its key and its records are read only through the
+  authority's files. **The database is copied before the authority**: a
+  session forgotten in between then leaves a record no reader will serve,
+  where the other order would keep it whole. **A copy is opened with its own
+  copied key before it is kept**, so copies of a damaged store never push
+  out the older ones (`BACKUPS_KEPT`). `restore-home` places a copy only
+  where no store is, after checking every digest. The identity names the
+  store's path, so a copy opens only at the mecha home it came from.
+- **Forgetting does not reach into a backup, and says so.** A copy is whole
+  and sealed, so `forget::forget` names the backups in its residue; they age
+  out as newer ones are made. A restore therefore brings back sessions
+  forgotten after the copy. The copies are on the store's own disk: they
+  guard against damage and deletion, not against losing the disk. The timer
+  is `scripts/mecha-memory-backup.timer`, apart from `ruminate.sh` because
+  that script skips the night when the model server is down, and the doctor
+  says when the newest copy is over 36 hours old.
 - **Board work records one observation per run in the home store.**
   With `memory-prototype` and `[features] memory = true`, attended and
   unattended starts use `SessionMemory::begin_task` after the goal anchor

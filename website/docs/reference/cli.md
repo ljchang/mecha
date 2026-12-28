@@ -166,6 +166,8 @@ mecha memory-session forget-session SESSION_ID
 mecha memory-session library
 mecha memory-session library-revert
 mecha memory-session appraisals-backfill
+mecha memory-session backup-home
+mecha memory-session restore-home [BACKUP]
 mecha memory-session --request FILE init
 mecha memory-session --request FILE retry RUN_ID
 mecha memory-session --request FILE forget RUN_ID
@@ -189,6 +191,40 @@ See [the home store](/docs/features/memory#the-home-store-and-the-memory-switch)
 for the `memory` switch, and
 [episodic memory](/docs/features/memory#experimental-episodic-memory-for-ordinary-runs)
 for the manifest, supported run profile and external-file protection limits.
+
+### Backing up the home store
+
+`backup-home` copies the database, its key and the authority folder together
+into `~/.mecha/memory-backups/<time>/`. It opens the copy to check it before
+keeping it, and keeps the newest seven. To make one every night:
+
+```bash
+cp scripts/mecha-memory-backup.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mecha-memory-backup.timer
+```
+
+`mecha doctor` says when there is no backup, or when the newest is more than
+36 hours old.
+
+To put one back, stop mecha, move the damaged store aside, and name the backup:
+
+```bash
+mecha memory-session restore-home            # list the backups
+mv ~/.mecha/memory ~/.mecha/memory.damaged
+mecha memory-session restore-home 20260502T100000Z
+```
+
+It never replaces a store that is still there, and a backup opens only at the
+mecha home it was made in. What the store learned after the backup is not in it.
+
+- **The backups are on the same disk as the store.** Copy the folder to another
+  machine to survive losing the disk. It holds the key, so keep it as private as
+  the store itself.
+- **Forgetting a session does not change the backups already made.** It says how
+  many may still hold it, and each goes once seven newer ones exist. Restoring
+  an older backup brings that session's memory back.
+- Transcripts and the rest of `~/.mecha` are not included.
 
 ### Offline encrypted copies
 

@@ -122,6 +122,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Agent memory can be backed up every night.** `mecha memory-session
+  backup-home` copies the store with its key, checks that the copy opens and
+  keeps the newest seven; `restore-home` puts one back. Install
+  `scripts/mecha-memory-backup.timer` to run it nightly. `mecha doctor` says
+  when the newest is missing or old.
 - **Approve a request on a signed-in site from chat.** Review the account,
   address and whole body, then use your passkey to send it once or allow
   matching requests on that site. You can decline without a passkey.

@@ -123,4 +123,21 @@ fn init_without_a_manifest_makes_the_home_store_once_and_features_reads_it() {
     let why = String::from_utf8_lossy(&fixture.stderr);
     assert!(why.contains("live Mecha directories"), "{why}");
     assert_eq!(std::fs::read(&store).unwrap(), before);
+
+    // The one command that may copy the home store, and the way back.
+    let copied = mecha(&home, &["memory-session", "backup-home"]);
+    let why = String::from_utf8_lossy(&copied.stderr);
+    assert!(copied.status.success(), "{why}");
+    let report: serde_json::Value = serde_json::from_slice(&copied.stdout).unwrap();
+    assert_eq!(report["status"], "backed_up");
+    let name = report["backup"]["name"].as_str().unwrap();
+    let listed = mecha(&home, &["memory-session", "restore-home"]);
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["backups"][0]["name"], name);
+    std::fs::rename(home.join("memory"), home.join("damaged")).unwrap();
+    assert_eq!(memory_row(&home)["state"], "unready");
+    let back = mecha(&home, &["memory-session", "restore-home", name]);
+    let why = String::from_utf8_lossy(&back.stderr);
+    assert!(back.status.success(), "{why}");
+    assert_eq!(memory_row(&home)["state"], "on");
 }

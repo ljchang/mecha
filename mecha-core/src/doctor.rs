@@ -1068,6 +1068,7 @@ pub fn examine_with(home: &Path, mail: &MailStores, now: DateTime<Utc>) -> Vec<F
         now,
     ));
     findings.extend(check_charter(&home.join("charter.toml")));
+    findings.extend(check_memory_backups(home, now));
     findings.extend(check_corrections(home));
     findings.extend(check_mail_events(home));
     findings.extend(check_work_briefs(home));
@@ -2802,6 +2803,66 @@ fn check_system_sampler(path: &Path, now: DateTime<Utc>) -> Vec<Finding> {
         ))],
         Ok(Some(_)) => Vec::new(),
     }
+}
+
+/// How old the newest copy of agent memory may be. The shipped timer makes one
+/// a night, so this is a missed night and never a late one.
+pub const MEMORY_BACKUP_STALE_AFTER: chrono::Duration = chrono::Duration::hours(36);
+
+/// The owner never watches a backup run, so one that stopped is said here.
+/// Nothing is said of a home without a store, or by a build that cannot open
+/// one and so could not make the copy it would be asking for.
+fn check_memory_backups(home: &Path, now: DateTime<Utc>) -> Vec<Finding> {
+    use crate::memory_home::{self, Store};
+    if !memory_home::BUILT {
+        return Vec::new();
+    }
+    // A backup refuses a store that is not whole, so it must not be the fix
+    // offered for one.
+    let broken = match memory_home::store(home) {
+        Store::Absent => return Vec::new(),
+        Store::Whole => None,
+        Store::Partial => Some(("is incomplete", memory_home::REPAIR)),
+        Store::Unreadable => Some(("cannot be read", memory_home::READABLE)),
+    };
+    if let Some((what, fix)) = broken {
+        return vec![Finding {
+            component: "memory".into(),
+            severity: Severity::Attention,
+            summary: format!("agent memory {what}, so it is not being backed up"),
+            detail: fix.into(),
+            remedy: None,
+        }];
+    }
+    let kept = match memory_home::backups(home) {
+        Ok(kept) => kept,
+        Err(e) => return vec![Finding::unreadable("memory", "memory-backups/", e)],
+    };
+    let summary = match kept.last() {
+        None => "agent memory has no backup".to_string(),
+        // Either way: one dated ahead of the clock says nothing of tonight's.
+        Some(last) if (now - last.at).abs() > MEMORY_BACKUP_STALE_AFTER => format!(
+            "agent memory was last backed up on {}",
+            last.at.format("%Y-%m-%d %H:%MZ")
+        ),
+        Some(_) => return Vec::new(),
+    };
+    vec![Finding {
+        component: "memory".into(),
+        severity: Severity::Attention,
+        summary,
+        detail: "is mecha-memory-backup.timer running? `journalctl --user -u \
+                 mecha-memory-backup` says why a copy was not made"
+            .into(),
+        remedy: Some(Remedy {
+            description: "copy agent memory now, and check that the copy opens".into(),
+            argv: memory_home::BACKUP_COMMAND
+                .split(' ')
+                .map(String::from)
+                .collect(),
+            needs_terminal: false,
+        }),
+    }]
 }
 
 /// A charter that fails to load degrades every run to un-chartered with
@@ -6160,6 +6221,57 @@ mod tests {
             ["mecha", "hud", "refresh", "lab"]
         );
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    #[test]
+    fn agent_memory_without_a_fresh_backup_is_reported() {
+        use crate::memory_home;
+        let home = home("memory-backups");
+        let said = |now: &str| -> Vec<String> {
+            check_memory_backups(&home, now.parse().unwrap())
+                .into_iter()
+                .map(|f| f.summary)
+                .collect()
+        };
+        assert!(said(NOW).is_empty(), "no store, nothing to copy");
+        for file in [
+            memory_home::db(&home),
+            memory_home::key_file(&home),
+            memory_home::authority(&home).join("identity"),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        assert_eq!(said(NOW), ["agent memory has no backup"]);
+        let made: DateTime<Utc> = NOW.parse().unwrap();
+        let dir = memory_home::backups_dir(&home).join(memory_home::backup_name(made));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(said(NOW).len(), 1, "a folder with no list is not a backup");
+        std::fs::write(dir.join(memory_home::BACKUP_LIST), "{}").unwrap();
+        assert!(said(NOW).is_empty());
+        let late = made + MEMORY_BACKUP_STALE_AFTER + chrono::Duration::minutes(1);
+        assert!(said(&late.to_rfc3339())[0].contains("last backed up on"));
+        let ahead = made - MEMORY_BACKUP_STALE_AFTER - chrono::Duration::minutes(1);
+        assert_eq!(said(&ahead.to_rfc3339()).len(), 1, "a clock that was wrong");
+        // A store the backup would refuse is not offered one, however fresh
+        // the last copy.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |bits| std::fs::Permissions::from_mode(bits);
+        let keys = memory_home::key_file(&home).parent().unwrap().to_path_buf();
+        std::fs::set_permissions(&keys, mode(0o000)).unwrap();
+        let unreadable = check_memory_backups(&home, made);
+        std::fs::set_permissions(&keys, mode(0o700)).unwrap();
+        std::fs::remove_file(memory_home::key_file(&home)).unwrap();
+        let incomplete = check_memory_backups(&home, made);
+        for (found, fix) in [
+            (unreadable, memory_home::READABLE),
+            (incomplete, memory_home::REPAIR),
+        ] {
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].detail, fix);
+            assert!(found[0].remedy.is_none());
+        }
     }
 
     /// The sampler refuses a sample it cannot read, so a stopped one is
