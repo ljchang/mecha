@@ -2817,19 +2817,22 @@ fn check_memory_backups(home: &Path, now: DateTime<Utc>) -> Vec<Finding> {
     if !memory_home::BUILT {
         return Vec::new();
     }
-    match memory_home::store(home) {
+    // A backup refuses a store that is not whole, so it must not be the fix
+    // offered for one.
+    let broken = match memory_home::store(home) {
         Store::Absent => return Vec::new(),
-        Store::Whole => {}
-        // A backup refuses this store, so it must not be the fix offered.
-        Store::Partial | Store::Unreadable => {
-            return vec![Finding {
-                component: "memory".into(),
-                severity: Severity::Attention,
-                summary: "agent memory is damaged, so it is not being backed up".into(),
-                detail: memory_home::REPAIR.into(),
-                remedy: None,
-            }]
-        }
+        Store::Whole => None,
+        Store::Partial => Some(("is incomplete", memory_home::REPAIR)),
+        Store::Unreadable => Some(("cannot be read", memory_home::READABLE)),
+    };
+    if let Some((what, fix)) = broken {
+        return vec![Finding {
+            component: "memory".into(),
+            severity: Severity::Attention,
+            summary: format!("agent memory {what}, so it is not being backed up"),
+            detail: fix.into(),
+            remedy: None,
+        }];
     }
     let kept = match memory_home::backups(home) {
         Ok(kept) => kept,
@@ -6251,12 +6254,24 @@ mod tests {
         assert!(said(&late.to_rfc3339())[0].contains("last backed up on"));
         let ahead = made - MEMORY_BACKUP_STALE_AFTER - chrono::Duration::minutes(1);
         assert_eq!(said(&ahead.to_rfc3339()).len(), 1, "a clock that was wrong");
-        // With a fresh copy and without one, a damaged store is not offered
-        // the backup that would refuse it.
+        // A store the backup would refuse is not offered one, however fresh
+        // the last copy.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |bits| std::fs::Permissions::from_mode(bits);
+        let keys = memory_home::key_file(&home).parent().unwrap().to_path_buf();
+        std::fs::set_permissions(&keys, mode(0o000)).unwrap();
+        let unreadable = check_memory_backups(&home, made);
+        std::fs::set_permissions(&keys, mode(0o700)).unwrap();
         std::fs::remove_file(memory_home::key_file(&home)).unwrap();
-        let found = check_memory_backups(&home, made);
-        assert!(found[0].summary.contains("damaged"), "{found:?}");
-        assert!(found[0].remedy.is_none());
+        let incomplete = check_memory_backups(&home, made);
+        for (found, fix) in [
+            (unreadable, memory_home::READABLE),
+            (incomplete, memory_home::REPAIR),
+        ] {
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].detail, fix);
+            assert!(found[0].remedy.is_none());
+        }
     }
 
     /// The sampler refuses a sample it cannot read, so a stopped one is
