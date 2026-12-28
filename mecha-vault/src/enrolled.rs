@@ -31,6 +31,8 @@ pub struct Site {
     pub assets: Vec<HostPattern>,
     /// The account a signed-in page must show.
     pub account: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed: Vec<crate::site::request::Allowed>,
 }
 
 impl Site {
@@ -39,6 +41,9 @@ impl Site {
     pub fn check(&self) -> Result<(), Invalid> {
         let no = |why: String| Err(Invalid(why));
         self.signs_in_with()?;
+        if self.allowed.len() > crate::site::request::MAX_ALLOWED {
+            return no("a site allows at most 40 kinds of request".into());
+        }
         if !self.path.starts_with('/')
             || self.path.len() > MAX_PATH
             || !self.path.bytes().all(|b| b.is_ascii_graphic())
@@ -118,7 +123,25 @@ pub(crate) mod tests {
             hosts: vec![host("app.acme.example"), host("login.acme.example")],
             assets: vec![host("*.cdn.example")],
             account: "me@example.org".into(),
+            allowed: Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_old_enrolment_still_has_the_bytes_the_vault_marked() {
+        let old = r#"{"name":"acme","start":"https://app.acme.example","path":"/billing","hosts":["app.acme.example","login.acme.example"],"assets":["*.cdn.example"],"account":"me@acme.example"}"#;
+        let mut site: Site = serde_json::from_str(old).unwrap();
+        assert_eq!(serde_json::to_string(&site).unwrap(), old);
+        let before = site.digest();
+        let write = crate::site::request::Write::read(
+            &serde_json::json!({"method":"POST","url":"https://app.acme.example/list"}),
+        )
+        .unwrap();
+        site.allowed = vec![write.kind().unwrap(); 40];
+        site.check().unwrap();
+        assert_ne!(before, site.digest());
+        site.allowed.push(write.kind().unwrap());
+        assert!(site.check().is_err());
     }
 
     #[test]

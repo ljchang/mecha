@@ -998,6 +998,8 @@ pub struct ToolCtx {
     /// Not [`ToolCtx::recorded_session`]: that says an answer can come *back*
     /// to this conversation, which a schedule's cannot.
     pub browse_session: Option<String>,
+    /// A kept web chat can put a site's request before the owner.
+    pub site_questions: bool,
     /// The record of the browse this context belongs to, set by `browse` for
     /// its driver and by nothing else.
     pub browse_record: Option<Arc<crate::browser::record::Recorder>>,
@@ -1464,6 +1466,7 @@ impl Default for ToolCtx {
             recorded_session: None,
             recall_attempts: false,
             browse_session: None,
+            site_questions: false,
             browse_record: None,
             browse_control: None,
             shell_timeout: std::time::Duration::from_secs(120),
@@ -1666,6 +1669,7 @@ impl ToolCtx {
             workspace,
             grants: crate::grant::Grants::none(),
             browse_session: None,
+            site_questions: false,
             ..self.clone()
         }
     }

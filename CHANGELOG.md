@@ -122,6 +122,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Approve a request on a signed-in site from chat.** Review the account,
+  address and whole body, then use your passkey to send it once or allow
+  matching requests on that site. You can decline without a passkey.
+  Change on the vault's site card lets you remove a permission.
+
 - **Tasks shows what’s running now.** Activity and the task card show
   the turn and what mecha is doing, such as **turn 14 · reading a file**.
   If several tools are running, the line says how many more.

@@ -1,5 +1,5 @@
 //! Reading an enrolled site with nobody there (docs/BROWSER-DESIGN.md §4,
-//! §6): the vault opens it in a browser that can send nothing but reads, and
+//! §6): the vault opens it in a browser under the request rule, and
 //! gives its pages as words to mecha, whose model says what to do next.
 //!
 //! - *The browser is not the one that signed in.* It starts with the rule on
@@ -22,10 +22,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::proto::{RefusalKind, Response};
 use crate::service::Service;
-use crate::site::reads::Refused;
+use crate::site::reads::{Refused, Row};
 use crate::site::signin::Form;
 use crate::site::view::{View, Visit};
 use crate::site::Step;
+
+mod question;
 
 /// How long one act may take, under what the client waits with room for
 /// closing the site.
@@ -48,16 +50,29 @@ pub enum Read {
         turn: String,
         page: String,
         refused: Vec<Refused>,
+        held: Vec<Row>,
+        failed: Vec<Row>,
+        incomplete: bool,
     },
     /// The site does not show the enrolled account: sign in, and ask again.
     SignedOut,
+    Waiting,
+    Decided {
+        message: String,
+    },
     /// It is over, and why.
-    Over { why: String },
+    Over {
+        why: String,
+    },
 }
 
 struct Open {
     turn: String,
     view: View,
+    site: crate::enrolled::Site,
+    question: Option<question::Question>,
+    asks: usize,
+    declined: Vec<crate::Digest>,
     began: Instant,
     last: Instant,
 }
@@ -110,7 +125,8 @@ impl Readings {
     }
 
     /// Closes it, with the slot still held, so that the next waits.
-    async fn close(&self, open: Open) {
+    async fn close(&self, mut open: Open) {
+        open.question.take();
         let _ = open.view.end().await;
         self.now().take();
     }
@@ -122,10 +138,15 @@ impl Readings {
             loop {
                 let until = {
                     let mut one = readings.one.lock().await;
-                    let Some(open) = one.as_ref().filter(|o| o.turn == turn) else {
+                    let Some(open) = one.as_mut().filter(|o| o.turn == turn) else {
                         return;
                     };
-                    let until = (open.last + IDLE).min(open.began + WHOLE);
+                    open.expire().await;
+                    let idle = match &open.question {
+                        Some(q) if open.waiting() => q.until,
+                        _ => open.last + IDLE,
+                    };
+                    let until = idle.min(open.began + WHOLE).min(Instant::now() + IDLE);
                     if until <= Instant::now() {
                         if let Some(open) = one.take() {
                             readings.close(open).await;
@@ -210,7 +231,30 @@ impl Service {
         };
         let began = Instant::now();
         // Not given up on half way: what it opened has to be closed.
-        let view = match opener(Visit::reading(&site)).await {
+        let mut visit = Visit::reading(&site);
+        let store = self.store.clone();
+        let original = site.clone();
+        visit.place.check = Some(Arc::new(move |text| {
+            const UNREADABLE: &str = "the vault's store could not be read";
+            const CHANGED: &str = "the site was changed or removed on the vault's page";
+            let store = store.lock().map_err(|_| UNREADABLE)?;
+            let password = original.signs_in_with().map_err(|_| UNREADABLE)?;
+            let sites = store.sites().map_err(|_| UNREADABLE)?;
+            let mut current = sites
+                .into_iter()
+                .find(|s| s.name == original.name)
+                .ok_or(CHANGED)?;
+            let kinds = std::mem::replace(&mut current.allowed, original.allowed.clone());
+            if current != original {
+                return Err(CHANGED);
+            }
+            // Removed with its site, it is a change; gone alone, it is unknown.
+            if store.shown_in(&password, text).map_err(|_| UNREADABLE)? {
+                return Err("the request could show the stored password, so it is not read");
+            }
+            Ok(kinds)
+        }));
+        let view = match opener(visit).await {
             Ok(view) => view,
             Err(e) => return over(format!("the site did not open: {e:#}")),
         };
@@ -219,6 +263,10 @@ impl Service {
             view,
             began,
             last: began,
+            site,
+            question: None,
+            asks: 0,
+            declined: vec![],
         };
         let looked = tokio::select! {
             _ = stop.cancelled() => Err(TAKEN.to_string()),
@@ -249,9 +297,26 @@ impl Service {
     /// One act on the page of the reading `turn` was given for.
     pub(crate) async fn read_step(&self, turn: &str, step: &Step) -> Response {
         let readings = &self.signings.readings;
+        if matches!(step, Step::Wait) {
+            return readings.wait(turn).await;
+        }
         let Some(mut one) = readings.slot().await else {
             return busy();
         };
+        if let Some(open) = one.as_mut().filter(|o| o.turn == turn) {
+            if Instant::now() >= open.began + WHOLE {
+                readings.close(one.take().expect("open")).await;
+                return over(ENDED);
+            }
+            open.expire().await;
+            if let Step::Ask { request } = step {
+                let Some(door) = self.door.clone() else {
+                    return over(ENDED);
+                };
+                return open.ask(door, request);
+            }
+            open.question.take();
+        }
         let now = readings.now().clone();
         let (Some(open), Some((name, stop))) = (one.take_if(|o| o.turn == turn), now) else {
             return over(ENDED);
@@ -283,7 +348,7 @@ impl Service {
             // Asked first, so that one told to stop does not begin.
             biased;
             _ = stop.cancelled() => Err(TAKEN),
-            done = tokio::time::timeout_at(until, open.view.step(step)) => Ok(done),
+            done = tokio::time::timeout_at(until.min(open.began+WHOLE), open.view.step(step)) => Ok(done),
         };
         let page = match done {
             Err(why) => Err(why.to_string()),
@@ -317,11 +382,16 @@ impl Service {
             Ok((page, refused)) => {
                 let turn = open.turn.clone();
                 open.last = Instant::now();
+                let (held, failed, incomplete) =
+                    open.view.reads.as_ref().expect("checked above").rows();
                 *slot = Some(open);
                 read(Read::Page {
                     turn,
                     page,
                     refused,
+                    held,
+                    failed,
+                    incomplete,
                 })
             }
             Err(why) => {
@@ -354,6 +424,15 @@ mod tests {
         let page = Read::Page {
             turn: "t1".into(),
             page: "p".into(),
+            held: vec![Row {
+                id: "w1".into(),
+                method: "POST".into(),
+                host: "acme.example".into(),
+                path: "/save".into(),
+                size: 4,
+            }],
+            failed: vec![],
+            incomplete: false,
             refused: vec![Refused {
                 method: "POST".into(),
                 host: "acme.example".into(),
@@ -364,7 +443,14 @@ mod tests {
         for (read, said) in [
             (
                 page,
-                json!({ "at": "page", "turn": "t1", "page": "p", "refused": [held] }),
+                json!({ "at": "page", "turn": "t1", "page": "p", "refused": [held],"held":[{"id":"w1","method":"POST","host":"acme.example","path":"/save","size":4}],"failed":[],"incomplete":false }),
+            ),
+            (Read::Waiting, json!({"at":"waiting"})),
+            (
+                Read::Decided {
+                    message: "sent once".into(),
+                },
+                json!({"at":"decided","message":"sent once"}),
             ),
             (Read::SignedOut, json!({ "at": "signed_out" })),
             (
@@ -375,6 +461,8 @@ mod tests {
             assert_eq!(serde_json::to_value(read).unwrap(), said);
         }
         for step in [
+            json!({"do":"ask","request":"w1"}),
+            json!({"do":"wait"}),
             json!({ "do": "read" }),
             json!({ "do": "back" }),
             json!({ "do": "open", "address": "https://acme.example/" }),

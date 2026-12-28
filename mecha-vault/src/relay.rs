@@ -13,7 +13,7 @@
 //! here, before the vault is asked. That is what the tool's class in
 //! mecha rests on: nothing a model writes chooses where a request goes.
 //!
-//! **Five methods are for mecha's own code and are not tools.** A
+//! **Some methods are for mecha's own code and are not tools.** A
 //! model reaches a server only through the tools the server lists, and
 //! these are not listed: setting a month's need list ([`NEED`]), saying
 //! which files were written ([`SAVED`]), signing in to a site the owner set
@@ -82,6 +82,29 @@ pub const READ_STEP: &str = "mecha/vault/read/step";
 
 /// Closes it. `{ "turn": .. }`.
 pub const READ_END: &str = "mecha/vault/read/end";
+
+pub const HELD: &str = "mecha/vault/held";
+pub const ANSWER: &str = "mecha/vault/held/answer";
+pub const REFUSE: &str = "mecha/vault/held/refuse";
+
+fn held(socket: &Path, method: &str, params: &Value) -> Result<Value, Value> {
+    let mut params = params.clone();
+    let fields = params
+        .as_object_mut()
+        .ok_or_else(|| bad_params("a site is required"))?;
+    let op = match method {
+        HELD => "held",
+        ANSWER => "held_answer",
+        REFUSE => "held_refuse",
+        _ => unreachable!(),
+    };
+    fields.insert("op".into(), op.into());
+    let request = serde_json::from_value(params)
+        .map_err(|_| bad_params("a site and the answer asked for are required"))?;
+    Client::connect(socket)
+        .and_then(|mut client| client.held(&request))
+        .map_err(|e| failed(&e))
+}
 
 fn tools() -> Value {
     json!([{
@@ -425,6 +448,7 @@ fn answer(socket: &Path, message: &Value) -> Option<Value> {
         SIGN_IN => sign_in(socket, &params),
         SIGN_IN_WITH => sign_in_with(socket, &params),
         SITES => sites(socket),
+        HELD | ANSWER | REFUSE => held(socket, method, &params),
         READ | READ_STEP | READ_END => read(socket, method, &params),
         other => Err(json!({"code": -32601, "message": format!("unsupported method: {other}")})),
     };
@@ -711,6 +735,9 @@ mod tests {
         assert_eq!(FILENAME_KEY, "mecha-factory.ai/filename");
         assert_eq!(SAVED_KEY, "mecha-factory.ai/saved");
         assert_eq!(SAVED, "mecha/vault/saved");
+        assert_eq!(HELD, "mecha/vault/held");
+        assert_eq!(ANSWER, "mecha/vault/held/answer");
+        assert_eq!(REFUSE, "mecha/vault/held/refuse");
         assert_eq!(SIGN_IN, "mecha/vault/sign-in");
         assert_eq!(SIGN_IN_WITH, "mecha/vault/sign-in/with");
         assert_eq!(SITES, "mecha/vault/sites");

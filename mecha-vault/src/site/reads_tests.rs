@@ -48,6 +48,7 @@ const SOCKETS: [&str; 5] = [
 pub(super) struct Writer {
     pub(super) at: SocketAddr,
     came: Arc<Mutex<BTreeSet<String>>>,
+    pub(super) posts: Arc<Mutex<Vec<String>>>,
 }
 
 impl Writer {
@@ -58,19 +59,47 @@ impl Writer {
         let at = listener.local_addr().unwrap();
         let came: Arc<Mutex<BTreeSet<String>>> = Arc::default();
         let log = came.clone();
+        let posts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let received = posts.clone();
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let log = log.clone();
+                let received = received.clone();
                 tokio::spawn(async move {
                     let mut head = vec![0; 8192];
                     let n = stream.read(&mut head).await.unwrap_or(0);
-                    let head = String::from_utf8_lossy(&head[..n]).into_owned();
+                    let mut head = String::from_utf8_lossy(&head[..n]).into_owned();
+                    // Closed with a body unread, it is an error to the page.
+                    let length = head.lines().find_map(|l| {
+                        let (name, n) = l.split_once(": ")?;
+                        let is = name.eq_ignore_ascii_case("content-length");
+                        is.then(|| n.trim().parse::<usize>().ok())?
+                    });
+                    while let Some((_, body)) = head.split_once("\r\n\r\n") {
+                        let mut more = [0; 1024];
+                        match length.is_some_and(|l| body.len() < l) {
+                            true => match stream.read(&mut more).await {
+                                Ok(n) if n > 0 => {
+                                    head.push_str(&String::from_utf8_lossy(&more[..n]))
+                                }
+                                _ => break,
+                            },
+                            false => break,
+                        }
+                    }
                     let mut line = head.split(' ');
                     let method = line.next().unwrap_or_default();
                     let path = line.next().unwrap_or("/");
                     let (path, name) = path.split_once('?').unwrap_or((path, ""));
                     if method == "POST" || path == "/ws" || path == "/said" {
                         log.lock().unwrap().insert(name.to_string());
+                    }
+                    if method == "POST" {
+                        received.lock().unwrap().push(path.into());
+                        if path == "/move" {
+                            let _=stream.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                            return;
+                        }
                     }
                     let (kind, body) = page(path, at.port());
                     // Kept by the browser, all but what says it was asked:
@@ -92,7 +121,7 @@ impl Writer {
                 });
             }
         });
-        Writer { at, came }
+        Writer { at, came, posts }
     }
 
     pub(super) fn home(&self) -> String {
@@ -142,6 +171,24 @@ fetch('/said?home-ran');
                 page_ws = ws("bank", "page-ws"),
             ),
         ),
+        "/writes"=>("text/html",r#"
+<button onclick="fetch('/once',{method:'POST',body:'one'}).then(()=>document.title='Done')">Once</button>
+<button onclick="fetch('/move',{method:'POST',body:'two'})">Move</button>
+<button onclick="fetch('/end',{method:'POST',body:'three'})">End</button>
+<form method=post action="/plain"><input name=q aria-label="Word"><button>Plain</button></form>
+<form method=post action="/plain" target=_blank><button>Newtab</button></form>
+<form method=post action="/plain" target=_blank rel=opener><button>Opener</button></form>
+<form method=post action="/plain" target=inner><button>Framed</button></form><iframe name=inner></iframe>
+<button onclick="document.getElementById('l').click()">Linked</button><a id=l href="/orders" target=_blank>Go</a>
+<button onclick="document.getElementById('m').click()">Kept</button><a id=m href="/orders" target=_blank rel=opener>Go</a>
+<button onclick="document.getElementById('o').click()">Offsite</button><a id=o href="http://off.localhost/x" target=_blank>Go</a>
+<button onclick="window.open('/orders')">Window</button>
+<script>
+navigator.sendBeacon('/background','beacon');
+for (const name of ['read','miss']) {
+  fetch('/list',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name,n:2})});
+}
+</script>"#.into()),
         "/shop" => (
             "text/html",
             format!(
@@ -156,6 +203,7 @@ fetch('/said?home-ran');
             "text/html",
             "<title>Orders</title><h1>Two orders</h1>".into(),
         ),
+        "/plain" => ("text/html", "<h1>Sent plainly</h1>".into()),
         "/found" => ("text/html", "<h1>Found lamp</h1>".into()),
         "/form" => (
             "text/html",
@@ -342,8 +390,7 @@ async fn a_site_is_gone_through_in_a_bare_chrome() {
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let refused = view.refused().unwrap();
-    assert!(refused.iter().any(|r| r.path == "/w/save"), "{refused:?}");
+    assert_eq!(view.reads.as_ref().unwrap().rows().0[0].path, "/w/save");
 
     // Off the site by a link, and by an address: the page there was stays.
     let home = view.step(&Step::Read).await.unwrap();
@@ -352,6 +399,7 @@ async fn a_site_is_gone_through_in_a_bare_chrome() {
         .await
         .unwrap();
     assert!(off.contains("Orders"), "{off}");
+    assert!(off.starts_with("(not done: it leads to"), "{off}");
     for address in [
         format!("http://other.localhost:{}/orders", site.at.port()),
         "about:blank".into(),
@@ -393,4 +441,230 @@ async fn a_site_is_gone_through_in_a_bare_chrome() {
     let (cdp, _child) = bare(owners.path());
     let view = View::over(cdp, place(false)).await.unwrap();
     assert!(view.step(&Step::Read).await.is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MECHA_TEST_CHROME"]
+async fn a_write_and_its_307_in_a_bare_chrome() {
+    use super::{request::Write, view::Place, Step};
+    use base64::Engine;
+    use serde_json::json;
+    let site = Writer::start().await;
+    let profile = tempfile::tempdir().unwrap();
+    let (cdp, _child) = bare(profile.path());
+    let mut events = cdp.events();
+    let home = site.home().replace("/home", "/writes");
+    let mut place = Place::served(&home, "me").opened(true);
+    let allowed=Write::read(&json!({"method":"POST","url":home.replace("/writes","/list"),
+        "headers":{"Content-Type":"application/json"},"hasPostData":true,
+        "postDataEntries":[{"bytes":base64::engine::general_purpose::STANDARD.encode(br#"{"name":"read","n":1}"#)}]})).unwrap().kind().unwrap();
+    place.check = Some(Arc::new(move |_| Ok(vec![allowed.clone()])));
+    let view = View::over(cdp.clone(), place).await.unwrap();
+    let reads = view.reads.as_ref().unwrap();
+    let arrivals = || site.posts.lock().unwrap().clone();
+    let click = |name: &'static str| {
+        let view = &view;
+        async move {
+            let page = view.step(&Step::Read).await.unwrap();
+            let line = page
+                .lines()
+                .find(|l| l.contains(name) && l.contains("button"))
+                .unwrap();
+            let reference = line
+                .rsplit_once('[')
+                .unwrap()
+                .1
+                .trim_end_matches(']')
+                .to_string();
+            view.step(&Step::Click { reference }).await.unwrap();
+        }
+    };
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(arrivals(), ["/list"]);
+    let (_, failed, _) = reads.rows();
+    assert!(failed.iter().any(|r| r.path == "/background"));
+    let miss = failed.iter().find(|r| r.path == "/list").unwrap();
+    assert_eq!(
+        reads.candidate(&miss.id).unwrap().write.body,
+        r#"{"name":"miss","n":2}"#
+    );
+    click("Once").await;
+    assert_eq!(arrivals(), ["/list"]);
+    let first = reads.take("w1").unwrap();
+    assert_eq!(first.write.body, "one");
+    first.settle(&cdp, true).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(arrivals(), ["/list", "/once"]);
+    assert!(view.step(&Step::Read).await.unwrap().contains("Done"));
+    click("Move").await;
+    reads.take("w2").unwrap().settle(&cdp, true).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut moved = None;
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.method != "Fetch.requestPaused" {
+                continue;
+            }
+            let p = &event.params;
+            let url = p["request"]["url"].as_str().unwrap();
+            if url.ends_with("/move") {
+                moved = Some(p["requestId"].clone());
+            }
+            if url.ends_with("/again") {
+                assert_eq!(p["request"]["method"], "POST");
+                assert!(p["redirectedRequestId"].is_string());
+                assert_eq!(p["redirectedRequestId"], moved.unwrap());
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    click("End").await;
+    assert_eq!(reads.rows().0[0].path, "/end");
+    view.end().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(arrivals(), ["/list", "/once", "/move"]);
+}
+
+/// An ordinary form's request is the page's own navigation. Held, it is said
+/// at once; dropped, the page is there again; let go, it leads on.
+pub(super) async fn a_plain_form_is_held_at_once(view: &View, site: &Writer) {
+    use super::drive::Step;
+    let reads = view.reads.as_ref().unwrap();
+    let on = |page: &str, name: &str| {
+        let line = page.lines().find(|l| l.contains(name));
+        let line = line.unwrap_or_else(|| panic!("no {name} in {page}"));
+        let (_, reference) = line.rsplit_once('[').unwrap();
+        reference.trim_end_matches(']').to_string()
+    };
+    for enter in [false, true] {
+        let page = view.step(&Step::Read).await.unwrap();
+        assert!(reads.rows().0.is_empty());
+        let step = match enter {
+            false => Step::Click {
+                reference: on(&page, "button \"Plain\""),
+            },
+            true => Step::Type {
+                reference: on(&page, "textbox \"Word\""),
+                text: "lamp".into(),
+                submit: true,
+            },
+        };
+        let began = std::time::Instant::now();
+        let said = view.step(&step).await.unwrap();
+        let took = began.elapsed();
+        assert!(took < Duration::from_secs(5), "{took:?}: {said}");
+        assert!(said.starts_with("(done."), "{said}");
+        assert_eq!(reads.rows().0[0].path, "/plain");
+        assert!(!site.posts.lock().unwrap().iter().any(|p| p == "/plain"));
+    }
+    let held = reads.rows().0[0].id.clone();
+    let held = reads.take(&held).unwrap();
+    assert_eq!(held.write.body, "q=lamp");
+    held.settle(&view.cdp, true).await.unwrap();
+    let mut page = String::new();
+    for _ in 0..50 {
+        page = view.step(&Step::Read).await.unwrap();
+        if page.contains("Sent plainly") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(page.contains("Sent plainly"), "{page}");
+    let posts = site.posts.lock().unwrap().clone();
+    assert_eq!(posts.iter().filter(|p| *p == "/plain").count(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MECHA_TEST_CHROME"]
+async fn a_plain_form_in_a_bare_chrome() {
+    use super::view::Place;
+    let site = Writer::start().await;
+    let profile = tempfile::tempdir().unwrap();
+    let (cdp, _child) = bare(profile.path());
+    let home = site.home().replace("/home", "/writes");
+    let place = Place::served(&home, "me").opened(true);
+    let view = View::over(cdp, place).await.unwrap();
+    a_plain_form_is_held_at_once(&view, &site).await;
+}
+
+/// Links and forms that lead to a tab of their own, whether or not it may
+/// reach the page that opened it. Its first page is shown, held or dropped
+/// as in the same tab.
+pub(super) async fn new_tabs_are_held_to_the_rules(view: &View, site: &Writer) {
+    use super::drive::Step;
+    let reads = view.reads.as_ref().unwrap();
+    let press = |name: &'static str| async move {
+        let page = view.step(&Step::Read).await.unwrap();
+        let on = page.split(&format!("button \"{name}\" [")).nth(1);
+        let on = on.unwrap_or_else(|| panic!("no {name} in {page}"));
+        let reference = on.split(']').next().unwrap().to_string();
+        let began = std::time::Instant::now();
+        let said = view.step(&Step::Click { reference }).await.unwrap();
+        let took = began.elapsed();
+        assert!(took < Duration::from_secs(5), "{name}, {took:?}: {said}");
+        said
+    };
+    let plain = || {
+        let posts = site.posts.lock().unwrap();
+        posts.iter().filter(|p| *p == "/plain").count()
+    };
+    for name in ["Linked", "Kept", "Window"] {
+        let said = press(name).await;
+        assert!(said.contains("Two orders"), "{name}: {said}");
+        let back = view.step(&Step::Back).await.unwrap();
+        assert!(back.contains("Newtab"), "{name}: {back}");
+    }
+    let said = press("Offsite").await;
+    assert!(said.contains("Newtab"), "{said}");
+    assert!(said.starts_with("(not done: it leads to"), "{said}");
+    for (n, name) in ["Newtab", "Opener", "Framed"].into_iter().enumerate() {
+        let said = press(name).await;
+        assert!(said.starts_with("(done."), "{name}: {said}");
+        assert_eq!(reads.rows().0[0].path, "/plain");
+        // Dropped by the next act, which shows the page it was pressed on.
+        let after = view.step(&Step::Read).await.unwrap();
+        assert!(after.contains("Newtab"), "{name}: {after}");
+        press(name).await;
+        assert_eq!(plain(), n, "{name}");
+        // Longer than any one call to Chrome is waited for: the owner may.
+        if name == "Newtab" {
+            tokio::time::sleep(Duration::from_secs(33)).await;
+        }
+        let held = reads.rows().0[0].id.clone();
+        let held = reads.take(&held).unwrap();
+        held.settle(&view.cdp, true).await.unwrap();
+        let mut page = String::new();
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            page = view.step(&Step::Read).await.unwrap_or_default();
+            // What a frame holds is no part of a reading.
+            if page.contains("Sent plainly") || (name == "Framed" && plain() > n) {
+                break;
+            }
+        }
+        let shown = page.contains("Sent plainly");
+        assert_eq!(shown, name != "Framed", "{name}: {page}");
+        assert_eq!(plain(), n + 1, "{name}");
+        if name != "Framed" {
+            view.step(&Step::Back).await.unwrap();
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MECHA_TEST_CHROME"]
+async fn new_tabs_in_a_bare_chrome() {
+    use super::view::Place;
+    let site = Writer::start().await;
+    let profile = tempfile::tempdir().unwrap();
+    let (cdp, _child) = bare(profile.path());
+    let home = site.home().replace("/home", "/writes");
+    let place = Place::served(&home, "me").opened(true);
+    let view = View::over(cdp, place).await.unwrap();
+    new_tabs_are_held_to_the_rules(&view, &site).await;
 }

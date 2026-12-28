@@ -144,6 +144,9 @@ function setup(url) {
       account: field("shows") || login,
     },
     was_site: site ? site.shown : null,
+    remove_allowed: changing === name
+      ? [...$("allowed").querySelectorAll("input:checked")].map((box) => Number(box.value))
+      : [],
     entry: {
       handle: `${name}/password`,
       username: login,
@@ -191,6 +194,7 @@ async function review(url) {
 
 function clearForm() {
   $("site").reset();
+  $("allowed").replaceChildren();
   $("review").replaceChildren();
   $("more").open = false;
   $("kept").hidden = true;
@@ -212,6 +216,14 @@ function edit(name) {
   }
   if (found) {
     const { site } = found;
+    found.kinds?.forEach((kind, i) => {
+      const label = element("label", "");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = String(i);
+      label.append(box, document.createTextNode(' Remove permission for ' + kind));
+      $("allowed").append(label);
+    });
     $("address").value = site.start + site.path;
     $("hosts").value = site.hosts.join("\n");
     $("assets").value = site.assets.join("\n");
