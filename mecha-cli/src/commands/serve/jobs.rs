@@ -615,7 +615,16 @@ pub async fn try_check(State(_): St, Json(body): Json<SaveBody>) -> Response {
 }
 
 async fn submit(body: SaveBody, preview: bool) -> Response {
-    let (store, mut t, body) = match tokio::task::spawn_blocking(move || candidate(body)).await {
+    let checked = move || {
+        let found = candidate(body)?;
+        // Before the check below, which runs the program and reads the page.
+        if !preview {
+            crate::commands::trigger::check_new_project(&found.0, &found.1)
+                .map_err(|e| (StatusCode::BAD_REQUEST, format!("{e:#}")))?;
+        }
+        Ok(found)
+    };
+    let (store, mut t, body) = match tokio::task::spawn_blocking(checked).await {
         Ok(Ok(candidate)) => candidate,
         Ok(Err((code, why))) => return refuse(code, why),
         Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -650,11 +659,6 @@ async fn submit(body: SaveBody, preview: bool) -> Response {
     }
     blocking(move || {
         let _claim = claim;
-        if body.project.is_some() {
-            if let Err(e) = crate::commands::trigger::check_project(t.project.as_deref()) {
-                return refuse(StatusCode::BAD_REQUEST, e);
-            }
-        }
         let _lock = match store.lock() {
             Ok(l) => l,
             Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -1771,10 +1775,15 @@ echo '{"Ok":[{"text":"'"$n"'","tools":[],"taint":{"private":false,"untrusted":fa
         form["create"] = json!(false);
         form["version"] = json!(version_of(&path));
         form["prompt"] = json!("Report briefly");
+        form["project"] = json!("p3");
         assert_eq!(
             post("/api/jobs/save", form.clone()).await.0,
             StatusCode::BAD_REQUEST
         );
+        // The saved id stands with no graph to ask, sent again or left out.
+        form["project"] = json!("p1");
+        assert_eq!(post("/api/jobs/save", form.clone()).await.0, StatusCode::OK);
+        form["version"] = json!(version_of(&path));
         form.as_object_mut().unwrap().remove("project");
         assert_eq!(post("/api/jobs/save", form.clone()).await.0, StatusCode::OK);
         let jobs = get("/api/jobs").await;

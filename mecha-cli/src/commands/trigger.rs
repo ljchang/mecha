@@ -344,9 +344,9 @@ fn list() -> Result<()> {
     let latest = store.last_scheduled()?;
     let last_runs = last_run_per_trigger(&store)?;
     let projects = if triggers.iter().any(|t| t.project.is_some()) {
-        super::tasks::active_projects().unwrap_or_default()
+        super::tasks::active_projects().ok()
     } else {
-        Vec::new()
+        None
     };
 
     for t in &triggers {
@@ -391,15 +391,17 @@ fn list() -> Result<()> {
                 println!("{:22}{line}", "");
             }
         }
-        if let Some(p) = projects
-            .iter()
-            .find(|p| Some(&p.node_id) == t.project.as_ref())
-        {
-            println!(
-                "{:22}project {}",
-                "",
-                mecha_core::title::clean_label(&p.name)
-            );
+        if let Some(id) = &t.project {
+            let name = match &projects {
+                Some(list) => list
+                    .iter()
+                    .find(|p| &p.node_id == id)
+                    .map(|p| mecha_core::title::clean_label(&p.name)),
+                None => Some("could not be read".into()),
+            };
+            if let Some(name) = name {
+                println!("{:22}project {name}", "");
+            }
         }
         if let Some(d) = &t.description {
             println!("{:22}{d}", "");
@@ -433,7 +435,7 @@ fn show(name: &str, last: bool) -> Result<()> {
         println!("  {d}");
     }
     if let Some(id) = &t.project {
-        println!("  project     {}", mecha_core::title::clean_label(id));
+        println!("  project id  {}", mecha_core::title::clean_label(id));
     }
     println!("  schedule    {} [{}]", t.schedule.source(), tz);
     if let Some(pause) = store.paused() {
@@ -733,7 +735,7 @@ fn browser_on() -> Result<bool> {
 }
 
 /// Check only owner input. A missing project never stops an existing schedule.
-pub(super) fn check_project(id: Option<&str>) -> Result<()> {
+fn check_project(id: Option<&str>) -> Result<()> {
     if let Some(id) = id {
         let projects = super::tasks::active_projects().context("Could not read projects.")?;
         anyhow::ensure!(
@@ -747,7 +749,7 @@ pub(super) fn check_project(id: Option<&str>) -> Result<()> {
 /// An id already in the file stays, even archived or with the graph down.
 /// Otherwise neither would let the owner edit the rest. A file that does
 /// not load has no saved id to keep.
-fn check_new_project(store: &TriggerStore, edited: &Trigger) -> Result<()> {
+pub(super) fn check_new_project(store: &TriggerStore, edited: &Trigger) -> Result<()> {
     let saved = store.get(&edited.name).ok().and_then(|t| t.project);
     if edited.project == saved {
         return Ok(());
