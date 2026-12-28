@@ -15436,11 +15436,11 @@ to know it.
 
 ## Corrections
 
-`attempts.rs` (`[features] corrections`, off by default; `mecha corrections`)
-is the benchmark's finding carried into real use: what the harness hands a
-model at the start of a task is ignored, and the same thing said after the
-call where it matters is acted on (`MEMORY-RETENTION-DESIGN.md` §10). Wired
-into the ordinary web chat only, in `serve/chat.rs`'s turn task.
+With `[features] corrections` on, ordinary web chats keep each turn that
+used a tool and the owner's verdicts on it. This works in every build.
+Turn on `recall` as well to search judged attempts in web chats and board
+tasks (§Recall). Both switches default to off. `mecha corrections` reads
+the file with either switch off.
 
 - **The grader is the owner's own acts, and they are never asked for one.** A
   draft sent as written is good; edited, rejected, a steer or a denial is a
@@ -15468,7 +15468,10 @@ into the ordinary web chat only, in `serve/chat.rs`'s turn task.
   morning. An attempt keeps the ids of its working calls and the outbox item
   records the call that staged it, so a verdict is joined by an id against an
   id and never by an index into a transcript a compaction has since moved.
-  The join runs at the start of the next turn in any web chat. A turn is
+  During index refresh, `attempts::Store::refresh` joins the newest 200
+  outbox items before reading failures. It warns on unreadable items or
+  an unreadable outbox. Searches only read the verdicts already kept.
+  Test sessions and experiment homes skip the join. A turn is
   kept by where its ask was when the run began, so a run that compacted or
   evicted its history keeps no attempt and says so (`attempts::ask_is_at`):
   the ask is at another index by then, or gone.
@@ -15481,23 +15484,30 @@ into the ordinary web chat only, in `serve/chat.rs`'s turn task.
   result and never a draft's text. For an edit the names of the fields the
   owner changed are given, and those are keys of JSON a model wrote: only
   names with the shape of a name are kept, and none from a draft staged
-  after something from outside had been read (`attempts::field_names`). It
-  arms `private` and nothing else, and
-  only when something is handed over (`SuccessCue::private` for the line
-  said after a call): a chat whose ask merely resembled a judged attempt's
-  and was told nothing is left as it was, so a correction cannot take the
-  assistant's ability to send away. Carrying the
-  diff of an edit would change that, and is the thing not to add casually.
-- **When.** A judged attempt whose ask shares words with this one is named
-  once, after the call by which this run has used every tool that attempt
-  had used at the judged point (`attempts::Watch::after`, a
-  `agent::SuccessCue`); one that had used none is said in the turn's own
-  message. Both stems are registered in `agent::is_recall_delivery` and
-  `transcripts::delivery`, or a cue would be mined as the owner's steer.
-- **Who is left out, by construction**: a persona chat never reaches the
-  turn task, an incognito chat has no transcript, a session marked as a test
-  is not the owner's work, and a task chat has `brief::attempts`.
-- **Every hand-over is a line in the same file**, so a bad one is traceable,
+  after something from outside had been read (`attempts::field_names`). A
+  delivered attempt marks the run private. It cannot make a clean
+  conversation untrusted. Carrying the draft's diff would change that.
+- **Only ordinary web turns contribute attempts.** The transcript and
+  session kind exclude incognito, persona and test chats. Drawing turns
+  and step lists are excluded too. The web host sets
+  `ToolCtx::recall_attempts` only on eligible turns, since the tool
+  registry also serves other chats. The board has its own reader.
+- **Said again where the owner stepped in.** In the benchmark, a past
+  failure handed over before the task alone was not acted on, and the same
+  words after the call they bear on were (`MEMORY-RETENTION-DESIGN.md` §10).
+  So `Spans::retraced` waits on the attempts the search before a turn handed
+  over. It says each verdict once more, after the call by which this run has
+  used every tool that attempt had used by then. The search alone decides
+  what is relevant: an attempt needs likeness and two uncommon shared words
+  (`relevance::uncommon_for_attempts`), and an attached file's name is not a
+  word. By likeness alone, a replay over earlier messages handed one
+  picture's correction to nearly any other picture request (2026-12-28). The verdict is read again from the file at that moment,
+  so a forgotten chat's words are not said. The first three hand-overs in
+  real use all came at this point.
+- **One count per attempt.** `mecha corrections` counts an attempt once for
+  each conversation it went to, even with several verdicts or a reminder.
+  The old `start` moment still loads. Keep both delivery stems in the
+  harness voice lists so miners recognise them. A receipt names both sessions,
   and `forget::forget` removes a deleted conversation's attempts, verdicts
   and hand-overs with everything else. `doctor::check_corrections` reports a
   file or a line that cannot be read.
@@ -15609,12 +15619,15 @@ use the `tool::spans` index
 (`docs/MEMORY-RETENTION-DESIGN.md` §11).
 
 - **Share the search policy, keep receipts per session.** Both hosts use
-  `commands::recall::configure_notes`, `spans::opening_search` and
-  `spans::after_calls`. Board recall needs both switches and an initialized
-  store. Each search has the web door's six seconds. A failed search must
+  `commands::recall::configure_sources`, `spans::opening_search` and
+  `spans::after_calls`. In a `memory-prototype` build a board task needs
+  recall and at least one source. Corrections alone can supply that source.
+  Only work notes need an initialized memory store.
+  Each search has the web door's six seconds. A failed search must
   leave the run free to continue with any own entries already found.
-  A task keeps entry ids and body digests in `Record::TaskRecall` because
-  a process restart loses the in-memory set and a rebuild changes row ids.
+  A task keeps entry ids, attempt identities and body digests in
+  `Record::TaskRecall`. A restart loses the in-memory set and a rebuild
+  changes row ids. Web chats read attempt receipts from the attempts file.
 
 - **A passage is what it was when its session held it.** Its origin is read
   off its own session's `Record::Taint` checkpoints when it is indexed
@@ -15646,11 +15659,13 @@ use the `tool::spans` index
   Forget, withdrawal, replacement and closure must take effect before
   another refresh. Only a quarantined entry may use an outside label.
   The plaintext index caches a vector keyed by the digest of the topic
-  name, summary and entry text. Refresh drops obsolete vectors, clears
-  both kinds on a width change and embeds missing texts. Forgetting
+  name, summary and entry text. Refresh clears all vectors on a width
+  change and embeds missing texts. Forgetting
   any session drops every note vector, since a digest names no session, and
-  the next refresh makes the rest again. Switching notes off drops them too.
-  A likeness search skips entries without vectors. An unreadable fold leaves passages available,
+  the next refresh makes the rest again. Attempts use the same cache.
+  Refresh keeps the union of both enabled sources. Only a complete
+  read can show which digests to remove. A search skips entries
+  without vectors. An unreadable fold leaves passages available,
   logs a warning and shows up on the `work_notes` row.
   `memory_session::current_notes` keeps the last read while the store, its
   key and identity and the marks ledger are untouched, and never while a
@@ -15660,11 +15675,19 @@ use the `tool::spans` index
   indexed, and `work_notes::eligible` whose sessions are noted, which adds
   terminal chats and board tasks. A chat can so be handed a note from a
   session whose passages it would not be. The entry's origin still governs it.
-- **Notes and passages share two places.** Rank notes first, omit passages
-  from their sessions and show each body once. For passages, count uncommon
-  words over the union of conversations. A note's label helps match it but cannot
+- **Search attempts with notes.** Read current failures on each search.
+  A forgotten attempt cannot return while a refresh is pending. Group by
+  attempt key, falling back to session and turn for old records. Order the
+  verdicts by `about`. Embed the ask and the owner's words. Show the
+  dated ask once and say what happened at each judged point. A later
+  verdict changes the record without earning a second delivery. An ask
+  has no topic, so it cannot qualify on a single topic word.
+  An unreadable attempts file leaves notes and passages available.
+- **All three kinds share two places.** Rank notes and attempts together
+  first, omit passages from their sessions and show each body once.
+  For passages, count uncommon words over the union of conversations. A note's label helps match it but cannot
   turn an echo of the query into news. Use the entry id to suppress
-  repeats. The `work_notes` row counts match deliveries and quarantined
+  repeats. The `work_notes` row counts note deliveries and quarantined
   entries that would have taken a match place in a clean run. Its counts
   exclude the separate block selected by board id.
 - **A note has its own rule for the owner's message.** It is handed over at
@@ -15740,7 +15763,7 @@ use the `tool::spans` index
 - **A chat that is told nothing is left as it was.** `span_recall` declares
   private data for what it may return, and a dispatch arms on what is
   declared; the door and the loop both put the conversation's taint back
-  when a search hands nothing over, as corrections does. A hand-over marks
+  when a search hands nothing over. A hand-over marks
   the chat private, and `Taint::arm_for_content` reads the same off the
   transcript, since the record of it is best effort.
 - **One index a home, whoever refreshes it.** Which sessions are indexed
@@ -15760,8 +15783,11 @@ use the `tool::spans` index
   `mecha run --spans-deliver` still refuses to start on one.
 - **A hand-over is the harness speaking.** Its stems are in
   `transcripts::RECALL_STEMS`, so it is never mined as the owner's steer
-  and never indexed as a passage; it is written to the transcript as an
-  extension of the owner's message with a taint record after it.
+  and never indexed as a passage. The notes writer removes deliveries
+  and explicit span lookups before rendering its input. Labelling a
+  block as harness speech still let the writer copy it into a new note.
+  The web opening extends the owner's message and checkpoints taint
+  before the run. A task checkpoints taint before its receipts.
 - **Forgetting a session reaches the index** (`spans::forget`, in
   `crate::forget`'s walk), at once and not at the next refresh.
 

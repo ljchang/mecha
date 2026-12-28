@@ -246,6 +246,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Web chats and board tasks can recall past attempts you corrected.**
+  Turn on `corrections` to keep attempts from ordinary web chats. Turn on
+  `recall` too to find them alongside notes and passages. Each attempt
+  takes one of two places and appears once per conversation. Draft edits
+  and rejections are checked when the index refreshes. The
+  reminder when a run repeats the same steps now works for tasks too.
+
 - You can reject proposals and discard drafts without giving a reason.
   On the web, you have five seconds to undo or choose **Say why**.
   `mecha proposed-jobs reject`, `followups reject` and `browses reject`

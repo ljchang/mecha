@@ -3,30 +3,50 @@ use mecha_core::tool::spans;
 #[cfg(feature = "memory-prototype")]
 use std::sync::Arc;
 
-#[cfg(feature = "memory-prototype")]
-pub(crate) fn configure_notes(
-    index: &mecha_core::tool::spans::Spans,
+/// Board runs need at least one enabled source beside passages. Only work
+/// notes need the encrypted store. A web chat can search passages alone.
+pub(crate) fn configure_sources(index: &spans::Spans, config: &mecha_core::config::Config) -> bool {
+    configure_sources_in(index, config, mecha_core::work::mecha_home().ok())
+}
+
+pub(super) fn configure_sources_in(
+    index: &spans::Spans,
     config: &mecha_core::config::Config,
+    home: Option<std::path::PathBuf>,
 ) -> bool {
-    use mecha_core::{
-        feature::{switched_on, Feature},
-        memory_home,
-        tool::spans::NoteSource,
-    };
-    let source = || -> Option<NoteSource> {
-        if !switched_on(config, Feature::Recall) || !switched_on(config, Feature::WorkNotes) {
-            return None;
-        }
-        let home = mecha_core::work::mecha_home().ok()?;
-        if !memory_home::initialized(&home) {
-            return None;
-        }
-        Some(Arc::new(mecha_core::memory_session::current_notes(home)))
-    };
+    use mecha_core::feature::{switched_on, Feature};
+    let recall = switched_on(config, Feature::Recall);
+    let attempts = home
+        .as_deref()
+        .filter(|home| {
+            recall
+                && switched_on(config, Feature::Corrections)
+                && mecha_core::session::SessionKind::test_override().is_none()
+                && !mecha_core::experiment::is_experiment_home(home)
+        })
+        .map(|home| spans::AttemptSource {
+            store: mecha_core::attempts::Store::in_home(home),
+            outbox: config
+                .outbox
+                .dir
+                .clone()
+                .or_else(|| mecha_core::outbox::OutboxStore::default_root().ok())
+                .unwrap_or_else(|| home.join("outbox")),
+        });
+    #[cfg(feature = "memory-prototype")]
+    let notes: Option<spans::NoteSource> = home
+        .filter(|home| {
+            recall
+                && switched_on(config, Feature::WorkNotes)
+                && mecha_core::memory_home::initialized(home)
+        })
+        .map(|home| Arc::new(mecha_core::memory_session::current_notes(home)) as spans::NoteSource);
+    #[cfg(not(feature = "memory-prototype"))]
+    let notes: Option<spans::NoteSource> = None;
+    let enabled = notes.is_some() || attempts.is_some();
     index.set_zone(config.agent.timezone());
-    let notes = source();
-    let enabled = notes.is_some();
     index.set_notes(notes);
+    index.set_attempts(attempts);
     enabled
 }
 
@@ -64,7 +84,7 @@ use mecha_core::{
     tool::spans::task::TaskRecall,
 };
 
-/// What a run is told when it starts with notes: they make it private, and a
+/// A run that receives earlier records starts private. A
 /// page fetch both reads outside content and sends an address the model
 /// chose, so the interlock refuses it. `block_sends_after_private` refuses
 /// every send, web search included, and does so under any policy. Said only
@@ -76,9 +96,9 @@ fn fetch_notice(handed: bool, security: &mecha_core::config::SecurityConfig) -> 
     if !handed {
         ""
     } else if security.block_sends_after_private {
-        "\nNotes from earlier sessions come with this task, so this run cannot fetch a web page, search the web or send anything itself. Plan around that.\n"
+        "\nRecords from earlier sessions come with this task, so this run cannot fetch a web page, search the web or send anything itself. Plan around that.\n"
     } else if security.trifecta != TrifectaPolicy::Allow {
-        "\nNotes from earlier sessions come with this task, so this run cannot fetch a web page by its address. Web search still works. Plan around that.\n"
+        "\nRecords from earlier sessions come with this task, so this run cannot fetch a web page by its address. Web search still works. Plan around that.\n"
     } else {
         ""
     }
@@ -110,7 +130,7 @@ impl BoardRecall {
         let Some(index) = session.path.parent().and_then(open) else {
             return Self::default();
         };
-        if !configure_notes(&index, &prepared.config) {
+        if !configure_sources(&index, &prepared.config) {
             return Self::default();
         }
         // History, own notes and the name search share one deadline.
@@ -148,6 +168,7 @@ impl BoardRecall {
         if let Some(host) = &self.host {
             cx.recall_on_result = Some(spans::after_calls(session.meta.id.clone()));
             cx.recall_host = Some(host.clone());
+            cx.cue_on_success.push(host.retraced());
         }
     }
 
@@ -163,6 +184,34 @@ impl BoardRecall {
 mod tests {
     use super::fetch_notice;
     use mecha_core::config::{SecurityConfig, TrifectaPolicy};
+
+    #[test]
+    fn board_recall_accepts_corrections_without_an_encrypted_store() {
+        use mecha_core::{
+            config::Config,
+            feature::{set_switch, Feature},
+            tool::spans,
+        };
+        mecha_core::session::ignore_kind_env_for_tests();
+        let home = crate::testenv::HomeGuard::new("board-recall-switches");
+        let index = spans::Spans::shared(
+            spans::dir_in(&home.dir),
+            home.dir.join("sessions"),
+            mecha_core::embed::Embedder::new("http://127.0.0.1:1").unwrap(),
+        );
+        let mut cfg = Config::default();
+        set_switch(&mut cfg, Feature::WorkNotes, false);
+        for (corrections, recall) in [(false, true), (true, false), (true, true)] {
+            set_switch(&mut cfg, Feature::Corrections, corrections);
+            set_switch(&mut cfg, Feature::Recall, recall);
+            assert_eq!(
+                super::configure_sources(&index, &cfg),
+                corrections && recall
+            );
+        }
+        std::fs::write(home.dir.join(mecha_core::experiment::HOME_MARKER), "").unwrap();
+        assert!(!super::configure_sources(&index, &cfg));
+    }
 
     #[test]
     fn a_run_is_told_what_its_notes_cost_it_and_nothing_more() {

@@ -500,8 +500,8 @@ pub(super) struct Recall {
 const WARM_FOR: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 use crate::commands::recall;
-#[cfg(feature = "memory-prototype")]
-pub(super) use crate::commands::recall::configure_notes;
+#[cfg(all(test, feature = "memory-prototype"))]
+pub(super) use crate::commands::recall::configure_sources;
 
 impl Recall {
     fn open(sessions: &std::path::Path) -> Option<Self> {
@@ -609,9 +609,8 @@ impl ChatState {
             let recall = ordinary_memory.as_ref().map(|m| Arc::clone(&m.router));
             let spans = spans.as_ref().map(|r| Arc::clone(&r.index));
             Box::new(move |prepared: &mut setup::Prepared| {
-                #[cfg(feature = "memory-prototype")]
                 if let Some(index) = &spans {
-                    configure_notes(index, &prepared.config);
+                    recall::configure_sources(index, &prepared.config);
                 }
                 // Only while the owner's switch is on: off, the tool is not
                 // in the list and no chat is searched for.
@@ -5760,28 +5759,20 @@ fn begin_turn(
                 }
             });
         }
-        // Corrections (`mecha_core::attempts`): the owner's acts on earlier
-        // attempts at asks like this one. Read here by the harness, never by
-        // the model: the drafts acted on since the last turn are joined to
-        // the attempts that staged them, and the judged attempts whose ask
-        // is like this one are watched for. What is handed over is the
-        // owner's own words and tool names, so it arms `private` and
-        // nothing else. Only the ordinary web chat with a transcript: a
-        // task chat has `brief::attempts`, an incognito chat keeps nothing,
-        // and a persona chat never comes this way.
+        // Keeping an ordinary chat turn needs corrections alone. Delivery
+        // also needs recall and uses its two searches below.
         let ask_at = before.len().saturating_sub(1);
-        let corrections = session
-            .kept()
-            .filter(|s| {
-                mecha_core::feature::switched_on(
-                    &bound_for_task.config,
-                    mecha_core::feature::Feature::Corrections,
-                ) && s.meta.kind == Some(mecha_core::session::SessionKind::Web)
-                    && workflow.is_none()
-                    && draw.is_none()
-            })
-            .map(|s| (state_for_task.attempts_dir.clone(), s.meta.id.clone()));
-        let mut watch: Option<mecha_core::attempts::Shared> = None;
+        let ordinary = session.kept().filter(|s| {
+            s.meta.kind == Some(mecha_core::session::SessionKind::Web)
+                && workflow.is_none() && draw.is_none()
+        });
+        let corrections = ordinary.filter(|_| {
+            mecha_core::feature::switched_on(
+                &bound_for_task.config,
+                mecha_core::feature::Feature::Corrections,
+            )
+        }).map(|s| (state_for_task.attempts_dir.clone(), s.meta.id.clone()));
+
         // The owner's ask as the run begins, to find it by afterwards: a
         // compaction or an eviction during the run moves every index.
         let asked = conversation
@@ -5789,118 +5780,31 @@ fn begin_turn(
             .get(ask_at)
             .map(mecha_core::agent::owner_text)
             .unwrap_or_default();
-        if let Some((home, _)) = &corrections {
-            use mecha_core::attempts;
-            let (home, outbox_root) = (home.clone(), outbox_root.clone());
-            let ask = asked.clone();
-            let built = tokio::task::spawn_blocking(move || -> Result<attempts::Watch> {
-                let store = attempts::Store::in_dir(&home);
-                let mut kept = store.load()?;
-                // An outbox that cannot be read is said, as the attempts
-                // file is: no drafts and an unreadable store are opposite
-                // findings.
-                // The newest drafts only: a person is waiting on this turn,
-                // and a verdict on an older draft was joined at an earlier
-                // one. One that could not be read is said, not skipped.
-                let (items, unread) = OutboxStore::open(&outbox_root)
-                    .and_then(|outbox| outbox.items_newest(attempts::DRAFTS_READ))
-                    .unwrap_or_else(|e| {
-                        tracing::warn!("corrections could not read the outbox: {e:#}");
-                        (Vec::new(), 0)
-                    });
-                if unread > 0 {
-                    tracing::warn!("corrections could not read {unread} recent outbox item(s)");
-                }
-                let drafts: Vec<attempts::Draft> =
-                    items.iter().filter_map(attempts::Draft::of).collect();
-                let now = chrono::Utc::now().to_rfc3339();
-                if store.judge(&attempts::of_drafts(&kept.attempts, &drafts, &now))? > 0 {
-                    kept = store.load()?;
-                }
-                Ok(attempts::Watch::new(kept.failures(), &ask))
-            });
-            // Under the deadline the brief's reads above have, for their
-            // reason: the turn does not wait on a slow store. A read that
-            // runs out hands nothing over this turn and says so.
-            let built =
-                tokio::time::timeout(crate::setup::BRIEF_BOARD_TIMEOUT_INTERACTIVE, built).await;
-            match built {
-                Ok(Ok(Ok(found))) if !found.is_empty() => {
-                    watch = Some(Arc::new(std::sync::Mutex::new(found)));
-                }
-                Ok(Ok(Ok(_))) => {}
-                // A store that cannot be read hands nothing over, and says so.
-                Ok(Ok(Err(e))) => tracing::warn!("corrections could not be read: {e:#}"),
-                Ok(Err(e)) => tracing::warn!("corrections could not be read: {e}"),
-                Err(_) => tracing::warn!("corrections were not read in time; none handed over"),
-            }
-        }
-        if let Some(watch) = &watch {
-            use mecha_core::attempts;
-            // The conversation holds the owner's earlier words once they
-            // are handed over, and not because a judged attempt's ask
-            // resembled this one: a chat that was told nothing is left as
-            // it was. The line said after a call marks it then
-            // (`SuccessCue::private`).
-            let said = watch.lock().ok().and_then(|mut w| w.start());
-            if let Some(said) = said {
-                conversation.taint.private = true;
-                let text = format!("{}{said}", attempts::DELIVERY_STEM);
-                mecha_core::agent::append_user_text(&mut conversation.messages, text.clone());
-                if let Some(session) = session.kept() {
-                    let index = conversation.messages.len() - 1;
-                    if let Err(e) = session.append(&Record::Extend {
-                        index,
-                        blocks: vec![Block::text(text)],
-                    }) {
-                        tracing::warn!("a corrections hand-over was not recorded: {e:#}");
-                    }
-                    if let Err(e) = session.append(&Record::Taint(conversation.taint)) {
-                        tracing::warn!("a corrections hand-over's taint was not recorded: {e:#}");
-                    }
-                }
-            }
-            before = conversation.messages.clone().into();
-            cx.cue_on_success.push(mecha_core::agent::SuccessCue {
-                private: true,
-                text: attempts::cue(Arc::clone(watch)),
-                stem: attempts::CUE_STEM.into(),
-            });
-        }
-        // What the owner's earlier chats and runs said that bears on this
-        // one (`[features] recall`): asked with the owner's words before the
-        // turn, and with what a call returned after it, clean passages only
-        // and never this chat's own. An ordinary web chat only, for the
-        // reasons corrections has; and only where the tool is on the agent,
-        // which it is while the switch is on.
-        let recall = state_for_task
-            .recall
-            .clone()
-            .zip(session.kept().filter(|s| {
-                s.meta.kind == Some(mecha_core::session::SessionKind::Web)
-                    && workflow.is_none()
-                    && draw.is_none()
-                    && agent
-                        .registry()
-                        .get(mecha_core::tool::spans::NAME)
-                        .is_some()
-            }));
-        if let Some((recall, kept)) = &recall {
+        Arc::make_mut(&mut cx.tools).recall_attempts = corrections.is_some();
+        // Ask with the owner's words before the turn, and with each
+        // result afterwards. The registry follows the recall switch.
+        let recall = state_for_task.recall.as_ref().zip(ordinary.filter(|_| {
+            agent.registry().get(mecha_core::tool::spans::NAME).is_some()
+        }));
+        if let Some((recall, kept)) = recall {
             let chat = kept.meta.id.clone();
             recall.refresh_once_for(&chat);
             if let Some(text) = mecha_core::tool::spans::opening_search(
                 &agent, &cx, &mut conversation, &chat, &asked,
                 tokio::time::Instant::now() + mecha_core::tool::spans::RECALL_DEADLINE,
             ).await {
-                mecha_core::agent::append_user_text(&mut conversation.messages, text.clone());
                 let index = conversation.messages.len() - 1;
-                if let Err(e) = kept.append(&Record::Extend { index, blocks: vec![Block::text(text)] }) {
+                if let Err(e) = kept.append(&Record::Extend { index, blocks: vec![Block::text(text.clone())] }) {
                     tracing::warn!("a recall hand-over was not recorded: {e:#}");
                 }
                 if let Err(e) = kept.append(&Record::Taint(conversation.taint)) {
                     tracing::warn!("a recall hand-over's taint was not recorded: {e:#}");
                 }
+                mecha_core::agent::append_user_text(&mut conversation.messages, text);
                 before = conversation.messages.clone().into();
+            }
+            if corrections.is_some() {
+                cx.cue_on_success.push(recall.index.retraced(chat.clone()));
             }
             cx.recall_on_result = Some(mecha_core::tool::spans::after_calls(chat));
         }
@@ -5992,10 +5896,8 @@ fn begin_turn(
             let _ = tokio::task::spawn_blocking(move || memory.finish(remembered)).await;
         }
 
-        // Corrections: this turn as an attempt, with the steers and denials
-        // already in it, and what the run was handed. A failed run was
-        // rolled back and is no attempt; what it was handed is still
-        // recorded, since the model saw it.
+        // Keep the finished turn and its steers and denials. A failed
+        // run was rolled back and is no attempt.
         if let Some((home, id)) = corrections {
             use mecha_core::attempts;
             // Only a transcript the run left where it was: after a
@@ -6011,10 +5913,6 @@ fn begin_turn(
                 );
             }
             let messages = (outcome.is_ok() && !moved).then(|| conversation.messages.clone());
-            let handed: Vec<(attempts::Failure, attempts::Moment)> = watch
-                .as_ref()
-                .and_then(|w| w.lock().ok().map(|w| w.handed().to_vec()))
-                .unwrap_or_default();
             let kept = tokio::task::spawn_blocking(move || -> Result<()> {
                 let store = attempts::Store::in_dir(&home);
                 let now = chrono::Utc::now().to_rfc3339();
@@ -6023,7 +5921,7 @@ fn begin_turn(
                         store.keep(&attempt, &attempts::in_run(&attempt, &messages, &now))?;
                     }
                 }
-                store.handed(&id, &handed, &now)
+                Ok(())
             })
             .await;
             match kept {
@@ -9871,11 +9769,6 @@ fn test_chat_calling(
 /// A chat whose model looks something up with one tool and then answers,
 /// every turn, with `[features] corrections` as given.
 #[cfg(test)]
-pub(super) fn test_chat_looking_up(corrections: bool) -> Arc<ChatState> {
-    test_lookup(corrections, None)
-}
-
-#[cfg(test)]
 pub(super) fn test_lookup(corrections: bool, embed: Option<&str>) -> Arc<ChatState> {
     use mecha_core::message::{Block, CompletionResponse, StopReason};
     use mecha_core::tool::{Tool, ToolOutput};
@@ -9969,7 +9862,7 @@ pub(super) fn test_lookup(corrections: bool, embed: Option<&str>) -> Arc<ChatSta
         corrections,
     );
     let mut registry = mecha_core::tool::Registry::new();
-    registry.insert(Arc::new(Lookup(embed.is_some())));
+    registry.insert(Arc::new(Lookup(embed.is_some() && !corrections)));
     if embed.is_some() {
         use mecha_core::feature::{set_switch, Feature};
         for f in [Feature::Recall, Feature::Memory, Feature::WorkNotes] {
@@ -10169,8 +10062,11 @@ fn test_chat_assembled(
         .as_ref()
         .filter(|_| mecha_core::feature::switched_on(&config, mecha_core::feature::Feature::Recall))
     {
-        #[cfg(feature = "memory-prototype")]
-        configure_notes(&recall.index, &config);
+        if mecha_core::feature::switched_on(&config, mecha_core::feature::Feature::Corrections) {
+            recall::configure_sources_in(&recall.index, &config, Some(test_root.clone()));
+        } else {
+            recall::configure_sources(&recall.index, &config);
+        }
         registry.insert(recall.index.clone());
     }
     let agent = Agent::new(

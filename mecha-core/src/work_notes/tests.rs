@@ -850,6 +850,57 @@ fn an_issued_call_in_a_previous_read_is_not_a_new_pointer() {
 }
 
 #[test]
+fn recall_is_absent_from_the_notes_writers_evidence() {
+    for stem in crate::tool::transcripts::RECALL_STEMS {
+        let mut ask = Message::user("Measure the spool.");
+        ask.content
+            .push(Block::text(format!("{stem}Use the hidden latch.")));
+        let text = lines(vec![ask], false);
+        let writer = Writer::new("a", &text, &Kept::default()).unwrap();
+        let input = writer.request("m").unwrap().messages[0].text();
+        assert!(input.contains("Measure the spool."));
+        assert!(!input.contains("hidden latch"), "{stem}");
+        let mut v = op();
+        v["kind"] = json!("decided");
+        v["source"]["quote"] = json!("Use the hidden latch.");
+        assert_eq!(
+            write(&Kept::default(), "a", &text, vec![v]).dropped["owner_quote"],
+            1
+        );
+    }
+}
+
+#[test]
+fn an_explicit_span_lookup_cannot_supply_a_notes_source() {
+    let text = lines(
+        vec![
+            Message::user("Measure the spool."),
+            Message::assistant(vec![Block::ToolUse {
+                id: "old".into(),
+                name: crate::tool::spans::NAME.into(),
+                input: json!({"query":"spool"}),
+            }]),
+            Message::tool_results(vec![Block::ToolResult {
+                tool_use_id: "old".into(),
+                content: "hidden latch".into(),
+                is_error: false,
+            }]),
+        ],
+        false,
+    );
+    let writer = Writer::new("a", &text, &Kept::default()).unwrap();
+    assert!(!writer.request("m").unwrap().messages[0]
+        .text()
+        .contains("hidden latch"));
+    let mut v = op();
+    v["source"] = json!({"message":1,"call":"old"});
+    assert_eq!(
+        write(&Kept::default(), "a", &text, vec![v]).dropped["call"],
+        1
+    );
+}
+
+#[test]
 fn a_recall_delivery_is_not_an_owner_turn() {
     let text = lines(
         vec![Message::user(format!(

@@ -84,8 +84,8 @@ pub enum Feature {
     Memory,
     /// Local notes from idle sessions, searchable in web chats and board tasks with recall.
     WorkNotes,
-    /// What the owner made of the assistant's attempts, kept and named when
-    /// a later run retraces one ([`crate::attempts`]): a draft edited or
+    /// What the owner made of the assistant's attempts, kept here and
+    /// searched with recall ([`crate::attempts`]): a draft edited or
     /// rejected, a steer, a denial. A plain file under the mecha home, in
     /// every build.
     Corrections,
@@ -227,8 +227,7 @@ impl Feature {
             Feature::WorkNotes => "Work notes",
             Feature::Memory => "Memory (what the assistant keeps from its own runs)",
             Feature::Corrections => {
-                "Corrections (drafts you changed or rejected, steers and next messages read as \
-                 corrections, recalled on a like ask)"
+                "Corrections (keep web chat attempts and your verdicts, share them with chats and tasks only with recall)"
             }
             Feature::Recall => {
                 "Recall (what your earlier chats and runs said, found when it bears on a chat or task)"

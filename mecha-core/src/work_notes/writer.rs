@@ -170,9 +170,25 @@ pub(super) struct Snapshot {
 impl Snapshot {
     pub(super) fn new(transcript: &str) -> Self {
         let mut starts = vec![];
-        let messages = Session::messages_ever_by_line(transcript, |start, count| {
+        let mut messages = Session::messages_ever_by_line(transcript, |start, count| {
             starts.resize(count, start);
         });
+        // A delivery is evidence from another session. Leave message
+        // numbers intact, but keep the words out of every writer window.
+        let mut searches = BTreeSet::new();
+        for message in &mut messages {
+            message.content.retain(|block| match block {
+                Block::Text { text } if message.role == Role::User => {
+                    !crate::agent::is_recall_delivery(text.trim_start())
+                }
+                Block::ToolUse { id, name, .. } if name == spans::NAME => {
+                    searches.insert(id.clone());
+                    false
+                }
+                Block::ToolResult { tool_use_id, .. } => !searches.contains(tool_use_id),
+                _ => true,
+            });
+        }
         starts.push(transcript.len());
         let task = matches!(transcript.lines().next().and_then(|line| serde_json::from_str(line).ok()),
             Some(crate::session::Record::Meta(meta)) if meta.kind == Some(SessionKind::Task));

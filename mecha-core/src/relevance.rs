@@ -28,6 +28,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A word is uncommon when at most one conversation in this many holds it.
 const ONE_IN: usize = 20;
+/// The same for an attempt the owner judged. There are few of them, each
+/// matched by whole asks that must also be near in meaning, so a word may be
+/// a little more common. Over 236 earlier web messages and 11 attempts, one
+/// in 20 matched nothing; one in 10 matched three pairs, all of them related;
+/// at one in 6 the unrelated began (2026-12-28).
+const ONE_IN_FOR_ATTEMPTS: usize = 10;
 /// And in a store too small for that share to mean anything, when at most
 /// this many do.
 const FEW: usize = 3;
@@ -36,7 +42,11 @@ pub const SHARED: usize = 2;
 
 /// Whether a word held in `holding` of `conversations` is uncommon.
 pub fn uncommon(holding: usize, conversations: usize) -> bool {
-    holding <= FEW.max(conversations.div_ceil(ONE_IN))
+    at_most(ONE_IN, holding, conversations)
+}
+
+fn at_most(one_in: usize, holding: usize, conversations: usize) -> bool {
+    holding <= FEW.max(conversations.div_ceil(one_in))
 }
 
 /// Whether a word can tell one subject from another at all: not a number,
@@ -52,6 +62,22 @@ pub fn uncommon_words<'a>(
     asked: &BTreeSet<String>,
     records: impl Iterator<Item = (&'a str, &'a BTreeSet<String>)>,
 ) -> BTreeSet<String> {
+    words_under(ONE_IN, asked, records)
+}
+
+/// [`uncommon_words`], for matching an attempt the owner judged.
+pub fn uncommon_for_attempts<'a>(
+    asked: &BTreeSet<String>,
+    records: impl Iterator<Item = (&'a str, &'a BTreeSet<String>)>,
+) -> BTreeSet<String> {
+    words_under(ONE_IN_FOR_ATTEMPTS, asked, records)
+}
+
+fn words_under<'a>(
+    one_in: usize,
+    asked: &BTreeSet<String>,
+    records: impl Iterator<Item = (&'a str, &'a BTreeSet<String>)>,
+) -> BTreeSet<String> {
     let asked: Vec<&String> = asked.iter().filter(|w| telling(w)).collect();
     let mut conversations: BTreeMap<&str, BTreeSet<&String>> = BTreeMap::new();
     for (conversation, held) in records {
@@ -62,7 +88,7 @@ pub fn uncommon_words<'a>(
         .into_iter()
         .filter(|w| {
             let holding = conversations.values().filter(|s| s.contains(w)).count();
-            uncommon(holding, conversations.len())
+            at_most(one_in, holding, conversations.len())
         })
         .cloned()
         .collect()
@@ -100,6 +126,18 @@ mod tests {
             .collect();
         records.extend((0..400).map(|_| ("long".to_string(), set("crane permit"))));
         assert_eq!(words("crane permit harbour", &records), set("crane permit"));
+    }
+
+    #[test]
+    fn an_attempts_words_may_be_a_little_more_common() {
+        let mut records: Vec<_> = (0..92)
+            .map(|n| (format!("c{n}"), set("please check")))
+            .collect();
+        records.extend((0..8).map(|n| (format!("r{n}"), set("receipt dinner"))));
+        assert!(words("receipt dinner", &records).is_empty());
+        let asked = set("check receipt dinner");
+        let of = records.iter().map(|(c, w)| (c.as_str(), w));
+        assert_eq!(uncommon_for_attempts(&asked, of), set("receipt dinner"));
     }
 
     #[test]
