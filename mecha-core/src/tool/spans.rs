@@ -1712,7 +1712,21 @@ fn rank(spans: &[Candidate], asked: &str, near: &[(usize, f32)]) -> Vec<usize> {
     best
 }
 
+/// What the searches of one trial handed over, before the host adds a stem
+/// or envelope. No note is counted twice: a conversation is handed each once.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Delivery {
+    /// Searches that failed, ran out of time or could not read the notes
+    /// they were given. Any at all, and a zero below is not a miss.
+    pub unanswered: usize,
+    pub notes: usize,
+    pub passages: usize,
+    pub bytes: usize,
+    pub note_ids: Vec<String>,
+}
+
 pub struct Spans {
+    delivery: Option<Mutex<Delivery>>,
     #[cfg(feature = "memory-prototype")]
     task: Option<Arc<task::History>>,
     index: PathBuf,
@@ -1744,6 +1758,7 @@ pub struct Spans {
 impl Spans {
     pub fn new(index: PathBuf, sessions: PathBuf, current: PathBuf, embedder: Embedder) -> Self {
         Spans {
+            delivery: None,
             index,
             sessions,
             current: Some(current),
@@ -1766,6 +1781,7 @@ impl Spans {
     /// under that name and under its turn's stamp (`handed`).
     pub fn shared(index: PathBuf, sessions: PathBuf, embedder: Embedder) -> Self {
         Spans {
+            delivery: None,
             index,
             sessions,
             current: None,
@@ -1779,6 +1795,18 @@ impl Spans {
             task: None,
             zone: Mutex::new(None),
         }
+    }
+
+    /// One index instance serves just one trial.
+    pub fn measured(mut self) -> Self {
+        self.delivery = Some(Mutex::default());
+        self
+    }
+
+    pub fn delivery(&self) -> Option<Delivery> {
+        self.delivery
+            .as_ref()
+            .map(|d| d.lock().expect("delivery").clone())
     }
 
     /// The owner's zone, by which notes are dated; UTC until it is set.
@@ -2065,6 +2093,11 @@ impl Tool for Spans {
                 ))
             }
         };
+        // Unanswered until it answers: a caller that gives up drops this
+        // future, and nothing after that point runs.
+        if let Some(delivery) = &self.delivery {
+            delivery.lock().expect("delivery").unanswered += 1;
+        }
         // Bare, as a passage is: see the module's second rule.
         let qvec = match self
             .embedder
@@ -2169,7 +2202,8 @@ impl Tool for Spans {
             .clone()
             .filter(|_| eligible);
         let reader = attempts.clone();
-        let mut hits = tokio::task::spawn_blocking(move || -> Result<Vec<Candidate>> {
+        let given_notes = source.is_some();
+        let (mut hits, notes_read) = tokio::task::spawn_blocking(move || -> Result<_> {
             let started = std::time::Instant::now();
             let mut candidates = embedded(&index, web)?;
             let notes = source.and_then(|s| read_notes(&index, &s));
@@ -2237,13 +2271,21 @@ impl Tool for Spans {
             if let Err(e) = note_search(&index, selected.withheld, counts, started.elapsed()) {
                 tracing::warn!("a search of the span index was not counted: {e:#}");
             }
-            Ok(selected
+            let hits: Vec<Candidate> = selected
                 .hits
                 .into_iter()
                 .map(|at| candidates[at].clone())
-                .collect())
+                .collect();
+            Ok((hits, counted))
         })
         .await??;
+        if let Some(delivery) = self
+            .delivery
+            .as_ref()
+            .filter(|_| notes_read || !given_notes)
+        {
+            delivery.lock().expect("delivery").unanswered -= 1;
+        }
         // Kept under every name before anything is said, a search that
         // found nothing included: the door's search in a resumed chat finds
         // nothing new and is what carries the session's record over to the
@@ -2349,6 +2391,18 @@ impl Tool for Spans {
                     absent.join(", ")
                 ));
             }
+        }
+        if let Some(delivery) = &self.delivery {
+            let mut d = delivery.lock().expect("delivery");
+            d.bytes += out.len();
+            for hit in &hits {
+                match &hit.key {
+                    Key::Entry(id) => d.note_ids.push(id.clone()),
+                    Key::Passage(_) => d.passages += 1,
+                    Key::Attempt(..) => {}
+                }
+            }
+            d.notes = d.note_ids.len();
         }
         // Outside content when a passage in it was: see the module's rule.
         let out = ToolOutput::ok(out);
@@ -4013,6 +4067,37 @@ pub(crate) mod tests {
                 assert!(start.elapsed() >= RECALL_DEADLINE);
             }
         }
+    }
+
+    /// A trial reads a zero as a search that found nothing, so one that
+    /// could not be made has to say so.
+    #[tokio::test]
+    async fn a_measured_search_that_was_not_answered_is_not_a_miss() {
+        let home = crate::testdir::TestDir::new("measured-search");
+        let index = index_with_notes(&home, vec![]).await.measured();
+        let unanswered = |index: &Spans| index.delivery().unwrap().unanswered;
+        door(&index, "chat", false).await;
+        assert_eq!(unanswered(&index), 0);
+        index.set_notes(Some(Arc::new(|| anyhow::bail!("fixture unreadable"))));
+        door(&index, "chat", false).await;
+        assert_eq!(unanswered(&index), 1);
+
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", socket.local_addr().unwrap());
+        let silent = || {
+            let embedder = Embedder::new(&url).unwrap();
+            Spans::shared(dir_in(&home), home.join("sessions"), embedder).measured()
+        };
+        let index = silent();
+        let wait = std::time::Duration::from_millis(100);
+        assert!(tokio::time::timeout(wait, door(&index, "chat", false))
+            .await
+            .is_err());
+        assert_eq!(unanswered(&index), 1);
+        drop(socket);
+        let index = silent();
+        assert!(door(&index, "chat", false).await.is_error);
+        assert_eq!(unanswered(&index), 1);
     }
 
     pub(crate) async fn index_with_notes(

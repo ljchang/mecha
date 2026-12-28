@@ -3,6 +3,47 @@ use mecha_core::tool::spans;
 #[cfg(feature = "memory-prototype")]
 use std::sync::Arc;
 
+/// The owner message is already on disk. Record any extension before
+/// the run, and keep the same search policy for subsequent calls. `within`
+/// bounds each search.
+pub(super) async fn at_door(
+    agent: &mecha_core::agent::Agent,
+    cx: &mut mecha_core::agent::RunContext,
+    conversation: &mut mecha_core::agent::Conversation,
+    kept: &mecha_core::session::Session,
+    asked: &str,
+    within: std::time::Duration,
+) -> bool {
+    use mecha_core::{message::Block, session::Record};
+    let chat = &kept.meta.id;
+    let found = spans::opening_search(
+        agent,
+        cx,
+        conversation,
+        chat,
+        asked,
+        tokio::time::Instant::now() + within,
+    )
+    .await;
+    cx.recall_on_result = Some(mecha_core::agent::ResultRecall {
+        deadline: Some(within),
+        ..spans::after_calls(chat.clone())
+    });
+    let Some(text) = found else { return false };
+    let index = conversation.messages.len() - 1;
+    if let Err(e) = kept.append(&Record::Extend {
+        index,
+        blocks: vec![Block::text(text.clone())],
+    }) {
+        tracing::warn!("a recall hand-over was not recorded: {e:#}");
+    }
+    if let Err(e) = kept.append(&Record::Taint(conversation.taint)) {
+        tracing::warn!("a recall hand-over's taint was not recorded: {e:#}");
+    }
+    mecha_core::agent::append_user_text(&mut conversation.messages, text);
+    true
+}
+
 /// Board runs need at least one enabled source beside passages. Only work
 /// notes need the encrypted store. A web chat can search passages alone.
 pub(crate) fn configure_sources(index: &spans::Spans, config: &mecha_core::config::Config) -> bool {

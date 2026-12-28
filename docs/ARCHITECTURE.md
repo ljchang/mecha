@@ -15669,6 +15669,12 @@ search the current entries (§Recall).
   block as outside. Keep the task stem in `RECALL_STEMS` so the writer and
   miners cannot turn recall into fresh evidence.
 
+- **Only the driver knows when a fresh trial is over.** Ordinary writes
+  still skip experiment sessions and wait thirty minutes. For a writer
+  child, `experiment::notes_session` checks the canonical lifetime home
+  and its sessions directory, marker, manifest and matching ungraded
+  running row. Only that row's experiment session may skip the wait.
+  A marker copied to an owner's home cannot authorize a read.
 - **Read one snapshot in order.** The first writer kept the ends of a
   long chat and missed every owner decision in the middle. Give each
   24,000-character window its own pass and show the next one what it kept.
@@ -15914,6 +15920,13 @@ use the `tool::spans` index
 is the unit larger than a run that no other store had: a **designed
 comparison over a chosen set**, with the design written before the run.
 
+- **Keep the grade out of work notes.** The driver records the session
+  id on the running row before grading. It keeps the verdict in process
+  until the writer exits. The writer takes the same provider and model
+  with empty stdin. A skipped or incomplete write fails the row. Both
+  recall arms use the web chat door with attempts off. Refresh the index
+  before the opening search since the previous process has already exited.
+  The older `spans` arm has a different rule for outside material.
 - **A manifest with no control is a measurement.** One arm or several,
   none carrying a prediction, nothing for the gate to rule on; `judge`
   returns nothing and says so. Every plain `mecha eval` records one — a
@@ -16375,7 +16388,10 @@ comparison over a chosen set**, with the design written before the run.
   fails its row, asks the principal at neither point, and skips every
   stage due after it — all as ledger lines carrying the render's reason,
   so a resumed driver, which starts with no memory of the failure, reads
-  them as done and the judge holds (found on review, twice). **The home is rendered before position 0's
+  them as done and the judge holds (found on review, twice). A `recall_notes`
+  lifetime does the same after a position whose notes were not written
+  (`notes_lost`): the rest would run without that experience under the arm's
+  name. **The home is rendered before position 0's
   `before_task` call** (`render_home`), or the first verb the principal
   asked for ran against a home with no `config.toml` — no board, no
   server — at the one position the fixtures were meant to be reachable

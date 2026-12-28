@@ -14,6 +14,8 @@ pub enum Args {
         dry_run: bool,
         #[arg(long)]
         limit: Option<usize>,
+        #[arg(long)]
+        json: bool,
     },
     /// List topics, or print all current entries as JSON.
     List {
@@ -68,7 +70,11 @@ async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
     );
     let memory = SessionMemory::open_for_recovery(&memory_home::request(&home)?)?;
     match args {
-        Args::Write { dry_run, limit } => {
+        Args::Write {
+            dry_run,
+            limit,
+            json,
+        } => {
             let provider;
             let model;
             let binding = if dry_run {
@@ -92,7 +98,9 @@ async fn run(global: &GlobalOpts, args: Args) -> Result<()> {
                 super::distill::take_seat("work notes")
             })
             .await?;
-            if dry_run {
+            if json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else if dry_run {
                 println!("dry run, {} eligible sessions", report.selected);
             } else {
                 println!(

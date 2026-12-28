@@ -1,0 +1,9 @@
+# No servers, shell or access to other workspaces.
+[agent]
+max_tokens = 8192
+
+[tools]
+enabled = ["fs_read", "fs_write"]
+
+[features]
+search = false

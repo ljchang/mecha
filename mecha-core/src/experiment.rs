@@ -1153,6 +1153,8 @@ fn with_memory_hash(memory: Option<ArmMemory>, original: String) -> String {
         }
         Some(ArmMemory::Episodes) => fnv64(format!("{original}|memory=episodes").as_bytes()),
         Some(ArmMemory::Transcripts) => fnv64(format!("{original}|memory=transcripts").as_bytes()),
+        Some(ArmMemory::Recall) => fnv64(format!("{original}|memory=recall").as_bytes()),
+        Some(ArmMemory::RecallNotes) => fnv64(format!("{original}|memory=recall_notes").as_bytes()),
         Some(ArmMemory::Spans) => fnv64(format!("{original}|memory=spans").as_bytes()),
         Some(ArmMemory::SpansOwnVoice) => {
             fnv64(format!("{original}|memory=spans_own_voice").as_bytes())
@@ -1217,6 +1219,10 @@ pub enum ArmMemory {
     /// run's own memory: no outside-content envelope and no caution that it
     /// may no longer hold. Taint is counted as in that arm.
     SpansOwnVoice,
+    /// The web door's automatic searches, without past attempts.
+    Recall,
+    /// The same searches with work notes written between tasks.
+    RecallNotes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1744,6 +1750,16 @@ impl Manifest {
 
     fn validate(&self) -> Result<()> {
         for (name, arm) in &self.arms {
+            if arm.memory == Some(ArmMemory::RecallNotes) {
+                anyhow::ensure!(
+                    crate::memory_home::BUILT,
+                    "arm `{name}`: recall_notes needs the memory-prototype feature"
+                );
+                anyhow::ensure!(
+                    self.kind == TrialKind::Lifetime,
+                    "recall_notes needs a lifetime"
+                );
+            }
             if let Some(env) = &arm.environment {
                 anyhow::ensure!(
                     env.dir.is_some() || !env.live_servers.is_empty(),
@@ -2100,6 +2116,8 @@ impl Manifest {
             let env_digest = env.map(|c| c.digest.as_str());
             let features_on = env.map(|c| c.features_on.as_slice());
             let row = |task: &String, seed: Option<u64>, rep: u32, position: Option<u32>| Trial {
+                recall: None,
+                notes_write: None,
                 changed: None,
                 owner_actions: None,
                 fixture_checked: None,
@@ -2564,6 +2582,10 @@ pub(crate) fn fnv64(bytes: &[u8]) -> String {
 /// trial moves; read by `status` and `judge`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Trial {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall: Option<crate::tool::spans::Delivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_write: Option<NotesWrite>,
     /// Number of owner verbs requested after the task; includes approvals and answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_actions: Option<usize>,
@@ -2617,6 +2639,17 @@ pub struct Trial {
     /// source could not say, and on every row written before the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed: Option<Vec<String>>,
+}
+
+/// The child writer alone. Its wall time is already inside the trial's.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotesWrite {
+    pub seconds: f64,
+    pub usage: Option<crate::message::Usage>,
+    /// The session was read through and its notes stored. A lifetime does
+    /// not go on past a write that was not.
+    #[serde(default)]
+    pub completed: bool,
 }
 
 impl Trial {
@@ -2975,6 +3008,7 @@ pub struct ExperimentStore {
 /// an experiment session that leaked into the real store stays hidden where
 /// it would contaminate, and is read where it belongs.
 pub const HOME_MARKER: &str = "EXPERIMENT";
+const HOME_MARKER_TEXT: &[u8] = b"an experiment home; see mecha exp\n";
 
 impl ExperimentStore {
     pub fn root_default() -> Result<PathBuf> {
@@ -3157,10 +3191,7 @@ impl ExperimentStore {
         if fresh || changed || had.is_none() {
             std::fs::write(&record, &want)?;
         }
-        std::fs::write(
-            home.join(HOME_MARKER),
-            b"an experiment home; see mecha exp\n",
-        )?;
+        std::fs::write(home.join(HOME_MARKER), HOME_MARKER_TEXT)?;
         Ok(home)
     }
 
@@ -3593,6 +3624,50 @@ pub fn is_experiment_home(home: &Path) -> bool {
     home.join(HOME_MARKER).is_file()
 }
 
+/// Only the session the driver has just closed, before it files the grade.
+/// The marker alone also works in a copy of a home.
+#[cfg(feature = "memory-prototype")]
+pub(crate) fn notes_session(home: &Path, dir: &Path, reference: &ExperimentRef) -> Result<String> {
+    let home = home.canonicalize()?;
+    let root = home.ancestors().nth(3).context("missing experiment root")?;
+    anyhow::ensure!(
+        root.ends_with("experiments") && dir.canonicalize()? == home.join("sessions"),
+        "expected an experiment home with its own sessions"
+    );
+    let store = ExperimentStore::open(root, &reference.exp_id)?;
+    anyhow::ensure!(
+        home.parent() == Some(store.root().join("homes").as_path())
+            && home.join(HOME_MARKER).symlink_metadata()?.is_file()
+            && std::fs::read(home.join(HOME_MARKER))? == HOME_MARKER_TEXT,
+        "missing trial home marker"
+    );
+    let manifest = store.manifest()?;
+    anyhow::ensure!(
+        manifest.name == reference.exp_id
+            && manifest.arms.get(&reference.arm).and_then(|a| a.memory)
+                == Some(ArmMemory::RecallNotes)
+            && Path::new(&reference.trial_id).file_name() == Some(reference.trial_id.as_ref()),
+        "expected a recall_notes trial"
+    );
+    let row: Trial =
+        serde_json::from_slice(&std::fs::read(store.trial_path(&reference.trial_id))?)?;
+    let lifetime = lifetime_id(&row.arm, row.seed, row.repetition);
+    anyhow::ensure!(
+        row.status == TrialStatus::Running
+            && row.passed.is_none()
+            && row.checks.is_empty()
+            && row.id == reference.trial_id
+            && row.arm == reference.arm
+            && row.task == reference.task
+            && row.repetition == reference.repetition
+            && row.condition_hash == reference.condition_hash
+            && row.lifetime.as_ref() == Some(&lifetime)
+            && home.ends_with(lifetime),
+        "no matching ungraded trial in this lifetime"
+    );
+    row.session_id.context("the trial has not finished its run")
+}
+
 /// [`is_experiment_home`] for the home this process runs in. `false` when
 /// the home cannot be resolved: unknown is never admitted.
 pub fn in_experiment_home() -> bool {
@@ -3691,6 +3766,14 @@ pub fn child_invocation(
         );
     }
     let mut config = real.clone();
+    if matches!(arm.memory, Some(ArmMemory::Recall | ArmMemory::RecallNotes)) {
+        use crate::feature::{set_switch, Feature};
+        let notes = arm.memory == Some(ArmMemory::RecallNotes);
+        set_switch(&mut config, Feature::Recall, true);
+        set_switch(&mut config, Feature::Corrections, false);
+        set_switch(&mut config, Feature::Memory, notes);
+        set_switch(&mut config, Feature::WorkNotes, notes);
+    }
     // The arm's provider, or the operator's default: the model axis.
     if let Some(p) = &arm.provider {
         config.default_provider = p.clone();
@@ -5370,6 +5453,8 @@ rationale = "r"
 
     fn done(arm: &str, task: &str, seed: u64, passed: bool, turns: u32) -> Trial {
         Trial {
+            recall: None,
+            notes_write: None,
             changed: None,
             owner_actions: None,
             fixture_checked: None,
@@ -7381,4 +7466,61 @@ mod grounding_tests {
         let encoded = toml::to_string_pretty(&m).unwrap();
         assert_eq!(Manifest::parse(&encoded).unwrap().fixtures.clock.len(), 5);
     }
+}
+
+#[cfg(all(test, feature = "memory-prototype"))]
+#[test]
+fn notes_trial_refuses_the_owner_even_with_a_marker_and_a_running_row() -> Result<()> {
+    use std::fs;
+    let root = crate::work::tests::HomeGuard::new();
+    let owner = root.dir().join(".mecha");
+    let store = ExperimentStore::open(owner.join("experiments"), "notes")?;
+    let manifest = store.create(
+        r#"
+name = "notes"
+split_seed = 1
+kind = "lifetime"
+[tasks]
+ids = ["start"]
+cases = "unused"
+fixture = "unused"
+[arms.a]
+memory = "recall_notes"
+"#,
+    )?;
+    let mut row = manifest
+        .trials(&manifest.tasks.ids, "local", "fixture")
+        .remove(0);
+    let reference = ExperimentRef {
+        exp_id: manifest.name,
+        trial_id: row.id.clone(),
+        actor: row.id.clone(),
+        arm: row.arm.clone(),
+        task: row.task.clone(),
+        role: None,
+        repetition: row.repetition,
+        condition_hash: row.condition_hash.clone(),
+    };
+    let seed = root.dir().join("empty");
+    fs::create_dir(&seed)?;
+    let home = store.lifetime_home(row.lifetime.as_ref().unwrap(), &seed)?;
+    let sessions = home.join("sessions");
+    fs::create_dir(&sessions)?;
+    fs::create_dir(owner.join("sessions"))?;
+    fs::copy(home.join(HOME_MARKER), owner.join(HOME_MARKER))?;
+    row.status = TrialStatus::Running;
+    row.session_id = Some("fresh".into());
+    store.save_trial(&row)?;
+    let admit = |home: &Path| notes_session(home, &home.join("sessions"), &reference);
+    assert_eq!(admit(&home)?, "fresh");
+    assert!(admit(&owner).is_err());
+    assert!(notes_session(&home, &owner.join("sessions"), &reference).is_err());
+    fs::remove_dir(&sessions)?;
+    std::os::unix::fs::symlink(owner.join("sessions"), &sessions)?;
+    assert!(admit(&home).is_err());
+    fs::remove_file(&sessions)?;
+    fs::create_dir(&sessions)?;
+    fs::write(home.join(HOME_MARKER), "unknown")?;
+    assert!(admit(&home).is_err());
+    Ok(())
 }

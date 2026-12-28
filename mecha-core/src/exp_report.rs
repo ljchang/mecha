@@ -51,12 +51,15 @@ pub struct ArmReport {
     pub graded: usize,
     pub passed: usize,
     pub pass_rate: Option<f64>,
-    /// Done rows that carry run stats, the denominator of `mean_turns` and
-    /// of every total below it (a row whose session could not be read has
-    /// none).
+    /// Done rows that carry run stats. Tokens also include any reported
+    /// writer usage, even when the write failed.
     pub with_stats: usize,
     /// Over `with_stats` rows.
     pub mean_turns: Option<f64>,
+    /// Writer time, including unsuccessful attempts. Already in the wall
+    /// time of completed trials.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes_seconds: Option<f64>,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub tool_calls: u64,
@@ -155,6 +158,13 @@ pub fn build(manifest: &Manifest, trials: &[Trial]) -> Report {
                 TrialStatus::Pending => a.pending += 1,
                 TrialStatus::Running => a.running += 1,
                 TrialStatus::Unknown => a.unknown += 1,
+            }
+            if let Some(write) = &t.notes_write {
+                *a.notes_seconds.get_or_insert(0.0) += write.seconds;
+                if let Some(usage) = &write.usage {
+                    a.input_tokens += usage.input_tokens;
+                    a.output_tokens += usage.output_tokens;
+                }
             }
             if t.status != TrialStatus::Done {
                 continue;
@@ -313,6 +323,29 @@ rationale = "r"
 "#
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn notes_trial_charges_the_writer_once_even_when_it_fails() {
+        let mut t = row("a", "t1", 1, Some(true), 2);
+        t.stats.as_mut().unwrap().usage.input_tokens = 10;
+        t.notes_write = Some(crate::experiment::NotesWrite {
+            seconds: 1.5,
+            usage: Some(crate::message::Usage {
+                input_tokens: 7,
+                output_tokens: 3,
+                ..Default::default()
+            }),
+            completed: false,
+        });
+        let mut failed = t.clone();
+        failed.status = TrialStatus::Failed;
+        let report = build(&manifest("lifetime"), &[t, failed]);
+        let a = &report.arms[0];
+        assert_eq!((a.input_tokens, a.output_tokens), (24, 6));
+        assert_eq!(a.notes_seconds, Some(3.0));
+        assert_eq!(a.mean_wall_secs, Some(10.0));
+        assert_eq!((a.graded, a.failed), (1, 1));
     }
 
     /// Pass rates, pass^k against pass@k, cost sums and the per-task table

@@ -108,6 +108,22 @@ impl Wire {
                     .body(Body::from("scripted invalid request"))
                     .unwrap();
             }
+            None if uri.path() == "/v1/models" => json!({"data":[{"id":"fixture"}]}),
+            None if uri.path() == "/v1/embeddings" => {
+                let data: Vec<_> = value["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|input| {
+                        if input.as_str().unwrap().contains("generic dispatch") {
+                            json!({"embedding":[0.0,1.0]})
+                        } else {
+                            json!({"embedding":[1.0,0.0]})
+                        }
+                    })
+                    .collect();
+                json!({"data": data})
+            }
             None if method == Method::GET && uri.path() == "/props" => json!({"role":"router"}),
             None if method == Method::GET && uri.path() == "/models" => {
                 json!({"data":[{"id":"fixture","status":{"value":"loaded"}}]})
@@ -1540,4 +1556,177 @@ async fn learning_wire_cases(identity_cases: bool) {
             .unwrap()
             .contains("Fixture queue alpha"));
     }
+}
+
+#[tokio::test]
+async fn notes_trial_reads_only_the_finished_session_and_reports_the_delivery() {
+    use mecha_core::experiment::{ExperimentRef, ExperimentStore, TrialStatus, EXPERIMENT_REF_ENV};
+    use mecha_core::session::SESSION_KIND_ENV;
+    let f = Fixture::new("notes-trial").await;
+    f.config(
+        "local",
+        "",
+        &format!(
+            r#"
+[documents]
+embed_url = "{}"
+[features]
+memory = true
+work_notes = true
+recall = true
+"#,
+            f.endpoint
+        ),
+    );
+    let store = ExperimentStore::open(f.root.join("experiments"), "notes").unwrap();
+    let manifest = store
+        .create(
+            r#"
+name = "notes"
+split_seed = 1
+kind = "lifetime"
+[tasks]
+ids = ["first", "second"]
+cases = "unused"
+fixture = "unused"
+[arms.treatment]
+memory = "recall_notes"
+"#,
+        )
+        .unwrap();
+    let mut rows = manifest.trials(&manifest.tasks.ids, "fixture", "fixture");
+    let first = &mut rows[0];
+    let home = store
+        .lifetime_home(first.lifetime.as_ref().unwrap(), &f.root.join("home"))
+        .unwrap();
+    fs::copy(f.root.join("mecha/config.toml"), home.join("config.toml")).unwrap();
+    let mut init = f.command("work-a");
+    init.env("MECHA_HOME", &home)
+        .args(["memory-session", "init"]);
+    success(&f.output(init, "init").await);
+    let reference = ExperimentRef {
+        exp_id: "notes".into(),
+        trial_id: first.id.clone(),
+        actor: first.id.clone(),
+        arm: first.arm.clone(),
+        task: first.task.clone(),
+        role: None,
+        repetition: first.repetition,
+        condition_hash: first.condition_hash.clone(),
+    };
+    let child = |args: &[&str]| {
+        let mut cmd = f.command("work-a");
+        cmd.env("MECHA_HOME", &home)
+            .env(SESSION_KIND_ENV, "experiment")
+            .env(
+                EXPERIMENT_REF_ENV,
+                serde_json::to_string(&reference).unwrap(),
+            )
+            .args(args);
+        cmd
+    };
+    let run = |prompt: &str| child(&["run", "--trial-recall", "--json", "--no-stream", prompt]);
+    f.wire.script([Step::Reply(answer("Recorded."))]);
+    let report = success(
+        &f.output(
+            run("For the spindle rack, I chose amber clips for visibility."),
+            "first",
+        )
+        .await,
+    );
+    assert_eq!(report["recall"]["bytes"], 0);
+    // An empty result is a miss only if the search was answered.
+    assert_eq!(report["recall"]["unanswered"], 0, "{report}");
+    first.status = TrialStatus::Running;
+    first.session_id = Some(report["session"].as_str().unwrap().into());
+    store.save_trial(first).unwrap();
+    f.wire.script([Step::Reply(answer(r#"{"operations":[{"op":"add","name":"Spindle rack","kind":"decided","text":"Choose amber clips for visibility","source":{"message":0,"quote":"I chose amber clips for visibility."}}]}"#))]);
+    let write = || {
+        child(&[
+            "notes",
+            "write",
+            "--json",
+            "--provider",
+            "fixture",
+            "--model",
+            "fixture",
+        ])
+    };
+    let written = success(&f.output(write(), "write").await);
+    assert_eq!(written["completed"], 1, "{written}");
+    assert_eq!(written["entries"], 1, "{written}");
+    assert_eq!(written["usage"]["input_tokens"], 14);
+    assert_eq!(written["usage"]["output_tokens"], 7);
+    first.status = TrialStatus::Done;
+    first.passed = Some(false);
+    store.save_trial(first).unwrap();
+    failure(&f.output(write(), "closed").await, "ungraded trial");
+
+    f.wire.script([Step::Reply(answer("Ready."))]);
+    let result = success(
+        &f.output(run("Which clips for the spindle rack?"), "second")
+            .await,
+    );
+    let delivery = &result["recall"];
+    assert_eq!(delivery["notes"], 1, "{result}");
+    assert_eq!(delivery["unanswered"], 0, "{result}");
+    assert_eq!(delivery["passages"], 0);
+    assert_eq!(delivery["note_ids"].as_array().unwrap().len(), 1);
+    assert!(delivery["bytes"].as_u64().unwrap() > 0);
+    assert_eq!(result["taint"]["private"], true);
+    assert_eq!(result["taint"]["untrusted"], false);
+    let last_chat = || {
+        f.wire
+            .requests()
+            .into_iter()
+            .rfind(|r| r["method"] == "POST" && r["uri"].as_str().unwrap().starts_with("/v1/chat"))
+            .unwrap()["body"]["messages"]
+            .to_string()
+    };
+    let messages = last_chat();
+    assert!(
+        messages.contains("amber clips")
+            && messages.contains(mecha_core::tool::spans::OWN_DELIVERY_STEM.trim())
+    );
+
+    // The opening is unrelated. The file brings back the rack.
+    fs::write(
+        f.root.join("work-a/ask.txt"),
+        "Which clips for the spindle rack?",
+    )
+    .unwrap();
+    f.wire.script([
+        Step::Reply(tool("read", "fs_read", json!({"path":"ask.txt"}))),
+        Step::Reply(answer("Ready.")),
+    ]);
+    let result = success(
+        &f.output(run("Read the generic dispatch."), "after call")
+            .await,
+    );
+    assert_eq!(
+        result["recall"]["note_ids"], delivery["note_ids"],
+        "{result}"
+    );
+    assert!(last_chat().contains(mecha_core::tool::spans::OWN_CUE_STEM.trim()));
+
+    // The plain arm sees only passages, even with a populated store.
+    let config = home.join("config.toml");
+    let plain = fs::read_to_string(&config)
+        .unwrap()
+        .replace("work_notes = true", "work_notes = false")
+        .replace("memory = true", "memory = false");
+    fs::write(config, plain).unwrap();
+    f.wire.script([Step::Reply(answer("Ready."))]);
+    let result = success(
+        &f.output(run("Which clips for the spindle rack?"), "plain")
+            .await,
+    );
+    assert_eq!(result["recall"]["unanswered"], 0, "{result}");
+    assert_eq!(result["recall"]["notes"], 0);
+    assert!(
+        result["recall"]["passages"].as_u64().unwrap() > 0,
+        "{result}"
+    );
+    assert_eq!(result["taint"]["private"], true);
+    assert_eq!(result["taint"]["untrusted"], false);
 }

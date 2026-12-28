@@ -80,6 +80,9 @@ pub struct Args {
     #[arg(long, conflicts_with_all = ["resume", "no_session", "images", "transcripts_deliver", "episodes_deliver"])]
     pub spans_deliver: bool,
 
+    #[arg(long, hide = true, conflicts_with_all = ["resume", "no_session", "images", "spans_deliver", "episodes_deliver", "transcripts_deliver"])]
+    pub trial_recall: bool,
+
     /// Hand over what `--spans-deliver` finds as the run's own memory: no
     /// outside-content envelope around it and no caution that it may no
     /// longer hold. Only the wording changes: what is found arms private
@@ -750,6 +753,34 @@ pub async fn execute(
         convo.taint.private |= forced.private_armed_at_start;
     }
 
+    let trial_index = if args.trial_recall {
+        use mecha_core::feature::{switched_on, Feature};
+        anyhow::ensure!(
+            session.as_ref().and_then(|s| s.meta.kind)
+                == Some(mecha_core::session::SessionKind::Experiment)
+                && mecha_core::experiment::in_experiment_home()
+                && switched_on(&prepared.config, Feature::Recall),
+            "trial recall requires an experiment home and recall"
+        );
+        let index = std::sync::Arc::new(
+            super::recall::open(&session_dir)
+                .context("opening the trial's recall index")?
+                .measured(),
+        );
+        let notes = super::recall::configure_sources(&index, &prepared.config);
+        anyhow::ensure!(
+            notes == switched_on(&prepared.config, Feature::WorkNotes),
+            "the trial's work notes are unavailable"
+        );
+        // A fresh process per task. Finish the refresh before asking or
+        // the last task's notes may arrive only after this one is over.
+        index.refresh().await.context("refreshing trial recall")?;
+        prepared.agent.registry_mut().insert(index.clone());
+        Some(index)
+    } else {
+        None
+    };
+
     // Written on create *and* on resume: a session picked up under different
     // flags is exactly the case this record exists to catch.
     if let Some(s) = &session {
@@ -841,6 +872,19 @@ pub async fn execute(
     if let Some(s) = &session {
         s.append(&Record::Message(user))?;
     }
+    let mut cx = mecha_core::agent::RunContext::clone(prepared.agent.context());
+    if let (Some(_), Some(s)) = (&trial_index, &session) {
+        std::sync::Arc::make_mut(&mut cx.tools).recorded_session = Some(s.meta.id.clone());
+        let asked = convo
+            .messages
+            .last()
+            .map(mecha_core::agent::owner_text)
+            .unwrap_or_default();
+        // Nobody waits on a trial, and a search that ran out of time fails
+        // its row, so only the embeddings client's own timeout applies.
+        let within = std::time::Duration::from_secs(150);
+        super::recall::at_door(&prepared.agent, &mut cx, &mut convo, s, &asked, within).await;
+    }
     // Exactly what the file holds now, for the post-run reconcile: a run
     // that only appended gets its tail appended, one that rewrote history
     // (compaction) gets a rewrite record.
@@ -868,7 +912,6 @@ pub async fn execute(
     // a `--no-session` run with delivery off would read the board for a
     // record nobody keeps. A person may be at the terminal, so there the
     // board gets the interactive deadline.
-    let mut cx = mecha_core::agent::RunContext::clone(prepared.agent.context());
     #[cfg(feature = "memory-prototype")]
     if let Some(text) = concepts_cue {
         cx.cue_on_success.push(mecha_core::agent::SuccessCue {
@@ -1125,12 +1168,15 @@ pub async fn execute(
     let memory_report = ordinary_run.map(|memory| memory.finish());
 
     if args.json {
-        let value = result_json(
+        let mut value = result_json(
             &outcome,
             &prepared.model,
             &prepared.provider_name,
             session.as_ref().map(|s| s.meta.id.as_str()),
         );
+        if let Some(index) = trial_index {
+            value["recall"] = serde_json::to_value(index.delivery())?;
+        }
         #[cfg(feature = "memory-prototype")]
         let value = if let Some(report) = &memory_report {
             let mut value = value;

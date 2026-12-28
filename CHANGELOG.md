@@ -122,6 +122,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mecha exp` can compare web chat recall with and without work notes
+  using `recall` and `recall_notes`. Trial rows show what reached the run
+  and what the writer cost. Writing notes needs `memory-prototype`.
 - **Agent memory can be backed up every night.** `mecha memory-session
   backup-home` copies the store with its key, checks that the copy opens and
   keeps the newest seven; `restore-home` puts one back. Install
