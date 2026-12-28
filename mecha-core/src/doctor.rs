@@ -2814,8 +2814,22 @@ pub const MEMORY_BACKUP_STALE_AFTER: chrono::Duration = chrono::Duration::hours(
 /// one and so could not make the copy it would be asking for.
 fn check_memory_backups(home: &Path, now: DateTime<Utc>) -> Vec<Finding> {
     use crate::memory_home::{self, Store};
-    if !memory_home::BUILT || memory_home::store(home) == Store::Absent {
+    if !memory_home::BUILT {
         return Vec::new();
+    }
+    match memory_home::store(home) {
+        Store::Absent => return Vec::new(),
+        Store::Whole => {}
+        // A backup refuses this store, so it must not be the fix offered.
+        Store::Partial | Store::Unreadable => {
+            return vec![Finding {
+                component: "memory".into(),
+                severity: Severity::Attention,
+                summary: "agent memory is damaged, so it is not being backed up".into(),
+                detail: memory_home::REPAIR.into(),
+                remedy: None,
+            }]
+        }
     }
     let kept = match memory_home::backups(home) {
         Ok(kept) => kept,
@@ -2823,7 +2837,8 @@ fn check_memory_backups(home: &Path, now: DateTime<Utc>) -> Vec<Finding> {
     };
     let summary = match kept.last() {
         None => "agent memory has no backup".to_string(),
-        Some(last) if now - last.at > MEMORY_BACKUP_STALE_AFTER => format!(
+        // Either way: one dated ahead of the clock says nothing of tonight's.
+        Some(last) if (now - last.at).abs() > MEMORY_BACKUP_STALE_AFTER => format!(
             "agent memory was last backed up on {}",
             last.at.format("%Y-%m-%d %H:%MZ")
         ),
@@ -6205,8 +6220,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    /// The sampler refuses a sample it cannot read, so a stopped one is
-    /// silent everywhere but here; a fresh minute says nothing.
     #[cfg(feature = "memory-prototype")]
     #[test]
     fn agent_memory_without_a_fresh_backup_is_reported() {
@@ -6236,8 +6249,18 @@ mod tests {
         assert!(said(NOW).is_empty());
         let late = made + MEMORY_BACKUP_STALE_AFTER + chrono::Duration::minutes(1);
         assert!(said(&late.to_rfc3339())[0].contains("last backed up on"));
+        let ahead = made - MEMORY_BACKUP_STALE_AFTER - chrono::Duration::minutes(1);
+        assert_eq!(said(&ahead.to_rfc3339()).len(), 1, "a clock that was wrong");
+        // With a fresh copy and without one, a damaged store is not offered
+        // the backup that would refuse it.
+        std::fs::remove_file(memory_home::key_file(&home)).unwrap();
+        let found = check_memory_backups(&home, made);
+        assert!(found[0].summary.contains("damaged"), "{found:?}");
+        assert!(found[0].remedy.is_none());
     }
 
+    /// The sampler refuses a sample it cannot read, so a stopped one is
+    /// silent everywhere but here; a fresh minute says nothing.
     #[test]
     fn a_system_sampler_that_stopped_writing_is_reported() {
         let home = home("system-sampler");
