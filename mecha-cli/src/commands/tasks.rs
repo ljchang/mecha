@@ -5395,7 +5395,7 @@ async fn work(
         &prepared.agent,
         &cx,
         &mut convo,
-        None,
+        Some(run_markers.events(task_id, &session.meta.id)),
         Some({
             // Ctrl-C for the terminal, this file for everything else. Both
             // cancel the same token, so a run stopped from the web keeps its

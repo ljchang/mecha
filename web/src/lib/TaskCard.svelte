@@ -2,6 +2,7 @@
   import { threadHref } from './work-brief.js';
   import { apiFetch } from './api.js';
   import { AGENT } from './background.js';
+  import { liveLine } from './autopilot.js';
   import { conclusionOf } from './notifications.js';
   import { chatHref } from './question-resume.js';
   import { closed, needsNotesReview, columnOf, commentAction, planGate, planReveal, planSummary, running, stateOf, COLUMNS, taskTitle, readingOf, waitOf, sentDraftText, SHAPES } from './task-view.js';
@@ -56,8 +57,7 @@
   const state = $derived(stateOf(t, questions, plan));
   const action = $derived(commentAction(t, uncertain && !questions?.length ? null : questions));
   const outcome = $derived(t.run?.question_dismissed ? 'question dismissed' : conclusionOf(t.run?.conclusion).replaceAll('-', ' '));
-  const turn = $derived(t.run?.turn ?? (!t.run?.recorded ? t.run?.turns : null));
-  const tool = $derived(t.run?.current_tool ?? t.run?.tool);
+  const activity = $derived(live && liveLine(t.run?.live));
   let revealed = $state(null);
   let questionId = $state(null);
   const question = $derived(questions?.find((q) => q.id === (questionId ?? preferredQuestion)) ?? questions?.[0]);
@@ -190,7 +190,9 @@
       </span>
       {/if}
       {#if !open}
-        {#if state === 'waiting' && !grouped}
+        {#if activity}
+          <span class="evline">{activity}</span>
+        {:else if state === 'waiting' && !grouped}
           <span class="evline"><bdi>{wait.line}</bdi>{#if wait.when} · {wait.when}{/if}</span>
         {:else if state === 'unknown'}
           <span class="evline broke">This run never recorded how it ended. Open the chat to see how far it got.</span>
@@ -343,7 +345,7 @@
       <section>
         <h3>Activity</h3>
         {#if live}
-          <div class="nowline">Running{#if Number.isInteger(turn)} · turn {turn}{/if}{#if tool} · {tool}{/if}</div>
+          <div class="nowline">{activity || 'Running'}</div>
         {:else if state === 'waiting'}
           <div>{t.run?.conclusion && t.run.conclusion !== 'waiting' ? `Outcome · ${outcome}` : 'The run ended to wait.'}</div>
         {:else if state === 'stalled' || state === 'needs'}

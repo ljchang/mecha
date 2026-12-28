@@ -114,6 +114,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Tasks shows what’s running now.** Activity and the task card show
+  the turn and what mecha is doing, such as **turn 14 · reading a file**.
+  If several tools are running, the line says how many more.
 - Board tasks with recall and work notes enabled receive earlier notes
   for the task even when embeddings are down. Fresh tasks of every shape
   search by name. The first outside read can bring in quarantined notes.
