@@ -329,7 +329,7 @@ what it replaces in the same pull request.
 |---|---|---|
 | A | Notes in shadow (§9 step 1); lessons on related tools pool | Nothing yet |
 | B | Remove the experiment-only code | About 20,000 lines. The owner's plan of 2026-11-14, approved 2026-12-25 |
-| C | Web chats and board tasks search notes, judged attempts and passages together. An attempt handed over is said again once the run has used the same tools. | Removed the task-only opening search and the separate attempts search. The unused episode and concept hand-overs remain. |
+| C | Web chats and board tasks search notes, judged attempts and passages together. An attempt handed over is said again once the run has used the same tools. | Removed the task-only opening search and the separate attempts search. The episode and concept hand-overs remain: the memory experiments use them. |
 | D | Give chat step lists their own binding | The per-turn copy of web chats |
 | E | Lessons move into agent memory and are handed over when relevant | The learned-rules files, the always-on rules block, the nightly replay and its ledgers |
 | F | One reading pass | `reflect` as a pass of its own; `mecha`'s own episodes in the graph, once notes cover them |
