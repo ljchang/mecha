@@ -1458,11 +1458,7 @@ async fn preflight_refuses_a_worker_that_runs_unconfined() {
     let dir = tmpdir("monty-bare");
     let fake = dir.join("sandbox-exec");
     // `-p <profile>` dropped, then the worker exec'd bare.
-    std::fs::write(&fake, "#!/bin/sh\nshift 2\nexec \"$@\"\n").unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    mecha_core::flock::write_script(&fake, "#!/bin/sh\nshift 2\nexec \"$@\"\n").unwrap();
     let interp = Monty::new(
         &w.unwrap(),
         &Confinement::seatbelt_at(&fake),

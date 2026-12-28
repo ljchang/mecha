@@ -14,6 +14,21 @@ still worth knowing about, because the next person will otherwise re-derive it.
 
 ## What shipped, and when
 
+### Locks and scripts that looked busy with nobody using them (2026-12-27)
+
+#1288, and the change that carries this entry. A program being started holds a
+copy of every open file until it runs. `flock.rs` has both fixes.
+
+- **Six locks were released only by closing the file**, so a copy kept them
+  held for a moment: the outbox, learned rules, draft forecasts, a chat's
+  memory lease, a watched check and task reading. Forgetting a chat had the
+  same fault. `flock::Held` unlocks when dropped.
+- **Task reading skipped a busy round in silence.** It now says so.
+- **A script just written could refuse to run** ("Text file busy"), because a
+  copy of the writing descriptor was still open. Code mode's launcher has
+  this window in production and its library starts the script, so there is
+  no place for a retry. `flock::write_script` waits for the copies to go.
+
 ### Work notes: handed to board tasks (2026-12-27)
 
 #1282, with the notes writer's lock (#1284), installed at `e49cc09a7`. A task

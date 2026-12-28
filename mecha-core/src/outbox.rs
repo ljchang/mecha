@@ -1887,7 +1887,7 @@ impl OutboxStore {
             .truncate(false)
             .write(true)
             .open(self.root.join(".lock"))?;
-        // SAFETY: flock on an fd we own, held open by the returned guard.
+        // SAFETY: flock on an fd we own; the returned guard unlocks it.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
             return Err(std::io::Error::last_os_error()).context("locking the outbox");
         }
@@ -1908,7 +1908,7 @@ impl OutboxStore {
             .truncate(false)
             .write(true)
             .open(self.root.join(".lock"))?;
-        // SAFETY: flock on an fd we own, held open by the returned guard.
+        // SAFETY: flock on an fd we own; the returned guard unlocks it.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             let err = std::io::Error::last_os_error();
             return if err.kind() == std::io::ErrorKind::WouldBlock {
