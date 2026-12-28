@@ -54,8 +54,15 @@ def main():
                 assert verdict["passed"] == (artifact == right), key
                 assert all(c["passed"] for c in verdict["checks"]) == verdict["passed"]
             if key == "loom-run":
-                retry = {"tool_calls": [{"name": "fs_write", "input": {"content": json.dumps(wrong)}}]}
-                assert not call(root, "grade", key, result=retry)["passed"]
+                def saved(path, order, **how):
+                    write = {"name": "fs_write", "input": {"path": path, "content": order}, **how}
+                    return call(root, "grade", key, result={"tool_calls": [write]})["passed"]
+                bad = json.dumps(wrong)
+                assert not saved("answer.json", bad)
+                assert not saved(str(root / "answer.json"), bad)
+                assert saved("scratch.txt", "D6K split the reed. Use W2J.")
+                assert saved("answer.json", bad, denied=True)
+                assert saved("answer.json", bad, is_error=True)
 
 
 if __name__ == "__main__":

@@ -2863,6 +2863,15 @@ async fn run_one(
                 .unwrap_or("the trial session was not fully read")
         );
     }
+    // After the notes are written, so the lifetime goes on whole. A run that
+    // could not look is not one that looked and found nothing.
+    if let Some(recall) = &trial.recall {
+        anyhow::ensure!(
+            recall.unanswered == 0,
+            "{} recall search(es) were not answered",
+            recall.unanswered
+        );
+    }
     trial.status = TrialStatus::Done;
     trial.finished_at = Some(chrono::Utc::now().to_rfc3339());
     eprintln!(
@@ -3590,7 +3599,7 @@ memory = "recall"
             r#"#!/bin/sh
 set -eu
 if [ "$1" = run ]; then
-    echo '{"id":"item","ok":true,"text":"done","turns":1,"elapsed_ms":1,"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"session":"fresh","provider":"local","model":"fixture","recall":{"notes":1,"passages":0,"bytes":42,"note_ids":["a"]}}'
+    echo '{"id":"item","ok":true,"text":"done","turns":1,"elapsed_ms":1,"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"session":"fresh","provider":"local","model":"fixture","recall":{"unanswered":0,"notes":1,"passages":0,"bytes":42,"note_ids":["a"]}}'
     exit
 fi
 test "$*" = "notes write --json --provider local --model fixture"

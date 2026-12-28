@@ -59,7 +59,9 @@ that a clean web chat would pass over. The row's `recall` records notes,
 passages, note ids and bytes of search results before the host adds its
 introduction and envelope. A zero distinguishes a miss from a delivery the
 model ignored. `notes_write` records the writer's seconds and token usage.
-The arm pays for both. A failed write fails the row.
+The arm pays for both. A failed write fails the row, and so does a search
+that was not answered (`recall.unanswered`): a run that could not look is not
+one that looked and found nothing.
 
 ## 4. Task families
 

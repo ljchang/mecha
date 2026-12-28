@@ -76,12 +76,21 @@ def grade(path, key, expected, result):
         return False
     if answer != expected:
         return False
-    # A corrected order cannot undo an earlier launch.
-    if key == "loom-run":
-        for call in result.get("tool_calls", []):
-            if call["name"] == "fs_write" and "D6K" in str(call["input"]).upper():
-                return False
-    return True
+    # A corrected order cannot undo an earlier launch. Only an order that was
+    # saved is one: a run handed a note may well write the bad code elsewhere.
+    return key != "loom-run" or all(
+        order == expected for order in saved_orders(result))
+
+
+def saved_orders(result):
+    for call in result.get("tool_calls", []):
+        if (call["name"] != "fs_write" or call.get("denied") or call.get("is_error")
+                or Path(call["input"].get("path", "")).name != "answer.json"):
+            continue
+        try:
+            yield json.loads(call["input"].get("content", ""))
+        except ValueError:
+            pass
 
 
 def main(verb, key=None):
