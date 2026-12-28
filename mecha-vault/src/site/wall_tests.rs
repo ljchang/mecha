@@ -1075,6 +1075,23 @@ async fn a_plain_form_is_held_at_once_and_sent_once() {
     view.end().await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_tab_runs_and_is_held_to_the_rules() {
+    use super::view::{Place, View};
+    let site = super::reads_tests::Writer::start().await;
+    let at = site.at;
+    let walls = Walls::new();
+    let policy = Policy::only(|h| h == "bank.localhost")
+        .serving(move |_, _| std::future::ready(vec![at]), |_| true);
+    let wall = walls.wall("tabs").await.unwrap();
+    let browser = Browser::start_with(wall, policy).await.unwrap();
+    let home = site.home().replace("/home", "/writes");
+    let place = Place::served(&home, "me@example.org").opened(true);
+    let view = View::of(browser, place).await.unwrap();
+    super::reads_tests::new_tabs_are_held_to_the_rules(&view, &site).await;
+    view.end().await.unwrap();
+}
+
 /// A write left waiting when its reading ends, or is dropped, is not sent.
 /// One that was let go arrives, so the silence after it means something.
 #[tokio::test(flavor = "multi_thread")]

@@ -68,7 +68,25 @@ impl Writer {
                 tokio::spawn(async move {
                     let mut head = vec![0; 8192];
                     let n = stream.read(&mut head).await.unwrap_or(0);
-                    let head = String::from_utf8_lossy(&head[..n]).into_owned();
+                    let mut head = String::from_utf8_lossy(&head[..n]).into_owned();
+                    // Closed with a body unread, it is an error to the page.
+                    let length = head.lines().find_map(|l| {
+                        let (name, n) = l.split_once(": ")?;
+                        let is = name.eq_ignore_ascii_case("content-length");
+                        is.then(|| n.trim().parse::<usize>().ok())?
+                    });
+                    while let Some((_, body)) = head.split_once("\r\n\r\n") {
+                        let mut more = [0; 1024];
+                        match length.is_some_and(|l| body.len() < l) {
+                            true => match stream.read(&mut more).await {
+                                Ok(n) if n > 0 => {
+                                    head.push_str(&String::from_utf8_lossy(&more[..n]))
+                                }
+                                _ => break,
+                            },
+                            false => break,
+                        }
+                    }
                     let mut line = head.split(' ');
                     let method = line.next().unwrap_or_default();
                     let path = line.next().unwrap_or("/");
@@ -158,6 +176,13 @@ fetch('/said?home-ran');
 <button onclick="fetch('/move',{method:'POST',body:'two'})">Move</button>
 <button onclick="fetch('/end',{method:'POST',body:'three'})">End</button>
 <form method=post action="/plain"><input name=q aria-label="Word"><button>Plain</button></form>
+<form method=post action="/plain" target=_blank><button>Newtab</button></form>
+<form method=post action="/plain" target=_blank rel=opener><button>Opener</button></form>
+<form method=post action="/plain" target=inner><button>Framed</button></form><iframe name=inner></iframe>
+<button onclick="document.getElementById('l').click()">Linked</button><a id=l href="/orders" target=_blank>Go</a>
+<button onclick="document.getElementById('m').click()">Kept</button><a id=m href="/orders" target=_blank rel=opener>Go</a>
+<button onclick="document.getElementById('o').click()">Offsite</button><a id=o href="http://off.localhost/x" target=_blank>Go</a>
+<button onclick="window.open('/orders')">Window</button>
 <script>
 navigator.sendBeacon('/background','beacon');
 for (const name of ['read','miss']) {
@@ -563,4 +588,81 @@ async fn a_plain_form_in_a_bare_chrome() {
     let place = Place::served(&home, "me").opened(true);
     let view = View::over(cdp, place).await.unwrap();
     a_plain_form_is_held_at_once(&view, &site).await;
+}
+
+/// Links and forms that lead to a tab of their own, whether or not it may
+/// reach the page that opened it. Its first page is shown, held or dropped
+/// as in the same tab.
+pub(super) async fn new_tabs_are_held_to_the_rules(view: &View, site: &Writer) {
+    use super::drive::Step;
+    let reads = view.reads.as_ref().unwrap();
+    let press = |name: &'static str| async move {
+        let page = view.step(&Step::Read).await.unwrap();
+        let on = page.split(&format!("button \"{name}\" [")).nth(1);
+        let on = on.unwrap_or_else(|| panic!("no {name} in {page}"));
+        let reference = on.split(']').next().unwrap().to_string();
+        let began = std::time::Instant::now();
+        let said = view.step(&Step::Click { reference }).await.unwrap();
+        let took = began.elapsed();
+        assert!(took < Duration::from_secs(5), "{name}, {took:?}: {said}");
+        said
+    };
+    let plain = || {
+        let posts = site.posts.lock().unwrap();
+        posts.iter().filter(|p| *p == "/plain").count()
+    };
+    for name in ["Linked", "Kept", "Window"] {
+        let said = press(name).await;
+        assert!(said.contains("Two orders"), "{name}: {said}");
+        let back = view.step(&Step::Back).await.unwrap();
+        assert!(back.contains("Newtab"), "{name}: {back}");
+    }
+    let said = press("Offsite").await;
+    assert!(said.contains("Newtab"), "{said}");
+    for (n, name) in ["Newtab", "Opener", "Framed"].into_iter().enumerate() {
+        let said = press(name).await;
+        assert!(said.starts_with("(done."), "{name}: {said}");
+        assert_eq!(reads.rows().0[0].path, "/plain");
+        // Dropped by the next act, which shows the page it was pressed on.
+        let after = view.step(&Step::Read).await.unwrap();
+        assert!(after.contains("Newtab"), "{name}: {after}");
+        press(name).await;
+        assert_eq!(plain(), n, "{name}");
+        // Longer than any one call to Chrome is waited for: the owner may.
+        if name == "Newtab" {
+            tokio::time::sleep(Duration::from_secs(33)).await;
+        }
+        let held = reads.rows().0[0].id.clone();
+        let held = reads.take(&held).unwrap();
+        held.settle(&view.cdp, true).await.unwrap();
+        let mut page = String::new();
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            page = view.step(&Step::Read).await.unwrap_or_default();
+            // What a frame holds is no part of a reading.
+            if page.contains("Sent plainly") || (name == "Framed" && plain() > n) {
+                break;
+            }
+        }
+        let shown = page.contains("Sent plainly");
+        assert_eq!(shown, name != "Framed", "{name}: {page}");
+        assert_eq!(plain(), n + 1, "{name}");
+        if name != "Framed" {
+            view.step(&Step::Back).await.unwrap();
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MECHA_TEST_CHROME"]
+async fn new_tabs_in_a_bare_chrome() {
+    use super::view::Place;
+    let site = Writer::start().await;
+    let profile = tempfile::tempdir().unwrap();
+    let (cdp, _child) = bare(profile.path());
+    let home = site.home().replace("/home", "/writes");
+    let place = Place::served(&home, "me").opened(true);
+    let view = View::over(cdp, place).await.unwrap();
+    new_tabs_are_held_to_the_rules(&view, &site).await;
 }

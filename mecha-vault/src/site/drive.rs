@@ -62,7 +62,8 @@ impl View {
         self.refused()?;
         let mut driven = self.page().lock().await;
         let reads = self.reads.as_ref().expect("checked above");
-        reads.clear(&self.cdp).await;
+        self.dropped(&reads.clear(&self.cdp).await);
+        self.leave_a_blank().await?;
         let _acting = reads.acting(step);
         tokio::select! {
             done = self.act_and_read(step, &mut driven) => done,
@@ -80,6 +81,7 @@ impl View {
     }
 
     async fn act_and_read(&self, step: &Step, driven: &mut Driven) -> Result<String> {
+        let tabs = self.tabs();
         // Back and an address are the ways off a page that is not the site's.
         match step {
             Step::Back => {}
@@ -119,6 +121,8 @@ impl View {
                 page.choose(reference, option).await
             }
         };
+        self.opening(tabs).await;
+        self.leave_a_blank().await?;
         let page = self.on_top(driven).await?;
         let reading = page.read().await?.render();
         // It may have gone on by itself between the two.

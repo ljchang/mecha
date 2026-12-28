@@ -81,6 +81,9 @@ pub(crate) struct Candidate {
     leaves: bool,
 }
 
+/// A call still to be made, and what it is given.
+pub(super) type Asked = (&'static str, Value);
+
 /// The kinds of request whose response is stopped too: what a page or a
 /// worker is made from, `Other` being a worker's own script.
 const ANSWERED: [&str; 3] = ["Document", "Script", "Other"];
@@ -232,6 +235,13 @@ impl Reads {
         Some(taken)
     }
 
+    /// Whether the next page of the tab of `session` is held.
+    pub(super) fn holds(&self, session: &str) -> bool {
+        let all = locked(&self.writes);
+        let mut leaving = all.held.iter().filter(|c| c.leaves);
+        leaving.any(|c| c.paused.as_ref().is_some_and(|(on, _)| on == session))
+    }
+
     /// Returns once a page's own next page is held.
     pub(super) async fn leaving(&self) {
         while !locked(&self.writes).held.iter().any(|c| c.leaves) {
@@ -239,9 +249,14 @@ impl Reads {
         }
     }
 
-    pub(super) async fn clear(&self, cdp: &Cdp) {
+    /// Drops what is held, and says whose next page that was.
+    pub(super) async fn clear(&self, cdp: &Cdp) -> Vec<String> {
         let pending = std::mem::take(&mut locked(&self.writes).held);
+        let left = pending.iter().filter(|c| c.leaves);
+        let left = left.filter_map(|c| c.paused.as_ref().map(|(session, _)| session.clone()));
+        let left = left.collect();
         futures::future::join_all(pending.into_iter().map(|c| c.settle(cdp, false))).await;
+        left
     }
 
     // Decided in event order, before spawning the task that answers Chrome.
@@ -360,10 +375,17 @@ impl Reads {
     }
 
     /// Puts what was attached to under the rule, while it waits to run.
-    /// Whether it may; an error is one that must not, being out of reach.
-    pub(super) async fn hold(&self, cdp: &Cdp, session: &str, kind: &str) -> Result<bool> {
+    /// None is one that must not, and an error one that is out of reach.
+    /// Otherwise what is still to be asked of it, in this order, before it
+    /// runs.
+    pub(super) async fn hold(
+        &self,
+        cdp: &Cdp,
+        session: &str,
+        kind: &str,
+    ) -> Result<Option<Vec<Asked>>> {
         if kind == "service_worker" {
-            return Ok(false);
+            return Ok(None);
         }
         if kind == "iframe" {
             locked(&self.frames).insert(session.to_string());
@@ -391,17 +413,14 @@ impl Reads {
             Err(e) if kind == "worker" && e.to_string().contains("wasn't found") => {}
             Err(e) => return Err(e),
         }
-        if matches!(kind, "page" | "iframe") {
-            // The second is without effect, and without a word, but for the first.
-            cdp.call(on, "Network.enable", json!({})).await?;
-            cdp.call(
-                on,
-                "Network.setBypassServiceWorker",
-                json!({"bypass": true}),
-            )
-            .await?;
-        }
-        Ok(true)
+        // The second is without effect, and without a word, but for the first.
+        Ok(Some(match kind {
+            "page" | "iframe" => vec![
+                ("Network.enable", json!({})),
+                ("Network.setBypassServiceWorker", json!({"bypass": true})),
+            ],
+            _ => vec![],
+        }))
     }
 
     /// Answers one paused request or response. `may_open` is whether a main
