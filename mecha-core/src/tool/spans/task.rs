@@ -186,15 +186,20 @@ impl TaskRecall {
             + format!("{} more task entries left out.\n", due.len()).len();
         for w in &due {
             let line = w.render(zone);
-            if held == OWN_ENTRIES || body.len() + line.len() + reserve > OWN_BYTES {
+            if held == OWN_ENTRIES {
                 break;
+            }
+            // Counted below; a shorter one after it may still fit.
+            if body.len() + line.len() + reserve > OWN_BYTES {
+                continue;
             }
             body.push_str(&line);
             external |= w.entry.origin != Origin::Clean;
             history.keep(Some(&w.entry), &w.entry.text);
             held += 1;
         }
-        if due.is_empty() {
+        // A count alone tells the run nothing and would still make it private.
+        if held == 0 {
             return None;
         }
         if held < due.len() {
@@ -259,6 +264,49 @@ impl RecallHost for TaskRecall {
 mod tests {
     use super::*;
     use crate::tool::spans::tests::{board_note, task_fixture};
+
+    #[tokio::test]
+    async fn an_entry_too_long_to_hand_over_neither_blocks_the_rest_nor_goes_as_a_count() {
+        for with_short in [false, true] {
+            let home = crate::testdir::TestDir::new("task-too-long");
+            let (session, cx) = task_fixture(&home);
+            let mut long = board_note("s1", "board", false, "Clue that is long ");
+            long.records[0].entry.kind = Kind::Open;
+            long.records[0].entry.text.push_str(&"x".repeat(OWN_BYTES));
+            let mut passes = vec![long];
+            if with_short {
+                let mut short = board_note("s2", "board", false, "Clue that fits");
+                short.records[0].entry.kind = Kind::Done;
+                passes.push(short);
+            }
+            let kept = crate::work_notes::Kept { passes };
+            let index = Spans::shared(
+                dir_in(&home),
+                home.join("sessions"),
+                Embedder::new("http://127.0.0.1:1").unwrap(),
+            );
+            index.set_notes(Some(Arc::new(move || Ok(kept.current()))));
+            let host = TaskRecall::new(index, &session, "board", &cx)
+                .await
+                .unwrap();
+            let mut convo = Conversation::default();
+            let blocks = host
+                .opening(
+                    &cx,
+                    &mut convo,
+                    None,
+                    tokio::time::Instant::now() + RECALL_DEADLINE,
+                )
+                .await;
+            assert_eq!(convo.taint.private, with_short);
+            assert_eq!(blocks.len(), usize::from(with_short));
+            for block in blocks {
+                assert!(block.contains("Clue that fits"), "{block}");
+                assert!(block.ends_with("1 more task entries left out.\n"));
+            }
+        }
+    }
+
     #[tokio::test]
     async fn task_recall_bounds_whole_entries_by_count_and_bytes_in_priority_order() {
         for long in [false, true] {

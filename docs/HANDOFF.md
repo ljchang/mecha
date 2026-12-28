@@ -838,11 +838,10 @@ Open work:
 - **Past attempts are next**, through the same door, then deleting the
   episode and concept hand-overs these replace.
 - **How much the notes help a real task is unmeasured.**
-- **`recall::fetch_notice` has three gaps.** A task that gets its first notes
-  when an answer resumes it is not told that page fetches are refused; the
-  notice ignores `block_sends_after_private`, which refuses web search too;
-  and an entry too long for `OWN_BYTES` hands over a count alone, which still
-  makes the run private.
+- **A task that gets its first notes partway through is not told that page
+  fetches are now refused.** `fetch_notice` covers a start, a resume and an
+  answer. Most task notes wait for the first outside read, so they arrive
+  later; the refusal itself then explains.
 - **Many tests still write a script by hand and run it at once**, which can
   fail with "Text file busy" in a full parallel run; a rerun passes. The ones
   seen failing, and code mode's launcher, use `flock::write_script`. Move

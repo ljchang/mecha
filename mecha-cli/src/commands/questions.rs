@@ -594,6 +594,8 @@ async fn answer_and_resume(
             .transpose()?
             .unwrap_or_default();
         context.push_str(&notes);
+        #[cfg(feature = "memory-prototype")]
+        context.push_str(recall.notice(&prepared));
         if !context.is_empty() {
             context.push('\n');
         }
