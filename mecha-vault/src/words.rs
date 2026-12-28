@@ -147,7 +147,7 @@ pub fn describe_site(site: &Site) -> String {
                 let kind = if *digits {
                     "digits"
                 } else {
-                    "letters and digits"
+                    "letters and digits, at least one a digit"
                 };
                 row("code", format!("{length} {kind}"));
             }

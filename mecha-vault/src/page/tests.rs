@@ -2380,7 +2380,16 @@ async fn a_site_with_no_password_holds_a_write_too() {
         .held("acme", &r.sign(&r.ask_for("w1").await["send"]))
         .await;
     assert_eq!(r.script.was_asked("Fetch.continueRequest").len(), 1);
-    r.service.read_end(&r.turn).await;
+    // One left behind when that was set up is looked for all the same.
+    r.service.with_store(|store, _, _| {
+        let old = Secret::new(CANARY.into()).unwrap();
+        store.add(password("me@acme.example"), old, 1).unwrap();
+    });
+    let body = json!({ "said": CANARY }).to_string();
+    let crate::reading::Read::Over { why } = r.click("second", &body).await else {
+        panic!("a stored password was let by")
+    };
+    assert!(why.contains("stored password"), "{why}");
 }
 
 #[tokio::test(start_paused = true)]
