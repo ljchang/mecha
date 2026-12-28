@@ -41,7 +41,7 @@ use mecha_core::agent::{StopCause, Taint};
 use mecha_core::conclusion::{Conclusion, Ending, Turn};
 use mecha_core::notification::StartedBy;
 use mecha_core::questions::QuestionStore;
-use mecha_core::runmarker::RunMarkers;
+use mecha_core::runmarker::Live;
 use mecha_core::session::{call::BlockedBy, Session};
 use mecha_core::trigger::{RunRecord, RunStatus, TriggerStore};
 use mecha_core::workflow::{
@@ -143,6 +143,8 @@ pub(super) struct RunRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mail_thread: Option<serde_json::Value>,
     pub state: RunState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<Live>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -237,6 +239,7 @@ impl RunRow {
             mail_title: None,
             mail_thread: None,
             state,
+            live: None,
             started_at: None,
             finished_at: None,
             retry_at: None,
@@ -352,7 +355,7 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
         .context("the board returned no task list")?;
     let sessions = Session::default_dir()?;
     let store = WorkflowStore::default_store()?;
-    let live = crate::commands::tasks::markers()?.live_names()?;
+    let (live, unreadable) = crate::commands::tasks::markers()?.live_markers()?;
     let (questions, mut skipped) =
         QuestionStore::at(QuestionStore::default_root()?).items_counting()?;
     // The question store lists newest first. Keep the first per task.
@@ -410,7 +413,8 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
             Turn::default()
         };
         let held = t["waiting_on"] == crate::commands::tasks::AGENT;
-        let stalled = t["stalled"] == true || (held && !live.names.iter().any(|name| name == task));
+        let marker = live.get(task);
+        let stalled = t["stalled"] == true || (held && marker.is_none());
         let mut row = delegated_row(
             t,
             &turn,
@@ -419,6 +423,11 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
             stalled,
             transcript,
         );
+        if row.state == RunState::Running {
+            row.live = marker
+                .filter(|m| m.session.as_deref() == Some(session))
+                .and_then(|m| m.live.clone());
+        }
         // Older parks recorded an interruption or no outcome. A question
         // survives either, but cannot describe a later completed turn.
         let could_have_parked = matches!(
@@ -448,7 +457,7 @@ fn task_rows(board: &serde_json::Value, now: DateTime<Utc>) -> anyhow::Result<Se
     }
     Ok(Section::Rows {
         rows,
-        unreadable: skipped + live.unreadable,
+        unreadable: skipped + unreadable,
         truncated,
     })
 }
@@ -577,19 +586,14 @@ pub(super) fn trigger_rows(
         return Section::rows(Vec::new());
     };
     let cutoff = now - WINDOW;
-    let markers = RunMarkers::new(TriggerStore::locks_dir_at(store.root()));
-    // `live_names` and `peek`, never `running`: `running` clears a dead
-    // marker, and a view writes nothing.
-    let live = match markers.live_names() {
+    let (live, unreadable) = match store.markers().live_markers() {
         Ok(live) => live,
         Err(e) => return Section::error(format!("{e:#}")),
     };
     let mut rows = Vec::new();
-    for name in &live.names {
-        let Some(marker) = markers.peek(name) else {
-            continue;
-        };
-        let mut row = RunRow::new(Kind::Trigger, name.clone(), RunState::Running);
+    for (name, marker) in live {
+        let mut row = RunRow::new(Kind::Trigger, name, RunState::Running);
+        row.live = marker.live;
         row.checking = marker.checking;
         if marker.slot.is_none() {
             row.started_by = StartedBy::Owner;
@@ -626,7 +630,7 @@ pub(super) fn trigger_rows(
     rows.extend(ledger);
     Section::Rows {
         rows,
-        unreadable: skipped + live.unreadable,
+        unreadable: skipped + unreadable,
         truncated,
     }
 }
@@ -1452,6 +1456,11 @@ mod tests {
         store
             .name_session("nightly-build", "20261120T110000-nightly1")
             .unwrap();
+        let path = store.markers().dir().join("nightly-build.running");
+        let mut marker = serde_json::to_value(store.running("nightly-build").unwrap()).unwrap();
+        let live = serde_json::json!({"turn":3,"tool":null,"more":0});
+        marker["live"] = live.clone();
+        std::fs::write(path, marker.to_string()).unwrap();
 
         let section = trigger_rows(Some(&store), None, None, now);
         let got = rows(&section);
@@ -1466,6 +1475,9 @@ mod tests {
             StartedBy::Owner
         );
         assert_eq!(got[0].state, RunState::Running);
+        let wire = serde_json::to_value(&got).unwrap();
+        assert_eq!(wire[0]["live"], live);
+        assert!(wire[1].get("live").is_none());
         assert!(got[0].started_at.is_some());
         assert_eq!(got[0].session.as_deref(), Some("20261120T110000-nightly1"));
         let Section::Rows { unreadable, .. } = section else {
@@ -1987,10 +1999,15 @@ mod tests {
                 None,
             )
             .unwrap();
-        crate::commands::tasks::markers()
-            .unwrap()
-            .mark_running_for("live", None, Some("old"))
-            .unwrap();
+        let markers = crate::commands::tasks::markers().unwrap();
+        markers.mark_running_for("live", None, Some("old")).unwrap();
+        let live = json!({"turn":14,"tool":"fs_read","more":1});
+        let mut marker =
+            json!({"pid":std::process::id(),"started_at":now,"session":"old","live":live});
+        std::fs::write(markers.dir().join("live.running"), marker.to_string()).unwrap();
+        marker["pid"] = json!(0);
+        marker["session"] = json!("bad");
+        std::fs::write(markers.dir().join("stalled.running"), marker.to_string()).unwrap();
         let got = rows(&task_rows(&json!({"items": items}), now).unwrap());
         assert_eq!(got.len(), 9, "{got:?}");
         let by = |id: &str| got.iter().find(|r| r.task.as_deref() == Some(id)).unwrap();
@@ -2004,6 +2021,10 @@ mod tests {
         assert_eq!(by("live").name, "Mail on 2026-12-18");
         assert_eq!(by("live").mail_title.as_deref(), Some("Check the lamps"));
         assert_eq!(by("live").state, RunState::Running);
+        assert_eq!(serde_json::to_value(by("live")).unwrap()["live"], live);
+        for row in got.iter().filter(|r| r.state != RunState::Running) {
+            assert!(serde_json::to_value(row).unwrap().get("live").is_none());
+        }
         assert_eq!(by("live").conclusion, None);
         assert_eq!(by("asked").state, RunState::Waiting);
         assert_eq!(by("asked").question.as_ref(), Some(&q.id));

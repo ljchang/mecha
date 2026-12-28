@@ -13300,6 +13300,7 @@ mod wake_tests {
     fn the_trigger_guard_refuses_whatever_it_cannot_tell_apart() {
         let marker = |session: Option<&str>| mecha_core::runmarker::RunMarker {
             checking: false,
+            live: None,
             pid: std::process::id(),
             started_at: chrono::Utc::now(),
             slot: None,
