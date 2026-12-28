@@ -5808,7 +5808,7 @@ fn begin_turn(
         if let Some((recall, kept)) = recall {
             let chat = kept.meta.id.clone();
             recall.refresh_once_for(&chat);
-            if recall::at_door(&agent, &mut cx, &mut conversation, kept, &asked).await {
+            if recall::at_door(&agent, &mut cx, &mut conversation, kept, &asked, mecha_core::tool::spans::RECALL_DEADLINE).await {
                 before = conversation.messages.clone().into();
             }
             if corrections.is_some() {

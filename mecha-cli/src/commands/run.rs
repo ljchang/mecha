@@ -872,9 +872,6 @@ pub async fn execute(
     if let Some(s) = &session {
         s.append(&Record::Message(user))?;
     }
-    // Exactly what the file holds now, for the post-run reconcile: a run
-    // that only appended gets its tail appended, one that rewrote history
-    // (compaction) gets a rewrite record.
     let mut cx = mecha_core::agent::RunContext::clone(prepared.agent.context());
     if let (Some(_), Some(s)) = (&trial_index, &session) {
         std::sync::Arc::make_mut(&mut cx.tools).recorded_session = Some(s.meta.id.clone());
@@ -883,8 +880,14 @@ pub async fn execute(
             .last()
             .map(mecha_core::agent::owner_text)
             .unwrap_or_default();
-        super::recall::at_door(&prepared.agent, &mut cx, &mut convo, s, &asked).await;
+        // Nobody waits on a trial, and a search that ran out of time fails
+        // its row, so only the embeddings client's own timeout applies.
+        let within = std::time::Duration::from_secs(150);
+        super::recall::at_door(&prepared.agent, &mut cx, &mut convo, s, &asked, within).await;
     }
+    // Exactly what the file holds now, for the post-run reconcile: a run
+    // that only appended gets its tail appended, one that rewrote history
+    // (compaction) gets a rewrite record.
     let recorded = convo.messages.clone();
 
     let quiet = args.quiet || args.json;

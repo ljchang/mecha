@@ -2337,6 +2337,9 @@ fn memory_request(_mecha: &Path, _home: &Path) -> Result<PathBuf> {
 
 /// No grade or workspace enters the writer's invocation.
 #[cfg(feature = "memory-prototype")]
+const NOTES_TRIES: usize = 3;
+
+#[cfg(feature = "memory-prototype")]
 async fn write_notes(
     mecha: &Path,
     home: &Path,
@@ -2840,22 +2843,31 @@ async fn run_one(
     #[cfg(feature = "memory-prototype")]
     if arm.memory == Some(ArmMemory::RecallNotes) {
         let started = std::time::Instant::now();
-        let written = write_notes(
-            mecha,
-            &home,
-            &reference,
-            &passthrough,
-            value["provider"]
-                .as_str()
-                .context("run did not name its provider")?,
-            value["model"]
-                .as_str()
-                .context("run did not name its model")?,
-        )
-        .await;
+        let provider = value["provider"]
+            .as_str()
+            .context("run did not name its provider")?;
+        let model = value["model"]
+            .as_str()
+            .context("run did not name its model")?;
+        // The nightly writer gets three tries at a window, one a night. A
+        // trial has no later night, and losing its notes ends the lifetime.
+        let mut usage: Option<mecha_core::message::Usage> = None;
+        let mut tries = 0;
+        let written = loop {
+            tries += 1;
+            let written =
+                write_notes(mecha, &home, &reference, &passthrough, provider, model).await;
+            if let Ok(report) = &written {
+                usage.get_or_insert_default().add(&report.usage);
+                if report.selected == 1 && report.completed == 0 && tries < NOTES_TRIES {
+                    continue;
+                }
+            }
+            break written;
+        };
         trial.notes_write = Some(mecha_core::experiment::NotesWrite {
             seconds: started.elapsed().as_secs_f64(),
-            usage: written.as_ref().ok().map(|r| r.usage.clone()),
+            usage,
             completed: written
                 .as_ref()
                 .is_ok_and(|r| r.failed == 0 && r.selected == 1 && r.completed == 1),
@@ -3616,6 +3628,11 @@ cd "$MECHA_HOME/../../trials"
 test -f */workspace/checked
 grep -q fresh *.json
 if grep -Eq '"passed"|"checks"' *.json; then exit 2; fi
+echo wrote >> "$MECHA_HOME/wrote"
+if test -f "$MECHA_HOME/mend" && test "$(wc -l < "$MECHA_HOME/wrote")" -ge 3; then
+    echo '{"selected":1,"failed":0,"completed":1,"entries":1,"unreadable":0,"usage":{"input_tokens":20,"output_tokens":4,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}'
+    exit
+fi
 echo '{"selected":1,"failed":1,"completed":0,"entries":0,"unreadable":0,"error":"broken response","usage":{"input_tokens":20,"output_tokens":4,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}'
 "#,
         )?;
@@ -3639,7 +3656,8 @@ echo '{"selected":1,"failed":1,"completed":0,"entries":0,"unreadable":0,"error":
         assert_eq!(row.recall.unwrap().note_ids, ["a"]);
         let write = row.notes_write.unwrap();
         assert!(!write.completed);
-        assert_eq!(write.usage.unwrap().input_tokens, 20);
+        // Three tries, each paid for.
+        assert_eq!(write.usage.unwrap().input_tokens, 60);
 
         // The rest of the lifetime would run without those notes, so it is
         // failed unrun: on this pass, and on one that resumes it.
@@ -3679,6 +3697,30 @@ echo '{"selected":1,"failed":1,"completed":0,"entries":0,"unreadable":0,"error":
             // As a driver stopped between the two would leave it.
             rows[0] = saved[&rows[0].id].clone();
         }
+
+        // A writer that answers at the third try has lost nothing.
+        std::fs::remove_file(home.join("wrote"))?;
+        std::fs::write(home.join("mend"), "")?;
+        let mut row = manifest
+            .trials(&manifest.tasks.ids, "local", "fixture")
+            .into_iter()
+            .find(|t| t.arm == "notes")
+            .unwrap();
+        run_one(
+            &store,
+            &manifest,
+            &child,
+            &worlds["notes"],
+            &manifest.arms["notes"],
+            &cases[0],
+            &home,
+            &mut row,
+        )
+        .await?;
+        assert_eq!(row.status, TrialStatus::Done);
+        let write = row.notes_write.unwrap();
+        assert!(write.completed);
+        assert_eq!(write.usage.unwrap().input_tokens, 60);
         Ok(())
     }
 

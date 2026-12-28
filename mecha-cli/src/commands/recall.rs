@@ -4,13 +4,15 @@ use mecha_core::tool::spans;
 use std::sync::Arc;
 
 /// The owner message is already on disk. Record any extension before
-/// the run, and keep the same search policy for subsequent calls.
+/// the run, and keep the same search policy for subsequent calls. `within`
+/// bounds each search.
 pub(super) async fn at_door(
     agent: &mecha_core::agent::Agent,
     cx: &mut mecha_core::agent::RunContext,
     conversation: &mut mecha_core::agent::Conversation,
     kept: &mecha_core::session::Session,
     asked: &str,
+    within: std::time::Duration,
 ) -> bool {
     use mecha_core::{message::Block, session::Record};
     let chat = &kept.meta.id;
@@ -20,10 +22,13 @@ pub(super) async fn at_door(
         conversation,
         chat,
         asked,
-        tokio::time::Instant::now() + spans::RECALL_DEADLINE,
+        tokio::time::Instant::now() + within,
     )
     .await;
-    cx.recall_on_result = Some(spans::after_calls(chat.clone()));
+    cx.recall_on_result = Some(mecha_core::agent::ResultRecall {
+        deadline: Some(within),
+        ..spans::after_calls(chat.clone())
+    });
     let Some(text) = found else { return false };
     let index = conversation.messages.len() - 1;
     if let Err(e) = kept.append(&Record::Extend {
