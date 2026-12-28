@@ -235,6 +235,9 @@ pub struct Look {
     pub signed_in: bool,
 }
 
+/// How long a step waits for the page of a tab it opened.
+const OPENING: Duration = Duration::from_secs(5);
+
 struct Tab {
     target: String,
     session: String,
@@ -243,6 +246,8 @@ struct Tab {
     opened: bool,
     /// Its rules are in place. It is not shown or driven before.
     ruled: bool,
+    /// The last page it asked for did not come.
+    dropped: bool,
 }
 
 type Tabs = Arc<Mutex<Vec<Tab>>>;
@@ -676,7 +681,15 @@ impl View {
                 .await
                 .map(drop);
         }
-        let popup = {
+        if !self.leave(&session).await? {
+            bail!("there is no page to go back to");
+        }
+        Ok(())
+    }
+
+    /// Closes the tab of `session` if there is one of the site's under it.
+    async fn leave(&self, session: &str) -> Result<bool> {
+        let target = {
             let tabs = held(&self.tabs);
             let under = tabs
                 .iter()
@@ -684,15 +697,72 @@ impl View {
             let top = tabs.iter().find(|t| t.session == session);
             top.filter(|_| under).map(|t| t.target.clone())
         };
-        let Some(target) = popup else {
-            bail!("there is no page to go back to");
+        let Some(target) = target else {
+            return Ok(false);
         };
         self.cdp
             .call(None, "Target.closeTarget", json!({"targetId": target}))
             .await?;
         // Its going is said by an event too; what is under it is on top now.
         held(&self.tabs).retain(|t| t.session != session);
+        Ok(true)
+    }
+
+    /// The pages of these tabs were dropped by us.
+    pub(super) fn dropped(&self, sessions: &[String]) {
+        for tab in held(&self.tabs).iter_mut() {
+            tab.dropped |= sessions.contains(&tab.session);
+        }
+    }
+
+    /// Closes a tab on top whose first page was dropped. It is blank, and
+    /// hides the page it was opened from.
+    pub(super) async fn leave_a_blank(&self) -> Result<()> {
+        let blank = held(&self.tabs)
+            .last()
+            .filter(|t| t.dropped)
+            .map(|t| t.session.clone());
+        if let Some(session) = blank {
+            if matches!(&*self.address(&session).await?, "" | "about:blank") {
+                self.leave(&session).await?;
+            }
+        }
         Ok(())
+    }
+
+    /// Waits, for a while, for a tab that was just opened: until its page is
+    /// there, or was dropped. `before` is how many there were.
+    pub(super) async fn opening(&self, before: usize) {
+        let there = async {
+            loop {
+                let newest = {
+                    let tabs = held(&self.tabs);
+                    match tabs.last().filter(|_| tabs.len() > before) {
+                        None => return,
+                        Some(tab) if tab.dropped => return,
+                        Some(tab) => tab.ruled.then(|| tab.session.clone()),
+                    }
+                };
+                if let Some(session) = newest {
+                    let address = self.address(&session).await.unwrap_or_default();
+                    let state = json!({"expression": "document.readyState"});
+                    if self.may_open(&address)
+                        && self
+                            .ask(&session, "Runtime.evaluate", state)
+                            .await
+                            .is_ok_and(|s| s["result"]["value"] == "complete")
+                    {
+                        return;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let _ = tokio::time::timeout(OPENING, there).await;
+    }
+
+    pub(super) fn tabs(&self) -> usize {
+        held(&self.tabs).len()
     }
 
     async fn point(&self, session: &str, x: f64, y: f64) -> Result<(f64, f64)> {
@@ -783,22 +853,43 @@ async fn watch(
                             hold(&cdp, &session, &target, &tabs, reads).await
                         }
                         (false, Some(reads)) => reads.hold(&cdp, &session, &kind).await,
-                        (false, None) => Ok(true),
+                        (false, None) => Ok(Some(vec![])),
                     };
-                    let next = match ready {
+                    let ready = match ready {
                         // Left waiting, which is not running.
-                        Ok(false) => return,
-                        Ok(true) => {
-                            cdp.call(Some(&session), "Runtime.runIfWaitingForDebugger", json!({}))
-                                .await
+                        Ok(None) => return,
+                        // It answers no more while its page is held, which
+                        // is for as long as the owner takes. So a tab that is
+                        // still there is asked again, and once more after.
+                        // Each call may be made twice.
+                        Ok(Some(rest)) => {
+                            let mut again = true;
+                            loop {
+                                let done = run(&cdp, &session, &rest).await;
+                                let there = held(&tabs).iter().any(|t| t.session == session);
+                                if done.is_ok() || !there || !again {
+                                    break done;
+                                }
+                                again = reads.as_ref().is_some_and(|r| r.holds(&session));
+                                tokio::time::sleep(Duration::from_millis(250)).await;
+                            }
+                        }
+                        Err(e) => Err(e),
+                    };
+                    match ready {
+                        Ok(()) => {
+                            if let Some(tab) = held(&tabs).iter_mut().find(|t| t.session == session)
+                            {
+                                tab.ruled = true;
+                            }
                         }
                         Err(_) => {
                             held(&tabs).retain(|t| t.session != session);
-                            cdp.call(None, "Target.closeTarget", json!({"targetId": target}))
-                                .await
+                            let _ = cdp
+                                .call(None, "Target.closeTarget", json!({"targetId": target}))
+                                .await;
                         }
-                    };
-                    let _ = next;
+                    }
                 });
             }
             "Target.detachedFromTarget" => {
@@ -847,6 +938,16 @@ async fn watch(
                     let _ = cdp.call(Some(&session), method, params).await;
                 });
             }
+            // Whether a tab's page came. What a page fetches is not one.
+            "Network.requestWillBeSent" | "Network.loadingFailed"
+                if event.params["type"] == "Document" =>
+            {
+                let session = event.session.as_deref();
+                let mut tabs = held(&tabs);
+                if let Some(tab) = tabs.iter_mut().find(|t| Some(&*t.session) == session) {
+                    tab.dropped = event.method == "Network.loadingFailed";
+                }
+            }
             _ => {
                 // Nobody is there to press a page's box, and the first can come
                 // before the page is ever read.
@@ -863,14 +964,32 @@ async fn watch(
     }
 }
 
-/// Puts a tab under the rules, before it runs.
+/// Makes the calls that are left and then lets it run. A tab opened by another
+/// page answers some of them only once it runs, so they are sent in order and
+/// waited for together: Chrome takes them in that order, so each is in place
+/// before the page is. What may leave is held before any of this.
+async fn run(cdp: &Cdp, session: &str, rest: &[super::reads::Asked]) -> Result<()> {
+    let on = Some(session);
+    let mut calls = futures::stream::FuturesOrdered::new();
+    for (method, params) in rest {
+        calls.push_back(cdp.call(on, method, params.clone()));
+    }
+    let last = cdp.call(on, "Runtime.runIfWaitingForDebugger", json!({}));
+    calls.push_back(last);
+    let mut answers: Vec<Result<Value>> = futures::StreamExt::collect(calls).await;
+    // One that ended meanwhile does not say that it ran.
+    answers.pop();
+    answers.into_iter().try_for_each(|a| a.map(drop))
+}
+
+/// Puts a tab under the rules, before it runs. Gives what is left to ask.
 async fn hold(
     cdp: &Cdp,
     session: &str,
     target: &str,
     tabs: &Tabs,
     reads: Option<&Reads>,
-) -> Result<bool> {
+) -> Result<Option<Vec<super::reads::Asked>>> {
     {
         let mut tabs = held(tabs);
         if tabs.len() >= TABS {
@@ -883,28 +1002,25 @@ async fn hold(
             size: None,
             opened: false,
             ruled: false,
+            dropped: false,
         });
     }
     let on = Some(session);
-    match reads {
-        Some(reads) => drop(reads.hold(cdp, session, "page").await?),
+    let mut rest = match reads {
+        Some(reads) => reads.hold(cdp, session, "page").await?.unwrap_or_default(),
         None => {
             let documents = json!({"patterns": [{"urlPattern": "*", "resourceType": "Document"}]});
             cdp.call(on, "Fetch.enable", documents).await?;
+            vec![]
         }
-    }
-    cdp.call(on, "Page.enable", json!({})).await?;
+    };
+    rest.push(("Page.enable", json!({})));
     // A chooser that is intercepted never opens, and nothing answers it.
-    cdp.call(
-        on,
+    rest.push((
         "Page.setInterceptFileChooserDialog",
         json!({"enabled": true}),
-    )
-    .await?;
-    if let Some(tab) = held(tabs).iter_mut().find(|t| t.session == session) {
-        tab.ruled = true;
-    }
-    Ok(true)
+    ));
+    Ok(Some(rest))
 }
 
 #[cfg(test)]

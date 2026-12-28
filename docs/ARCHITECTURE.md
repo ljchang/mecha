@@ -5020,7 +5020,11 @@ not break. The live view, a sign-in, a reading and the look for a new site open 
   status on a write that was never let go is not read as its answer. An
   ordinary form's request is its page's own navigation, and Chrome does not
   describe that page while it is held: the step ends there and says so. It
-  once waited 50 s and told the driver a press that worked had failed.
+  once waited 50 s and told the driver a press that worked had failed. A tab
+  a page opens answers `Network.enable` only once it runs, so what is left
+  after the request rule is sent in order with the run and waited for
+  together. Before that no ordinary link to a new tab opened. One whose first
+  page was dropped is closed, and it is not closed while that page is held.
   One signature binds the site digest, reading, question, pause, method,
   full address, content type, body digest and act. The two permissions
   alone take the web origin. Setup keeps stored kinds by default and
