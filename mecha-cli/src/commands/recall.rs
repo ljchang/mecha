@@ -67,17 +67,20 @@ use mecha_core::{
 /// What a run is told when it starts with notes: they make it private, and a
 /// page fetch both reads outside content and sends an address the model
 /// chose, so the interlock refuses it. `block_sends_after_private` refuses
-/// every send, web search included. Said only when a block was handed over
-/// and the policy refuses or asks. An unattended run otherwise plans around a
-/// tool it finds refused half way.
+/// every send, web search included, and does so under any policy. Said only
+/// when a block was handed over and something is refused or asked about. An
+/// unattended run otherwise plans around a tool it finds refused half way.
 #[cfg(feature = "memory-prototype")]
 fn fetch_notice(handed: bool, security: &mecha_core::config::SecurityConfig) -> &'static str {
-    if !handed || security.trifecta == mecha_core::config::TrifectaPolicy::Allow {
+    use mecha_core::config::TrifectaPolicy;
+    if !handed {
         ""
     } else if security.block_sends_after_private {
-        "\nNotes from earlier sessions come with this task, so this run cannot fetch a web page or search the web. Plan around that.\n"
-    } else {
+        "\nNotes from earlier sessions come with this task, so this run cannot fetch a web page, search the web or send anything itself. Plan around that.\n"
+    } else if security.trifecta != TrifectaPolicy::Allow {
         "\nNotes from earlier sessions come with this task, so this run cannot fetch a web page by its address. Web search still works. Plan around that.\n"
+    } else {
+        ""
     }
 }
 
@@ -163,26 +166,32 @@ mod tests {
 
     #[test]
     fn a_run_is_told_what_its_notes_cost_it_and_nothing_more() {
-        for block_sends_after_private in [false, true] {
-            let with = |trifecta| SecurityConfig {
+        let every = [
+            TrifectaPolicy::Block,
+            TrifectaPolicy::Ask,
+            TrifectaPolicy::Allow,
+        ];
+        for (trifecta, block_sends_after_private) in
+            every.into_iter().flat_map(|p| [(p, false), (p, true)])
+        {
+            let security = SecurityConfig {
                 trifecta,
                 block_sends_after_private,
                 ..Default::default()
             };
-            for policy in [TrifectaPolicy::Block, TrifectaPolicy::Ask] {
-                let said = fetch_notice(true, &with(policy));
-                assert!(said.contains("cannot fetch a web page"));
-                assert_eq!(
-                    said.contains("Web search still works"),
-                    !block_sends_after_private
-                );
-                assert_eq!(
-                    said.contains("or search the web"),
-                    block_sends_after_private
-                );
-                assert_eq!(fetch_notice(false, &with(policy)), "");
-            }
-            assert_eq!(fetch_notice(true, &with(TrifectaPolicy::Allow)), "");
+            assert_eq!(fetch_notice(false, &security), "");
+            let said = fetch_notice(true, &security);
+            // The leak guard is its own opt-in: `allow` does not lift it.
+            let refused = block_sends_after_private || trifecta != TrifectaPolicy::Allow;
+            assert_eq!(said.contains("cannot fetch a web page"), refused);
+            assert_eq!(
+                said.contains("Web search still works"),
+                refused && !block_sends_after_private
+            );
+            assert_eq!(
+                said.contains("search the web or send"),
+                block_sends_after_private
+            );
         }
     }
 }
