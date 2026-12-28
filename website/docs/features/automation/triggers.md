@@ -10,6 +10,26 @@ description: Prompts that run unattended on a cron schedule, and the five decisi
 briefing, the overnight inbox triage that stages replies, the calendar prep
 before a meeting.
 
+## Choose a project
+
+In **Tasks → Schedules**, open or create a schedule. Under **Project**,
+choose a project or **No project**, then save. Only you can set this
+label. To label a schedule proposed in chat, accept it first.
+
+On the command line, use `mecha-graph --json projects list` to find the
+`node_id` of an active project. Pass it to `mecha trigger add` with
+`--project ID`. For an existing schedule, use `mecha trigger edit` to
+set or remove the `project` line.
+
+The schedule and its runs in **Activity** show the current project name.
+Renaming the project updates past runs too. If you archive it or mecha
+cannot read the graph, the label disappears and the schedule keeps
+running. The label leaves the prompt, access and run times unchanged.
+
+**Before you downgrade**, clear the project on each schedule that has
+one. Older versions refuse a trigger file with a `project` field and
+will skip that schedule. Schedules without a project omit the field.
+
 ## Only when something changes
 
 ### Ask in chat

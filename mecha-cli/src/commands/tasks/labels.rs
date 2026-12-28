@@ -53,9 +53,8 @@ pub(super) fn report() -> Result<String> {
 
 /// Checklists are only ever offered: filed on one, a task loses its Start.
 fn projects(lists: bool) -> Result<Vec<Project>> {
-    let mut projects: Vec<Project> =
-        serde_json::from_value(graph_json(&["--json", "projects", "list"])?)?;
-    projects.retain(|p| p.status == "active" && (p.layout == "checklist") == lists);
+    let mut projects = active_projects()?;
+    projects.retain(|p| (p.layout == "checklist") == lists);
     // Activity and pins reorder the listing without changing the question.
     projects.sort_by(|a, b| a.node_id.cmp(&b.node_id));
     anyhow::ensure!(

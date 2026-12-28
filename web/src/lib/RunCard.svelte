@@ -10,6 +10,7 @@
 
   let { row, now, controls, status, navigate, targeted, browses = [], browseEnded,
     task, group, child, open, toggle, result: c, hold, held } = $props();
+  const project = $derived(row.kind === 'trigger' ? row.project : task?.project);
   const badge = $derived(runBadge(row));
   // Show the stronger warning if the two reads disagree.
   const taint = $derived(row.taint?.untrusted || c?.taint?.untrusted ? 'outside' : taintBadge(row) ?? (c && taintBadge(c)));
@@ -27,7 +28,7 @@
       {#if group?.worst && group.worst !== row}<span class="broke">{' · '}earlier {runBadge(group.worst).word}</span>{/if}
     </span>
     <span class="when">{live ? 'now' : at ? new Date(at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : ''}</span>
-    <span class="line {badge.cls}">{resultLine(row)}{#if row.started_by === 'manager'} · {starterLabel(row.started_by)}{/if}{#if task?.project}{' · '}<bdi>{task.project}</bdi>{/if}</span>
+    <span class="line {badge.cls}">{resultLine(row)}{#if row.started_by === 'manager'} · {starterLabel(row.started_by)}{/if}{#if project}{' · '}<bdi>{project}</bdi>{/if}</span>
     {#if unread || taint || group?.rows.some(r => r.result?.unread)}
       <span class="flags">
         {#if unread}Unread{:else if group?.rows.some(r => r.result?.unread)}Earlier unread{/if}

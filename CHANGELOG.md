@@ -159,6 +159,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   receive matching notes before passages. A chat receives quarantined
   notes automatically only after it has read outside content. The
   `work_notes` row in `mecha features` reports deliveries and holds.
+- **Give a schedule a project** in Tasks → Schedules or with
+  `mecha trigger add --project ID`. Its runs show the current project
+  name in Activity. Clear the label before a downgrade. Older versions
+  skip schedules with a `project` field.
 - **Tasks can be grouped by project.** Create or adopt a project, pin
   it, turn it into a checklist, or archive it with its tasks. Drag tasks
   between sections or choose a project in Edit. New task also takes a

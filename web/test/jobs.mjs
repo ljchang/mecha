@@ -1,5 +1,5 @@
 // Behaviour checks for Tasks → Jobs' helpers (src/lib/jobs.js).
-import { presetOf, cronOf, scheduleWords, slugFrom, validName, nextWords, atIn, proposedWords, proposedChip, OUTSIDE_WORDS, STARTERS, KINDS } from '../src/lib/jobs.js';
+import { jobRequest, presetOf, cronOf, scheduleWords, slugFrom, validName, nextWords, atIn, proposedWords, proposedChip, OUTSIDE_WORDS, STARTERS, KINDS } from '../src/lib/jobs.js';
 
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -90,6 +90,16 @@ registerHooks({
   },
 });
 const { default: JobForm } = await import('../src/lib/JobForm.svelte');
+const project = { node_id: 'p1', status: 'active', name: 'Kites' };
+const job = { name: 'brief', project_id: 'p1' };
+const edit = (job, projects) => render(JobForm, { props: { job, projects } }).body;
+const changed = jobRequest(job, { prompt: 'Count', project: 'p1' });
+t('editing the prompt keeps the saved project', edit(job, [project]).includes('Kites') &&
+  changed.prompt === 'Count' && !('project' in changed));
+t('assigning and clearing a project send the id or an empty string',
+  jobRequest(null, { project: 'p1' }).project === 'p1' && jobRequest(job, { project: '' }).project === '');
+t('an archived project is not shown by name', edit(job, [{ ...project, status: 'archived' }]).includes('Project unavailable'));
+t('a draft from chat cannot set a project', render(JobForm, { props: { draft: job, projects: [project] } }).body.includes('No project'));
 const checkbox = job => render(JobForm, { props: { job } }).body.match(/<input[^>]+>\s*<span[^>]*>Add what is waiting on me/)?.[0];
 t('a new schedule offers the list with the tick off', !!checkbox(null) && !checkbox(null).includes('checked'));
 t('editing keeps the saved tick', checkbox({ name: 'baskets', list_asks: true })?.includes('checked'));

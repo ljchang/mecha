@@ -7,6 +7,13 @@
 // form offers the four shapes people mean and keeps the cron line for
 // everything else, so no schedule a file can hold is ever unrepresentable.
 
+// Unchanged projects stay on disk even when the graph cannot be read.
+export function jobRequest(job, fields) {
+  const request = { ...fields, create: !job, version: job?.version };
+  if (fields.project === (job?.project_id ?? '')) delete request.project;
+  return request;
+}
+
 /** Day-of-week numbers as cron reads them, Sunday first. */
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 

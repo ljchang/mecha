@@ -181,6 +181,10 @@ pub struct AddArgs {
     #[arg(long)]
     pub description: Option<String>,
 
+    /// File this schedule under an active project by node id.
+    #[arg(long, value_name = "ID")]
+    pub project: Option<String>,
+
     /// IANA name. Defaults to `[agent] timezone`, and is written into the file
     /// either way so the schedule can never change meaning under it.
     #[arg(long)]
@@ -339,6 +343,11 @@ fn list() -> Result<()> {
     let tz = config_tz();
     let latest = store.last_scheduled()?;
     let last_runs = last_run_per_trigger(&store)?;
+    let projects = if triggers.iter().any(|t| t.project.is_some()) {
+        super::tasks::active_projects().ok()
+    } else {
+        None
+    };
 
     for t in &triggers {
         let state = if t.enabled { "" } else { "  (disabled)" };
@@ -382,6 +391,18 @@ fn list() -> Result<()> {
                 println!("{:22}{line}", "");
             }
         }
+        if let Some(id) = &t.project {
+            let name = match &projects {
+                Some(list) => list
+                    .iter()
+                    .find(|p| &p.node_id == id)
+                    .map(|p| mecha_core::title::clean_label(&p.name)),
+                None => Some("could not be read".into()),
+            };
+            if let Some(name) = name {
+                println!("{:22}project {name}", "");
+            }
+        }
         if let Some(d) = &t.description {
             println!("{:22}{d}", "");
         }
@@ -412,6 +433,9 @@ fn show(name: &str, last: bool) -> Result<()> {
     );
     if let Some(d) = &t.description {
         println!("  {d}");
+    }
+    if let Some(id) = &t.project {
+        println!("  project id  {}", mecha_core::title::clean_label(id));
     }
     println!("  schedule    {} [{}]", t.schedule.source(), tz);
     if let Some(pause) = store.paused() {
@@ -710,6 +734,29 @@ fn browser_on() -> Result<bool> {
     ))
 }
 
+/// Check only owner input. A missing project never stops an existing schedule.
+fn check_project(id: Option<&str>) -> Result<()> {
+    if let Some(id) = id {
+        let projects = super::tasks::active_projects().context("Could not read projects.")?;
+        anyhow::ensure!(
+            !id.trim().is_empty() && projects.iter().any(|p| p.node_id == id),
+            "Choose an active project by its id."
+        );
+    }
+    Ok(())
+}
+
+/// An id already in the file stays, even archived or with the graph down.
+/// Otherwise neither would let the owner edit the rest. A file that does
+/// not load has no saved id to keep.
+pub(super) fn check_new_project(store: &TriggerStore, edited: &Trigger) -> Result<()> {
+    let saved = store.get(&edited.name).ok().and_then(|t| t.project);
+    if edited.project == saved {
+        return Ok(());
+    }
+    check_project(edited.project.as_deref())
+}
+
 pub(super) fn save_trigger(store: &TriggerStore, t: &Trigger) -> Result<()> {
     store.save(t, browser_on()?)
 }
@@ -751,6 +798,7 @@ async fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
         t.check = Some(check);
     }
     t.description = a.description;
+    t.project = a.project;
     t.skills = a.skills.clone();
     // Resolve the zone *now* and write it down. Leaving it implicit would mean
     // a later edit to `[agent] timezone` silently moves every trigger, and "the
@@ -813,6 +861,7 @@ async fn add(global: &GlobalOpts, a: AddArgs) -> Result<()> {
     if t.check.is_some() {
         validate_schedule_check(&t, claim.as_ref(), false).await?;
     }
+    check_project(t.project.as_deref())?;
     {
         let _lock = store.lock()?;
         anyhow::ensure!(
@@ -889,6 +938,7 @@ fn edit(name: &str) -> Result<()> {
     // does not fire, and the daemon would only say so at 03:00.
     let mut parsed: Trigger = toml::from_str(&edited).context("the edited file does not parse")?;
     parsed.name = name.to_string();
+    check_new_project(&store, &parsed)?;
     save_trigger(&store, &parsed)?;
     println!("saved {}", path.display());
     Ok(())
@@ -2597,6 +2647,61 @@ mod tests {
         assert_eq!(run_options(&GlobalOpts::default(), &t).tools, ["code"]);
         t.check.as_mut().unwrap().address = None;
         assert!(run_options(&GlobalOpts::default(), &t).tools.is_empty());
+    }
+
+    #[tokio::test]
+    async fn trigger_add_checks_the_project_and_leaves_the_opening_unchanged() -> Result<()> {
+        use crate::testenv::{GraphBin, HomeGuard};
+        use clap::Parser;
+        let home = HomeGuard::new("trigger-project");
+        let _graph = GraphBin::new(
+            &home,
+            r#"echo '[{"node_id":"p1","name":"Basket","status":"active","layout":"list"}]'"#,
+        );
+        for id in ["Basket", "p1"] {
+            let cli = crate::Cli::try_parse_from([
+                "mecha",
+                "trigger",
+                "add",
+                "basket",
+                "--schedule",
+                "@daily",
+                "--prompt",
+                "Count",
+                "--project",
+                id,
+            ])?;
+            let crate::Command::Trigger(args) = cli.command else {
+                panic!()
+            };
+            let result = execute(&cli.global, args).await;
+            if id == "Basket" {
+                assert!(result.unwrap_err().to_string().contains("project"));
+            } else {
+                result?;
+            }
+        }
+        let t = open()?.get("basket")?;
+        assert_eq!(t.project.as_deref(), Some("p1"));
+        // Edited by hand once the graph is gone: only a new id needs it.
+        std::fs::remove_file(home.dir.join("graph"))?;
+        let mut edited = t.clone();
+        edited.prompt = "Count twice".into();
+        check_new_project(&open()?, &edited)?;
+        edited.project = Some("p2".into());
+        assert!(check_new_project(&open()?, &edited).is_err());
+        edited.project = None;
+        check_new_project(&open()?, &edited)?;
+        let plain = Trigger::new("basket", "@daily".parse()?, "Count");
+        let opening = |t: &Trigger| {
+            let message = first_turn(&t.prompt, None);
+            (
+                serde_json::to_vec(&message).unwrap(),
+                first_taint(t, &message),
+            )
+        };
+        assert_eq!(opening(&t), opening(&plain));
+        Ok(())
     }
 
     #[test]
