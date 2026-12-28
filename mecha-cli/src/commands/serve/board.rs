@@ -160,6 +160,10 @@ fn attach_runs(board: &mut serde_json::Value, dir: &std::path::Path) {
         return;
     };
     // Only the marker can tell whether a run the board still names is alive.
+    // `tasks work` restores `waiting_on` on every exit it controls, and a
+    // SIGKILL is not one, so a killed run names the agent on the board
+    // forever. This read clears nothing: a dead marker stays on disk until
+    // `RunMarkers::running` is next asked about that task.
     let alive = crate::commands::tasks::markers()
         .and_then(|m| m.live_markers())
         .map(|(markers, _)| markers)

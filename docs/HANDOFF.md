@@ -46,26 +46,36 @@ start after 03:15 UTC; not checked since). Open work:
 `WORK-MANAGER-DESIGN.md` §13, the one build order for it and
 `AUTOPILOT-DESIGN.md`, are merged and installed, the last of them (#1275,
 #1277) in `9278ca410` on 2026-12-27, built with `memory-prototype`, with
-mecha-graph at schema 37. One part of step 9 is missing: a schedule
-cannot belong to a project. HISTORY has the entry. Everything below is in
-that build unless it says otherwise (*Environment as left* has what is on
-the machine). Since #1267 the
+mecha-graph at schema 37. The gaps left after it (#1294, #1295, #1296,
+#1298, #1299) are merged and live since the install of `b3cfbecc5` on
+2026-12-28. HISTORY has both entries. Everything below is in that build
+unless it says otherwise. Since #1267 the
 Autopilot and Review pages are views of one Tasks page (List, Activity,
 Schedules); where this file says Autopilot or the Jobs tab, read Tasks.
 Open work:
-- **The newest parts have met no real use.** Not seen as of 2026-12-27: a
-  scheduled briefing with the weekly summary in it (the first is due at
-  07:00 New York time on 2026-12-28), a label on a real task (the board has
+- **The newest parts have met no real use.** Not seen as of 2026-12-28: a
+  scheduled briefing with the weekly summary in it (the first, at 07:00 New
+  York time that day, could not read the board; #1294 fixed that), a label on a real task (the board has
   no active project), and a start mecha made by itself (all three kinds are
   off in `tasks auto`). The Someday move did run, on six real tasks.
 - **The "now" mark and the working status set from the web have not been
   read back on a real task.** They were tried on a scratch graph. Notes have
   been: #1266 came from a real task whose notes did not reach its run.
-- **Smaller gaps, to be ordered by what real use shows:** offers for the
-  shapes that have none; a mail job that ends in a report or a decision has
-  no completion record; a run card does not show the live turn and tool; a
-  run's question shows no harness-sourced pick or evidence
+- **A run's question shows no harness-sourced pick or evidence**
   (`AUTOPILOT-DESIGN.md` §5.1).
+- **Tried only with made-up data:** offers for a decision and a wait, and
+  mail jobs that end in a report or a decision. One run of each on the
+  served model (2026-12-28) shows the path works and is not a rate. The
+  first real ones are worth reading.
+- **Mail job endings** (#1299, `work_brief/completion.rs`): after **No
+  report was saved** the thread's Start answers "Refresh the thread", so
+  only the board's Start can run it again; a report saved but not yet bound
+  reads as Failed; a report job started with `-w` is refused with a sentence
+  meant for the model.
+- **Live line** (#1296, `runmarker::Activity`): with the phase gate on, a
+  denied call is counted off twice, so the card can say thinking while
+  another tool still runs, until the next turn.
+- **The terminal's schedule list shows no project** (`tui/triggers.rs`).
 - **Later, by ruling:** the dashboard (W28), discovery and the holding reply.
 - **Automatic starts** (#1273, `tasks/auto.rs`): a failed attempt sets the
   lane to Yours, so the card's Start is gone until the task is shared
