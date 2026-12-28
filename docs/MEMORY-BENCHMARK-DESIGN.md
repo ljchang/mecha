@@ -40,6 +40,8 @@ which is the property the benchmark wants.
 | **transcripts** | A keyword search over its own earlier transcripts, nothing curated, made by the harness for the task and handed over beside the prompt. The honest baseline: is plain retrieval enough. | Yes (`tool::transcripts`, `mecha run --transcripts-deliver`) |
 | **everything** | The prototype's recorder: every passage of every run stored and recalled by keyword, when the model asks. | Yes (the integration slices) |
 | **delivered** | The same store, and the harness recalls for the task before the first request and hands the model what it found. | Yes (`mecha run --memory-deliver`) |
+| **recall** | The web chat search over passages at the opening and after calls. No attempts. | Yes |
+| **recall_notes** | The same search with the lifetime's work notes. The arm's local model writes after grading each task. | Yes (`memory-prototype`) |
 | **episodes** | Appraisal-gated episodes only. | To build (design step 2) |
 | **concepts** | Episodes plus relational concepts, recalled first. | To build (steps 3 and 4) |
 | **recompose** | The above plus role binding across episodes. | To build (step 5) |
@@ -51,6 +53,13 @@ task and the model never asked it, so an arm that waits to be asked measures
 whether the model asks. Later arms deliver too. `eval/fixtures/opaque_readout.py`
 reports, per probe, whether the rule it needed was in what was handed over. All arms get the same tools apart from memory, the same
 turn and token caps, and the same model.
+
+Compare notes against `recall`. The older `spans` arm admits outside material
+that a clean web chat would pass over. The row's `recall` records notes,
+passages, note ids and bytes of search results before the host adds its
+introduction and envelope. A zero distinguishes a miss from a delivery the
+model ignored. `notes_write` records the writer's seconds and token usage.
+The arm pays for both. A failed write fails the row.
 
 ## 4. Task families
 

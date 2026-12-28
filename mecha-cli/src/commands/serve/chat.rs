@@ -5789,24 +5789,12 @@ fn begin_turn(
         if let Some((recall, kept)) = recall {
             let chat = kept.meta.id.clone();
             recall.refresh_once_for(&chat);
-            if let Some(text) = mecha_core::tool::spans::opening_search(
-                &agent, &cx, &mut conversation, &chat, &asked,
-                tokio::time::Instant::now() + mecha_core::tool::spans::RECALL_DEADLINE,
-            ).await {
-                let index = conversation.messages.len() - 1;
-                if let Err(e) = kept.append(&Record::Extend { index, blocks: vec![Block::text(text.clone())] }) {
-                    tracing::warn!("a recall hand-over was not recorded: {e:#}");
-                }
-                if let Err(e) = kept.append(&Record::Taint(conversation.taint)) {
-                    tracing::warn!("a recall hand-over's taint was not recorded: {e:#}");
-                }
-                mecha_core::agent::append_user_text(&mut conversation.messages, text);
+            if recall::at_door(&agent, &mut cx, &mut conversation, kept, &asked).await {
                 before = conversation.messages.clone().into();
             }
             if corrections.is_some() {
                 cx.cue_on_success.push(recall.index.retraced(chat.clone()));
             }
-            cx.recall_on_result = Some(mecha_core::tool::spans::after_calls(chat));
         }
         let outcome = agent.run_in(&cx, &mut conversation, Some(tx)).await;
         let _ = forwarder.await;

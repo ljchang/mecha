@@ -117,6 +117,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mecha exp` can compare web chat recall with and without work notes
+  using `recall` and `recall_notes`. Trial rows show what reached the run
+  and what the writer cost. Writing notes needs `memory-prototype`.
+
 - **Tasks shows what’s running now.** Activity and the task card show
   the turn and what mecha is doing, such as **turn 14 · reading a file**.
   If several tools are running, the line says how many more.

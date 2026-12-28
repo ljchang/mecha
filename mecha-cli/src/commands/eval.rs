@@ -1822,6 +1822,8 @@ mod tests {
             .unwrap()
         };
         let planned = mecha_core::experiment::Trial {
+            recall: None,
+            notes_write: None,
             changed: None,
             owner_actions: None,
             fixture_checked: None,

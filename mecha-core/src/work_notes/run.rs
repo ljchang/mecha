@@ -11,12 +11,15 @@ use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Report {
     pub selected: usize,
     pub failed: usize,
     pub unreadable: usize,
     pub entries: usize,
+    pub usage: crate::message::Usage,
+    pub completed: usize,
+    pub error: Option<String>,
 }
 
 fn held(home: &Path, session: &str) -> Result<bool> {
@@ -47,7 +50,7 @@ fn refused(e: &anyhow::Error) -> bool {
     ) || crate::provider::retry::overflow_text(&format!("{e:#}"))
 }
 
-fn idle(path: &Path) -> Result<Option<u64>> {
+fn ready(path: &Path, trial: bool) -> Result<Option<u64>> {
     let meta = match path.symlink_metadata() {
         Ok(meta) => meta,
         // Forgotten since the walk began. The others are still to be read.
@@ -55,10 +58,11 @@ fn idle(path: &Path) -> Result<Option<u64>> {
         Err(e) => return Err(e.into()),
     };
     Ok((meta.is_file()
-        && meta
-            .modified()?
-            .elapsed()
-            .is_ok_and(|age| age >= Duration::from_secs(1800)))
+        && (trial
+            || meta
+                .modified()?
+                .elapsed()
+                .is_ok_and(|age| age >= Duration::from_secs(1800))))
     .then_some(meta.len()))
 }
 
@@ -96,10 +100,45 @@ pub async fn write<F, S>(
 where
     F: Future<Output = S>,
 {
+    let mut report = Report::default();
+    if let Err(e) = walk(memory, provider, limit, seat, &mut report).await {
+        // A later window can fail after the trial has already paid for
+        // earlier ones. Keep their usage alongside the failure.
+        if report.selected == 0
+            || crate::session::SessionKind::test_override()
+                != Some(crate::session::SessionKind::Experiment)
+        {
+            return Err(e);
+        }
+        report.failed += 1;
+        report.error = Some(format!("{e:#}"));
+    }
+    Ok(report)
+}
+
+async fn walk<F, S>(
+    memory: &SessionMemory,
+    provider: Option<(&dyn Provider, &str)>,
+    limit: Option<usize>,
+    seat: impl Fn() -> F,
+    report: &mut Report,
+) -> Result<()>
+where
+    F: Future<Output = S>,
+{
     let home = crate::work::mecha_home()?;
     // As with distill and the span index, only the ordinary session
     // directory. Personas have their own and incognito has no transcript.
     let dir = Session::default_dir()?;
+    let trial = if crate::session::SessionKind::test_override()
+        == Some(crate::session::SessionKind::Experiment)
+    {
+        let reference =
+            crate::experiment::ExperimentRef::from_env().context("missing trial reference")?;
+        Some(crate::experiment::notes_session(&home, &dir, &reference)?)
+    } else {
+        None
+    };
     let _lock = if let Some((p, _)) = provider {
         ensure!(p.local(), "work notes require a local provider");
         Some(WriterLock::take(&crate::memory_home::dir(&home))?)
@@ -108,10 +147,7 @@ where
     };
     let mut kept = memory.notes_kept()?;
     let (sessions, unreadable) = Session::list_counting(&dir)?;
-    let mut report = Report {
-        unreadable,
-        ..Report::default()
-    };
+    report.unreadable = unreadable;
     // Oldest first, across nights as well as within one. The fold takes
     // store order for time, so a backlog read newest first would let an old
     // open item land on top of the later one that finished it.
@@ -120,10 +156,18 @@ where
         if remaining == 0 || limit.is_some_and(|n| report.selected >= n) {
             break;
         }
-        if !eligible(meta.kind) {
+        let selected = match &trial {
+            Some(id) => {
+                meta.kind == Some(crate::session::SessionKind::Experiment) && id == &meta.id
+            }
+            None => eligible(meta.kind),
+        };
+        if !selected {
             continue;
         }
-        let Some(end) = idle(&path)? else { continue };
+        let Some(end) = ready(&path, trial.is_some())? else {
+            continue;
+        };
         if kept.resume(&meta.id).0 >= usize::try_from(end)?
             || held(&home, &meta.id)?
             || memory.notes_forgotten(&meta.id)?
@@ -139,7 +183,7 @@ where
         let Some((p, model)) = provider else { continue };
         let unchanged = || -> Result<bool> {
             Ok(path.try_exists()?
-                && idle(&path)? == Some(end)
+                && ready(&path, trial.is_some())? == Some(end)
                 && !held(&home, &meta.id)?
                 && !Marks::load(&dir)?.withdrawn(&meta.id)
                 && !memory.notes_forgotten(&meta.id)?)
@@ -157,13 +201,21 @@ where
                     break;
                 }
                 match p.complete(&request, None).await {
-                    Ok(r) if r.stop_reason == StopReason::EndTurn => {
-                        writer.finish(&r.message.text(), chrono::Utc::now())
+                    Ok(r) => {
+                        report.usage.add(&r.usage);
+                        if r.stop_reason == StopReason::EndTurn {
+                            writer.finish(&r.message.text(), chrono::Utc::now())
+                        } else {
+                            report.error = Some(format!("writer stopped with {:?}", r.stop_reason));
+                            writer.failed()
+                        }
                     }
-                    Ok(_) => writer.failed(),
                     // This request will never be answered. Count it against
                     // the session.
-                    Err(e) if refused(&e) => writer.failed(),
+                    Err(e) if refused(&e) => {
+                        report.error = Some(format!("writer request refused: {e:#}"));
+                        writer.failed()
+                    }
                     // The server is down or busy, which says nothing about this
                     // session. Three such nights would give up on every one.
                     Err(e) => {
@@ -182,11 +234,15 @@ where
             report.entries += pass.records.len();
             kept.passes.push(pass);
             if failed {
+                report
+                    .error
+                    .get_or_insert_with(|| "invalid writer response".into());
                 break;
             }
         }
+        report.completed += usize::from(kept.offset(&meta.id) == usize::try_from(end)?);
     }
-    Ok(report)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -204,13 +260,13 @@ mod tests {
         let file = fs::File::create(&path)?;
         let now = std::time::SystemTime::now();
         file.set_modified(now - Duration::from_secs(1790))?;
-        assert_eq!(idle(&path)?, None);
+        assert_eq!(ready(&path, false)?, None);
         file.set_modified(now - Duration::from_secs(1801))?;
-        assert_eq!(idle(&path)?, Some(0));
+        assert_eq!(ready(&path, false)?, Some(0));
         let link = home.dir().join("link");
         std::os::unix::fs::symlink(&path, &link)?;
-        assert_eq!(idle(&link)?, None);
-        assert_eq!(idle(&home.dir().join("gone"))?, None);
+        assert_eq!(ready(&link, false)?, None);
+        assert_eq!(ready(&home.dir().join("gone"), false)?, None);
         Ok(())
     }
 

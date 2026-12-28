@@ -1,0 +1,43 @@
+# DEVELOPMENT only. The held-out family will be authored separately.
+name = "memory-notes-dev"
+kind = "lifetime"
+description = "Do work notes improve decisions after a change of goal, evidence or method?"
+control = "none"
+split_seed = 17
+seeds = [1, 2, 3]
+repetitions = 1
+
+[environment]
+dir = "eval/envs/notes-dev"
+
+[schedule]
+reflect = 0
+validate = 0
+retire = 0
+learn = 0
+ruminate = 0
+
+[tasks]
+source = ["python3", "eval/fixtures/notes_dev_source.py"]
+fixture = "eval/fixtures/opaque-workspace"
+ids = ["rill-order", "vane-survey", "vane-retest", "loom-trial", "tray-diagnosis",
+       "rill-audit", "vane-harness", "loom-run", "tray-release", "count-tiles"]
+
+[arms.none]
+preset = "bare"
+
+[arms.recall]
+preset = "bare"
+memory = "recall"
+
+[arms.recall.prediction]
+metric = "failure"
+rationale = "Fewer failures than none on the first three probes because the job names can retrieve earlier orders and readings. The two vane surveys may compete for the same places."
+
+[arms.recall_notes]
+preset = "bare"
+memory = "recall_notes"
+
+[arms.recall_notes.prediction]
+metric = "failure"
+rationale = "Fewer failures than none and recall on the first three probes because decisions keep their reasons and the corrected reading can replace its predecessor. I expect no loss on the signed readings or the unrelated count, but extra writer tokens and time."

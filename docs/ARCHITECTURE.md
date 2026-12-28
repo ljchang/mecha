@@ -15563,6 +15563,12 @@ search the current entries (§Recall).
   block as outside. Keep the task stem in `RECALL_STEMS` so the writer and
   miners cannot turn recall into fresh evidence.
 
+- **Only the driver knows when a fresh trial is over.** Ordinary writes
+  still skip experiment sessions and wait thirty minutes. For a writer
+  child, `experiment::notes_session` checks the canonical lifetime home
+  and its sessions directory, marker, manifest and matching ungraded
+  running row. Only that row's experiment session may skip the wait.
+  A marker copied to an owner's home cannot authorize a read.
 - **Read one snapshot in order.** The first writer kept the ends of a
   long chat and missed every owner decision in the middle. Give each
   24,000-character window its own pass and show the next one what it kept.
@@ -15808,6 +15814,13 @@ use the `tool::spans` index
 is the unit larger than a run that no other store had: a **designed
 comparison over a chosen set**, with the design written before the run.
 
+- **Keep the grade out of work notes.** The driver records the session
+  id on the running row before grading. It keeps the verdict in process
+  until the writer exits. The writer takes the same provider and model
+  with empty stdin. A skipped or incomplete write fails the row. Both
+  recall arms use the web chat door with attempts off. Refresh the index
+  before the opening search since the previous process has already exited.
+  The older `spans` arm has a different rule for outside material.
 - **A manifest with no control is a measurement.** One arm or several,
   none carrying a prediction, nothing for the gate to rule on; `judge`
   returns nothing and says so. Every plain `mecha eval` records one — a

@@ -1712,7 +1712,17 @@ fn rank(spans: &[Candidate], asked: &str, near: &[(usize, f32)]) -> Vec<usize> {
     best
 }
 
+/// All nonempty results of one trial, before the host adds a stem or envelope.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Delivery {
+    pub notes: usize,
+    pub passages: usize,
+    pub bytes: usize,
+    pub note_ids: Vec<String>,
+}
+
 pub struct Spans {
+    delivery: Option<Mutex<Delivery>>,
     #[cfg(feature = "memory-prototype")]
     task: Option<Arc<task::History>>,
     index: PathBuf,
@@ -1744,6 +1754,7 @@ pub struct Spans {
 impl Spans {
     pub fn new(index: PathBuf, sessions: PathBuf, current: PathBuf, embedder: Embedder) -> Self {
         Spans {
+            delivery: None,
             index,
             sessions,
             current: Some(current),
@@ -1766,6 +1777,7 @@ impl Spans {
     /// under that name and under its turn's stamp (`handed`).
     pub fn shared(index: PathBuf, sessions: PathBuf, embedder: Embedder) -> Self {
         Spans {
+            delivery: None,
             index,
             sessions,
             current: None,
@@ -1779,6 +1791,18 @@ impl Spans {
             task: None,
             zone: Mutex::new(None),
         }
+    }
+
+    /// One index instance serves just one trial.
+    pub fn measured(mut self) -> Self {
+        self.delivery = Some(Mutex::default());
+        self
+    }
+
+    pub fn delivery(&self) -> Option<Delivery> {
+        self.delivery
+            .as_ref()
+            .map(|d| d.lock().expect("delivery").clone())
     }
 
     /// The owner's zone, by which notes are dated; UTC until it is set.
@@ -2349,6 +2373,18 @@ impl Tool for Spans {
                     absent.join(", ")
                 ));
             }
+        }
+        if let Some(delivery) = &self.delivery {
+            let mut d = delivery.lock().expect("delivery");
+            d.bytes += out.len();
+            for hit in &hits {
+                match &hit.key {
+                    Key::Entry(id) => d.note_ids.push(id.clone()),
+                    Key::Passage(_) => d.passages += 1,
+                    Key::Attempt(..) => {}
+                }
+            }
+            d.notes = d.note_ids.len();
         }
         // Outside content when a passage in it was: see the module's rule.
         let out = ToolOutput::ok(out);

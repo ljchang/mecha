@@ -198,6 +198,13 @@ The probes must include:
    confidence than a passage would; this is the probe that can sink them.
 5. A task no note bears on, for the cost in tokens and distraction.
 
+`eval/memory-notes-dev.toml` exercises the first three arms on invented
+file tasks. Five experience tasks precede the five probes above. Each gets
+a fresh workspace and a code check on `answer.json`. The splice check also
+reads the calls so a second order cannot hide a failed first one. Compare
+what reached the run on each row and include the writer's cost. This family
+is for development only. The held-out family and topic index arm remain open.
+
 **Kept only if** notes beat recall as it is on 1 to 3 and are no worse on 4
 and 5. The topic index is judged by its own arm and dropped if 4.2 does as
 well without it. If neither holds, the feature is removed.
