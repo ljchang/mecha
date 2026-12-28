@@ -84,7 +84,7 @@ pub enum Request {
     },
     /// The sites that are set up, by name.
     Sites,
-    /// Opens a site it is signed in to, to be read and not written to.
+    /// Opens a site it is signed in to, to be read.
     ReadSite {
         site: String,
     },
@@ -92,6 +92,17 @@ pub enum Request {
     ReadStep {
         turn: String,
         step: crate::site::Step,
+    },
+    Held {
+        site: String,
+    },
+    HeldAnswer {
+        site: String,
+        answer: crate::page::Finish,
+    },
+    HeldRefuse {
+        site: String,
+        question: String,
     },
     ReadEnd {
         turn: String,
@@ -164,6 +175,9 @@ pub enum Response {
     },
     Sites {
         names: Vec<String>,
+    },
+    Held {
+        card: serde_json::Value,
     },
     Read {
         read: crate::reading::Read,

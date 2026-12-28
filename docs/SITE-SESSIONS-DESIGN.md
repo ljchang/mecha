@@ -6,8 +6,7 @@ provider limit and the outstanding measurements.
 **Ruled 2026-12-22 (§5). Of step 1 (§4), both walls, their installs and the
 Mac browser's update of itself are built; the Mac's was installed on the
 owner's Mac on 2026-12-22, where the vault's daemon starts the browser. Of
-step 2, all three parts are built. Only the owner opens a site, in the live
-view; mecha cannot yet.** Still to come in step 1: a restart nobody logs in after, and
+step 2, all three parts are built. Steps 5 and 6 now let mecha open a site and ask the owner about a request.** Still to come in step 1: a restart nobody logs in after, and
 the installed vault on Linux. The owner on the
 first draft, the same day: "i don't want to run a sudo command for each vault
 access. that is the entire point of the vault so that I don't need to
@@ -24,10 +23,9 @@ order of steps that builds Linux and the Mac together.
 
 - The open browser runs on both systems, with its live view. It is never
   signed in.
-- The vault runs on both systems as a user of its own, and has the API
-  route only. **It has no browser code on either**: no browser service, no
-  web page, no passkey, no fill. So signed-in sites are unbuilt on Linux
-  too, and most of the work is shared.
+- The vault runs a separate browser for each signed-in site. The owner
+  manages the site on the vault page. A kept web chat can show a request
+  for a passkey decision (§4).
 
 ## 2. Why the Mac cannot reuse the open browser's wall
 
@@ -304,20 +302,23 @@ passwordless test and the checks on installed browsers remain open.
 
 **Step 5, as built 2026-12-27.** Built: the reading at the vault, the
 driver, the exemption, `propose_browse` with a `site`, and the schedule
-checks. Not built: allowing a kind of `POST` read with the passkey, and
-watching a reading in the live view, since opening the live view stops the
-reading and gives the owner the site. Not run yet: a reading of a real
-signed-in site, and any of it inside the Linux unit, which is installed by
-the owner.
+checks. Opening the live view takes the site away from the driver.
+
+**Step 6.** A kept web chat or a browse released there can wait fifteen
+minutes for an answer to a request. The vault shows the whole request
+and asks for a passkey for one send or for a standing kind. It remembers
+kinds on the signed site and applies them from the first load. See
+`BROWSER-DESIGN.md` §6 and §8.1 for what can vary and what a page can
+still do. A screenshot on the card, unattended writes waiting in Needs
+you and a weekly count of holds are not built.
 
 **Where the owner is still needed**, so that it is said once: setting up a
 site, with a passkey; a CAPTCHA, a new-device check or a code, in a window of
 the owner's own (§3.4). A site that signs in only by its own passkey or through
 Google is not reached yet. And the first time
-a site needs a new kind of read allowed; and, from step 6, a write. A run
-that meets one stops with a question and does not wait at a screen. After setting up,
-none of these sends the owner to another page: each is a card where the run
-is shown (`BROWSER-DESIGN.md` BR7).
+a site needs a new kind allowed, or a single write approved, the
+owner can answer on its chat card. Outside a kept web chat the driver
+says what is left for the owner.
 
 The Mac's Seatbelt profile lets the vault listen on its socket only, so
 step 2 adds one grant: its page's port, on loopback, behind `tailscale

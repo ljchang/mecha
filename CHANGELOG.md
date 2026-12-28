@@ -114,6 +114,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Approve a request on a signed-in site from chat.** Review the account,
+  address and whole body, then use your passkey to send it once or allow
+  matching requests on that site. You can decline without a passkey.
+  Change on the vault's site card lets you remove a permission.
+
 - **A site can sign in with a code or link sent to your linked Gmail
   address.** Choose how it signs in on the vault's site form, with or
   without a password. Give the sender and the code format or link address

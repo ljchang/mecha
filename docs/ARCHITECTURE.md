@@ -5010,7 +5010,22 @@ not break. The live view, a sign-in, a reading and the look for a new site open 
   a sign-in to the same site. The owner's live view stops it in the middle of
   an act, where a sign-in is waited for. A page showing the stored password,
   as it is or re-encoded (`Store::shown_in`), ends it and is not handed over.
-  Left alone for five minutes, or after thirty, it closes.
+  Left alone for five minutes, or after thirty, it closes. An open
+  question suspends the idle limit for up to fifteen minutes.
+- **The vault owns the pause and the permission** (`site/reads.rs`,
+  `reading/question.rs`). Test the actual host even for a frame. A frame
+  can load assets where the owner must never be asked to send a write.
+  Only a complete, password-checked request can match a signed kind or
+  be held. A fresh Fetch event faces the rule again, including a 307.
+  One signature binds the site digest, reading, question, pause, method,
+  full address, content type, body digest and act. The two permissions
+  alone take the web origin. Setup keeps stored kinds by default and
+  accepts only removal positions. Letting the form supply a pattern
+  would let it invent a permission the vault would never derive.
+- **A poll holds no reading lock.** Wait takes a receiver for at most
+  fifty seconds. Otherwise the owner could neither answer nor take the
+  site while the driver waited. Dropping the question withdraws its
+  challenges. Closing shuts the proxy before releasing pauses.
 - **mecha's half is `mecha-core/src/tool/browse_site.rs`**, by relay methods
   that are no tools. The interlock's exemption is `tool::site_bound`: a mark
   only code in `tool/` can make. `Agent::is_site_driver` passes the site's
@@ -5745,6 +5760,14 @@ opens a fresh view after the account check.
 `browse` (`tool/browse.rs`) is a driver run with one tool, `browser`, over
 real Chrome (`browser/`). The design and its rulings are
 `docs/BROWSER-DESIGN.md`; this section is what a change must not break.
+**A site driver asks and the vault sends** (`tool/browse_site.rs`).
+The one-tool exemption and Read effect stand. Only a kept web chat or
+a browse released from one sets `ToolCtx::site_questions`. A record
+alone proves nothing about attendance. Its waiting bit is scoped to the
+polls and a live run lock. The owner route in `serve/browser_runs.rs`
+uses the global relay and keeps neither the body nor the search.
+`BrowserView` quotes the control separately from the vault's words.
+
 The open browser, signed in nowhere, on Linux and on a Mac (step 7).
 
 - **Only stdio crosses the browser wall.** Linux uses

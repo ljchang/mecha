@@ -5361,6 +5361,11 @@ fn begin_turn(
     // Nothing kept, nothing recorded: an incognito chat's browse leaves no
     // step and no picture.
     tools.browse_session.clone_from(&tools.recorded_session);
+    tools.site_questions = tools.recorded_session.is_some()
+        && ws.task.is_none()
+        && !opts.spoken
+        && !opts.unattended
+        && !started_by_a_run();
     if let Some(shared) = &bound.agent.context().outbox {
         if let Ok(store) = OutboxStore::open_like(&shared.store, &chat.outbox_root) {
             let mine = OutboxRoute::new(

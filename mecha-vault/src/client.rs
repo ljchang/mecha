@@ -523,6 +523,13 @@ impl Client {
         }
     }
 
+    pub(crate) fn held(&mut self, request: &Request) -> Result<serde_json::Value, Refused> {
+        match self.ask(request, None)? {
+            Response::Held { card } => Ok(card),
+            other => Err(unexpected(other)),
+        }
+    }
+
     pub fn read_site(&mut self, site: &str) -> Result<crate::reading::Read, Refused> {
         self.read(&Request::ReadSite { site: site.into() })
     }

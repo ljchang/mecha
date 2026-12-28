@@ -1,6 +1,7 @@
 <script>
   import { apiFetch as fetch } from './api.js';
-  import { keyAct, modeLine, placeOn, siteLine, stepLine, stepsLabel } from './browser-view.js';
+  import { tick, untrack } from 'svelte';
+  import { lastPressed, heldProblem, passkeyProblem, passkeyOptions, passkeyAnswer, keyAct, modeLine, placeOn, siteLine, stepLine, stepsLabel } from './browser-view.js';
 
   // One browse: the page while it runs, with the controls, and its steps
   // afterwards. Every word and picture is a web page's, shown as text and as
@@ -79,6 +80,89 @@
     typed = '';
   }
 
+  let card = $state(null);
+  let notice = $state('');
+  let issue = $state('');
+  let busy = $state(false);
+  let heading = $state();
+  let status = $state();
+  let session = $state.raw();
+  const waiting = $derived(run.site && run.running && run.waiting ? [run.id, run.steps].join('/') : '');
+
+  async function loadQuestion(signal) {
+    try {
+      const res = await fetch(base + '/held', { signal, cache: 'no-store' });
+      if (!res.ok) throw new Error(heldProblem(res.status));
+      const shown = await res.json();
+      if (signal.aborted) return;
+      card = shown;
+      const timer = setTimeout(() => {
+        if (card?.question === shown.question) {
+          issue = 'The time ran out.';
+          card = null;
+          session?.abort();
+        }
+      }, shown.seconds * 1000);
+      signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+      await tick();
+      if (!signal.aborted) heading?.focus();
+    } catch (e) {
+      if (!signal.aborted) issue = e.message || heldProblem();
+    }
+  }
+
+  $effect(() => {
+    const active = waiting;
+    if (!active) return;
+    const controller = new AbortController();
+    session = controller;
+    notice = issue = '';
+    busy = false;
+    untrack(() => { readSteps(); loadQuestion(controller.signal); });
+    return () => {
+      controller.abort();
+      if (card && !notice && !issue) issue = heldProblem(410);
+      card = null;
+    };
+  });
+
+  async function decide(offer) {
+    if (busy || !card) return;
+    busy = true;
+    issue = '';
+    const signal = session.signal;
+    try {
+      let answer = { refuse: card.question };
+      if (offer) {
+        // A browser has no passkeys on a page that is not served over HTTPS.
+        if (!navigator.credentials) throw new DOMException('', 'SecurityError');
+        const key = await navigator.credentials.get({ signal, publicKey: passkeyOptions(offer) });
+        answer = passkeyAnswer(offer.challenge, key);
+      }
+      const res = await fetch(base + '/held', { method: 'POST', signal, cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(answer) });
+      if (signal.aborted) return;
+      if (!res.ok) {
+        issue = heldProblem(res.status);
+        card = null;
+      } else {
+        const result = await res.json();
+        if (signal.aborted) return;
+        notice = result.done === 'refused' ? 'You declined this request.' : 'The vault confirmed it was ' + result.done + '.';
+        card = null;
+        ended();
+      }
+    } catch (e) {
+      if (!signal.aborted) issue = passkeyProblem(e.name, offer?.host);
+    } finally {
+      if (!signal.aborted) {
+        busy = false;
+        await tick();
+        status?.focus();
+      }
+    }
+  }
+
   async function readSteps() {
     try {
       const res = await fetch(base);
@@ -98,6 +182,43 @@
   {#if run.site && run.running}
     <p class="mode" role="status">{siteLine(run.site)}</p>
   {/if}
+  {#if waiting && card}
+    <div class="held" data-own-keys>
+      <h3 tabindex="-1" bind:this={heading}>The assistant wants to send this to {card.site}</h3>
+      <p>Account <bdi>{card.account}</bdi></p>
+      {#if lastPressed(steps)}<p>Last pressed <bdi>{lastPressed(steps)}</bdi></p>{/if}
+      <div class="contents">
+        <div><strong>{card.method}</strong> <bdi>{card.address}</bdi></div>
+        {#if card.content_type}<div>{card.content_type}</div>{/if}
+        {#if card.body?.fields}
+          <dl>
+            {#each card.body.fields as field}
+              <dt>{field[0]}</dt><dd>{field[1]}</dd>
+            {/each}
+          </dl>
+        {:else if card.body}
+          <pre>{card.body.text}</pre>
+        {:else}
+          <p>No body</p>
+        {/if}
+      </div>
+      {#if card.send}<button class="main" disabled={busy} onclick={() => decide(card.send)}>Send it once</button>
+      {:else}<p>This request already failed. Only future requests can go through.</p>{/if}
+      {#if card.allow}
+        <p id={'kind-' + run.id}>{card.send ? 'Send this now and allow every matching request' : 'Allow future matching requests'}, even when you are away. <bdi>{card.kind}</bdi></p>
+        <button disabled={busy} aria-describedby={'kind-' + run.id} onclick={() => decide(card.allow)}>Always allow this kind</button>
+      {:else}<p>{card.cannot}</p>{/if}
+      <button disabled={busy} onclick={() => decide(null)}>Don't send</button>
+    </div>
+  {/if}
+  {#if issue}
+    <p tabindex="-1" bind:this={status} class="warn" role="alert">{issue}</p>
+    {#if waiting && !card && !session?.signal.aborted}
+      <button onclick={() => { issue = ''; loadQuestion(session.signal); }}>Review again</button>
+    {/if}
+  {:else if notice}
+    <p tabindex="-1" bind:this={status} role="status">{notice}</p>
+  {:else if waiting && !card}<p role="status">Getting the request from the vault…</p>{/if}
   {#if live}
     <p class="mode" role="status">{modeLine(view?.mode)}</p>
     {#if !hidden}
@@ -168,6 +289,14 @@
 <style>
   section { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; min-width: 0; }
   p, li { margin: 0; font-size: 12.5px; color: var(--text-muted); line-height: 1.5; }
+  .held { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--accent-400); border-radius: var(--radius-chip); min-width: 0; }
+  .held h3 { font-size: 15px; margin: 0; color: var(--text); }
+  .held p { max-height: 22vh; overflow: auto; }
+  .contents { max-height: 40vh; overflow: auto; font: 12px/1.5 var(--mono); }
+  .contents pre, .contents dt, .contents dd { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+  .contents dt { color: var(--text-muted); }
+  .contents dd { margin: 0 0 6px 12px; }
+  .held button { white-space: normal; min-width: 40px; }
   .address { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); }
   .warn { color: var(--hazard); }
   .row, form { display: flex; flex-wrap: wrap; gap: 6px; }

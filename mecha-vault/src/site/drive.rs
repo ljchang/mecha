@@ -3,7 +3,7 @@
 //! How a page is read and acted on is mecha-core's own source, as the open
 //! browser has it. What is here is what a signed-in site adds.
 //!
-//! - *Only a view opened to read is driven*, so no act can send a write.
+//! - *Only a view opened to read is driven*, so the request rule holds.
 //! - *Only the site's own pages are read or acted on.* The address is asked
 //!   before an act and again after it, since an act may lead off the site.
 //! - *The newest page is the one read*, as it is the one the owner sees.
@@ -39,6 +39,10 @@ pub enum Step {
         option: String,
     },
     Back,
+    Ask {
+        request: String,
+    },
+    Wait,
 }
 
 /// The page being driven, and whose tab it is.
@@ -51,6 +55,9 @@ impl View {
     pub async fn step(&self, step: &Step) -> Result<String> {
         self.refused()?;
         let mut driven = self.page().lock().await;
+        let reads = self.reads.as_ref().expect("checked above");
+        reads.clear(&self.cdp).await;
+        let _acting = reads.acting(step);
         // Back and an address are the ways off a page that is not the site's.
         match step {
             Step::Back => {}
@@ -58,6 +65,7 @@ impl View {
             _ => drop(self.on_top(&mut driven).await?),
         }
         let done = match (step, &mut driven.0) {
+            (Step::Ask { .. } | Step::Wait, _) => bail!("that is for the reading"),
             (Step::Read, _) => Ok(()),
             (Step::Back, _) => {
                 let page = self.tab(&mut driven, self.top()?).await?;
