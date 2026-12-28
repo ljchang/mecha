@@ -69,6 +69,7 @@ pub enum Act {
         thread: Thread,
     },
     Stage(String),
+    Evidence(completion::Evidence),
     Deliverable(String),
     RaiseAsk(String),
     AnswerAsk(String),
@@ -103,6 +104,8 @@ impl Item {
             outreach: BTreeMap::new(),
             drafts: vec![],
             deliverable_id: None,
+            report_sha256: None,
+            decision_question: None,
             asks: BTreeMap::new(),
             pending: vec![],
             warned: false,
@@ -432,6 +435,7 @@ impl Item {
             Run(run) if agreed && self.runs.contains(&run) => (),
             Run(run) if agreed && !self.ended() => {
                 self.stopped = false;
+                self.report_sha256 = None;
                 self.status = Status::Started;
                 ensure!(
                     !self.runs.iter().any(|r| r.run_id == run.run_id),
@@ -455,6 +459,7 @@ impl Item {
                     self.outreach.insert(request_id, thread);
                 }
             }
+            Evidence(evidence) => self.record_evidence(evidence)?,
             Deliverable(value) if agreed => bind(&mut self.deliverable_id, value)?,
             RaiseAsk(ask) => match self.asks.get(&ask) {
                 Some(true) => bail!("This ask is already answered."),
@@ -513,6 +518,25 @@ impl Item {
     fn validate(&self) -> Result<()> {
         self.thread.validate()?;
         id("item id", &self.item_id)?;
+        if let Some(hash) = &self.report_sha256 {
+            ensure!(
+                carried::is_sha256(hash)
+                    && self
+                        .approved
+                        .as_ref()
+                        .is_some_and(|b| b.deliverable == Deliverable::Report),
+                "Invalid report digest."
+            );
+        }
+        if let Some(ask) = &self.decision_question {
+            id("decision question", ask)?;
+            ensure!(
+                self.approved
+                    .as_ref()
+                    .is_some_and(|b| b.deliverable == Deliverable::Decision),
+                "Unexpected decision question."
+            );
+        }
         for (key, value) in [
             ("task id", &self.task_id),
             ("planning session", &self.planning_session),
@@ -647,7 +671,7 @@ const MAX_READS: usize = 2048;
 
 #[derive(Clone)]
 pub struct Store {
-    root: PathBuf,
+    pub(super) root: PathBuf,
 }
 
 /// One thread's admission ticket, held for as long as it lives.
@@ -928,6 +952,18 @@ impl Store {
                     item = Item::new(thread.clone(), Shape::Unknown, None);
                     item.pending.clear();
                     item.status = Status::Dropped;
+                }
+                if let Act::Deliverable(id) = &act {
+                    if !item.ended()
+                        && item.approved.as_ref().is_some_and(|b| {
+                            matches!(b.deliverable, Deliverable::Report | Deliverable::Decision)
+                        })
+                    {
+                        ensure!(
+                            self.local_delivery(&item)? == Some(id.as_str()),
+                            "No confirmed deliverable."
+                        );
+                    }
                 }
                 if !item.transition(act)? {
                     return Ok(item);

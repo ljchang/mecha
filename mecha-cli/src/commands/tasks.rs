@@ -28,6 +28,10 @@ use mecha_core::mail_triage::{
     TriageStore,
 };
 use mecha_core::title::clean_label;
+use mecha_core::{
+    closure::Surface,
+    work_brief::{self, Deliverable},
+};
 use serde_json::{json, Value};
 
 use crate::closure_guard::owner_edit;
@@ -1470,34 +1474,92 @@ pub(super) async fn finish_brief(global: &GlobalOpts, task: &str, draft: &str) -
             .await?;
     }
     if item.confirmed(&current) {
-        set(
-            global,
-            task,
-            Some("done".into()),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            true,
-            None,
-            Some(draft),
-        )
-        .await?;
-        items
-            .apply(
-                &item.thread,
-                mecha_core::work_brief::Act::Deliverable(draft.into()),
-                None,
-            )
-            .await?;
+        close_delivery(global, &items, &item, draft, Surface::Outbox).await?;
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Delivery<'a> {
+    item: &'a work_brief::Item,
+    id: &'a str,
+    surface: Surface,
+}
+
+impl Delivery<'_> {
+    fn check(&self, task: &str) -> Result<()> {
+        let store = work_brief::Store::in_home(&mecha_core::work::mecha_home()?);
+        let item = store.for_task(task)?.context("Missing brief.")?;
+        anyhow::ensure!(item.version() == self.item.version(), "The brief changed.");
+        let confirmed = if self.surface == Surface::Outbox {
+            item.confirmed(&super::outbox::open_store()?.item(self.id)?)
+        } else {
+            store.local_delivery(&item)? == Some(self.id)
+        };
+        anyhow::ensure!(confirmed, "No confirmed deliverable.");
+        Ok(())
+    }
+}
+
+async fn close_delivery(
+    global: &GlobalOpts,
+    store: &work_brief::Store,
+    item: &work_brief::Item,
+    id: &str,
+    surface: Surface,
+) -> Result<()> {
+    let task = item.task_id.as_deref().context("Missing task.")?;
+    set(
+        global,
+        task,
+        Some("done".into()),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        true,
+        None,
+        Some(Delivery { item, id, surface }),
+    )
+    .await?;
+    if surface == Surface::Outbox {
+        // The mail has gone. A later edit to the item must not hide that.
+        let act = work_brief::Act::Deliverable(id.into());
+        store.apply(&item.thread, act, None).await?;
+    } else {
+        store.bind_delivery(item, id)?;
+    }
+    Ok(())
+}
+
+pub(super) async fn finish_local(
+    global: &GlobalOpts,
+    store: &work_brief::Store,
+    item: &work_brief::Item,
+) -> Result<bool> {
+    let Some(id) = store.local_delivery(item)? else {
+        return Ok(false);
+    };
+    let surface = match item
+        .approved
+        .as_ref()
+        .context("Missing agreement.")?
+        .deliverable
+    {
+        Deliverable::Report => Surface::Report,
+        Deliverable::Decision => Surface::Decision,
+        _ => return Ok(false),
+    };
+    let _ticket = store.capture_ticket(&item.thread)?;
+    close_delivery(global, store, item, id, surface).await?;
+    println!("Task done.");
+    Ok(true)
 }
 
 /// The thread verbs use exactly the board's write, hooks and actor gates.
@@ -1552,7 +1614,7 @@ async fn set(
     reason: Option<String>,
     only_open: bool,
     reply_action: Option<Option<Finish>>,
-    observed: Option<&str>,
+    observed: Option<Delivery<'_>>,
 ) -> Result<()> {
     let mut args = json!({ "task": task });
     let refiled = project.is_some();
@@ -1679,6 +1741,34 @@ async fn set(
     // leave the closure permanently unconfirmed (review of #293).
     if let Some(b) = before.as_ref() {
         settle_uncertain(task, b["status"].as_str());
+        if let Some(delivery) = observed.filter(|d| d.surface != Surface::Outbox) {
+            delivery.check(task)?;
+            let ptr = &b["captured_from"];
+            anyhow::ensure!(
+                ptr["kind"] == "mail"
+                    && ptr["id"] == delivery.item.thread.thread_id
+                    && ptr["account"] == delivery.item.thread.account,
+                "The task points to different mail."
+            );
+            // A crash after the board write needs only the local binding.
+            if b["status"] == "done" {
+                use mecha_core::closure::ClosureStore;
+                let (last, _) = ClosureStore::open(ClosureStore::default_root()?)?
+                    .latest_with_readout(task)?
+                    .context("Missing task closure.")?;
+                anyhow::ensure!(
+                    last.surface == delivery.surface
+                        && last.to == "done"
+                        && delivery
+                            .item
+                            .runs
+                            .last()
+                            .is_some_and(|r| last.sessions.contains(&r.session_id)),
+                    "Another action closed this task."
+                );
+                return Ok(());
+            }
+        }
         if only_open {
             only_if_open(task, b["status"].as_str())?;
         }
@@ -1721,15 +1811,18 @@ async fn set(
             }
         }
     }
-    if let Some(id) = observed {
-        let item = mecha_core::work_brief::Store::in_home(&mecha_core::work::mecha_home()?)
-            .for_task(task)?
-            .context("Missing brief.")?;
-        anyhow::ensure!(
-            item.confirmed(&super::outbox::open_store()?.item(id)?),
-            "No confirmed deliverable."
-        );
-        stamp(&mut args, mecha_core::closure::LogWords::harness("outbox"));
+    if let Some(delivery) = observed {
+        if delivery.surface == Surface::Outbox {
+            delivery.check(task)?;
+            stamp(&mut args, mecha_core::closure::LogWords::harness("outbox"));
+        } else {
+            let words = mecha_core::closure::acting_log_words(Some(delivery.surface));
+            anyhow::ensure!(
+                words.surface == delivery.surface.as_str(),
+                "Cannot verify who closed this task."
+            );
+            stamp(&mut args, words);
+        }
     }
     let mut outcome = None;
     let mut sent_item = None;
@@ -1766,10 +1859,11 @@ async fn set(
                     .or_else(|| sent_item.as_ref().map(|_| Finish::Sent))
                     .or(requested)
             };
-            if observed.is_some() {
+            if let Some(delivery) = observed {
                 anyhow::ensure!(
-                    outcome == Some(Finish::Sent)
-                        && sent_item.as_ref().map(|d| d.id.as_str()) == observed,
+                    delivery.surface == Surface::Outbox
+                        && outcome == Some(Finish::Sent)
+                        && sent_item.as_ref().map(|d| d.id.as_str()) == Some(delivery.id),
                     "The linked reply is still owed."
                 );
             }
@@ -1843,7 +1937,9 @@ async fn set(
     // of which may refuse it with nothing changed.
     let begun = match (moving, status.as_deref(), before.as_ref()) {
         (Some(kind), Some(to), Some(b)) => {
-            let surface = if observed.is_some() || outcome == Some(Finish::Sent) {
+            let surface = if let Some(delivery) = observed {
+                Some(delivery.surface)
+            } else if outcome == Some(Finish::Sent) {
                 Some(mecha_core::closure::Surface::Outbox)
             } else {
                 flagged
@@ -1891,6 +1987,9 @@ async fn set(
                         "Delivery changed during pre_task_close. Refresh Mail."
                     );
                 }
+            }
+            if let Some(delivery) = observed.filter(|d| d.surface != Surface::Outbox) {
+                delivery.check(task)?;
             }
             if let (Some((r, link)), Some(lock), Some(how)) = (&mut reply, &lock, outcome) {
                 link.closing = Some(how);
@@ -3605,6 +3704,23 @@ fn markers_dir_under(home: &std::path::Path) -> std::path::PathBuf {
 /// ceiling for a delegation without touching what a chat turn gets.
 pub(crate) const TASK_MAX_TURNS: u32 = 200;
 
+pub(super) fn saved_report(
+    report: Option<work_brief::Report>,
+    outcome: &Result<mecha_core::agent::RunOutcome>,
+) -> Result<Option<work_brief::Item>> {
+    match (report, outcome) {
+        (Some(report), Ok(o))
+            if o.stop_reason == mecha_core::message::StopReason::EndTurn
+                && !o.exhausted
+                && o.refusal.is_none()
+                && !o.ended_on_failed_call =>
+        {
+            report.finish(o.stop_cause)
+        }
+        _ => Ok(None),
+    }
+}
+
 pub(super) async fn record_brief_stop(
     store: &mecha_core::work_brief::Store,
     item: Option<&mecha_core::work_brief::Item>,
@@ -4719,6 +4835,9 @@ async fn work(
     }
     if let Some(item) = &work_item {
         anyhow::ensure!(!again, "Only one run can work on a mail brief at a time.");
+        if finish_local(global, &work_store, item).await? {
+            return Ok(());
+        }
         check_brief(&mut prepared.agent, item)?;
         let ptr = &task["captured_from"];
         anyhow::ensure!(
@@ -5078,7 +5197,7 @@ async fn work(
             );
         }
     }
-    if let Some(item) = &work_item {
+    let report = if let Some(item) = &work_item {
         mecha_core::work_brief::execution::Execution::install(
             &mut prepared.agent,
             work_store.clone(),
@@ -5086,8 +5205,11 @@ async fn work(
             &session,
             &mut convo,
             _workflow_run.run_id(),
-        )?;
-    }
+            Some(&asker),
+        )?
+    } else {
+        None
+    };
     let today = board["today"].as_str().unwrap_or_default();
     let notes = task_notes(&task, &mut convo)?;
     let checkpoint = !notes.is_empty()
@@ -5478,6 +5600,7 @@ async fn work(
         &outcome,
     )
     .await;
+    let saved = saved_report(report, &outcome);
     let mut still_waiting = asker.waiting();
     if wake.as_ref().is_some_and(|wait| wait.planned()) || continuing.is_some() {
         let stopped = matches!(
@@ -5589,6 +5712,10 @@ async fn work(
         Err(e) => eprintln!("warning: the board still says {AGENT} has {task_id}: {e:#}"),
     }
 
+    if let Some(item) = saved? {
+        finish_local(global, &work_store, &item).await?;
+        return Ok(());
+    }
     let staged: Vec<String> = staged_ids(&session.meta.id)
         .into_iter()
         .filter(|id| !staged_before.contains(id))

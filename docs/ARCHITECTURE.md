@@ -7959,7 +7959,7 @@ run's *outbound* act surviving the run's end, and nothing let a run's
 a page open in a hand and wrong for a task, where the honest case is that
 nobody answers until morning. So `ParkingAsker` cancels the run's own token
 (keeping the partial turn, exactly as Ctrl-C does), stores the question, and
-`waiting_on` moves to the owner; answering **is** resuming — the answer
+`waiting_on` moves to the owner. An answer normally resumes the run. It
 becomes the next user turn of the conversation that asked, in the jail it
 asked from, with its plan rehydrated. No slot and no cached prefix are held
 overnight, and the ball-passing needed no new noun, because `waiting_on`
@@ -11233,7 +11233,24 @@ uses the existing task runner and the owner's reviewed version.
   reply-all from the approved address count. Keep the envelope policy
   on the outbox item. Check all new recipients and require explicit
   approval for extras on the held reply list. Only an owner release
-  with a matching delivery receipt can finish the brief.
+  with a matching delivery receipt can finish a mail deliverable.
+- **A local deliverable needs its own evidence.** A completed task run
+  or question resume must change the bytes of `report.md` in its task
+  folder. Read at most 1 MiB plus one byte through directory descriptors
+  without following links. Refuse a shared or nonregular file, blank or
+  invalid text and unfilled blanks. Keep the digest on the item before
+  moving the board. The file route checks the digest again on open.
+  A previous run can leave a perfectly good file in the same folder.
+- **Only `ask_decision` reserves the final question id.** Save it on the
+  running item under the question lock before publishing the question.
+  Several questions can park in one turn. Only an owner answer on that
+  id and task in a recorded session counts. It needs no model resume.
+  Missing evidence on an older record proves nothing.
+- **Close through `tasks::set` before binding the id.** The graph and
+  closure log name the harness for a report and the owner for a decision.
+  As for a confirmed send, run the close hooks and skip closure appraisal.
+  Recheck the evidence on retry. A matching closure already on the board
+  needs only the binding.
 - **One door writes** (`Store::record`, also used by `Store::apply`). It takes an act, not a record, and
   validates the whole item before it saves. A refusal names the field and
   its limit. A provider's id never becomes a path.

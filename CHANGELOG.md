@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Mail jobs now finish when mecha saves a report or you answer the
+  decision question.** Open the report from the thread. If no report
+  was saved, the row says so and the task stays open. After the task
+  ends, you can plan new work on the same thread.
+
 - **mecha no longer says something is busy when nothing is using it, in more
   places.** The outbox, learned rules, draft forecasts, a chat's memory,
   watched checks, task reading and forgetting a chat could each look locked for a moment while

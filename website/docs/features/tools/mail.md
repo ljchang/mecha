@@ -743,6 +743,16 @@ or **It wasn't sent** on the thread. Neither button sends mail. Without
 a receipt mecha can't watch for the answer. Once you have it, choose
 **Continue** and fill in the answer on the draft.
 
+For a **Report**, mecha saves `report.md` in the task folder. Choose
+**Open report** on the thread to read it. The task stays open if the run
+stops early, leaves a blank, or fails to save new text. The file can be
+up to 1 MiB. If the row says **No report was saved**, open the run to
+see what happened.
+
+For a **Decision**, review the choices in **Needs you**. The question
+says **Your answer ends this job.** Your answer closes the task. Answering
+a side question or dismissing the choice leaves the task open.
+
 When the draft is ready, choose **Review**. Fill any remaining blanks.
 If **Goes to** lists several people, mecha uses reply-all. The card names
 any planned address the reply will miss and any file mecha found but

@@ -4,6 +4,7 @@
   import { commentAction } from './task-view.js';
   import { progressLabel, runHref } from './work-brief.js';
   import { reconcilePlanned } from './draft-card.js';
+  import FileViewer from './FileViewer.svelte';
   import WorkBrief from './WorkBrief.svelte';
   import CommentBox from './CommentBox.svelte';
 
@@ -12,6 +13,7 @@
   let data = $state(untrack(() => initial));
   let open = $state(untrack(() => opened));
   let height = $state(410);
+  let report = $state('');
   let dragging;
   let busy = $state(false);
   let error = $state('');
@@ -159,6 +161,9 @@
     <div class="bar">
       {#if progress}
         <a href={runHref(progress)}>{progressLabel(progress)}</a>
+        {#if progress.state === 'done' && progress.report}
+          <button onclick={() => report = `/api/chat/${encodeURIComponent(progress.report)}/file?path=report.md&report=${encodeURIComponent(progress.session)}`}>Open report</button>
+        {/if}
         {#if progress.draft}<a href={'#mail/drafts/'+encodeURIComponent(progress.draft)}>{progress.reminder ? 'Review reminder' : 'Review'}</a>{/if}
         <a href={'#chat/'+encodeURIComponent(progress.session)}>Transcript</a>
         {#if ended}
@@ -201,7 +206,7 @@
     {/if}
     <div class="bar heading">
       <strong>{agreed ? 'Agreed' : 'Work plan'}</strong>
-      <span class="state" role="status">{ended ? 'Work ended' : requestCount ? 'Start sends ' + sendingWhat + ' from ' + thread.account + '.' : 'You send the finished draft.'}</span>
+      <span class="state" role="status">{ended ? 'Work ended' : requestCount ? 'Start sends ' + sendingWhat + ' from ' + thread.account + '.' : data?.brief?.deliverable === 'report' ? 'mecha saves a report.' : data?.brief?.deliverable === 'decision' ? 'Your answer ends the job.' : 'You send the finished draft.'}</span>
       {#if data?.busy}{@render planProgress()}{/if}
       {#if data?.brief && !agreed}
         <button disabled={waiting || !!filling} onclick={() => { editing = !editing; error = ''; }}>{editing ? 'Cancel edits' : 'Edit'}</button>
@@ -257,6 +262,10 @@
   {/if}
   {#if error}<div role="alert">{error} <button onclick={() => { error = ''; editing = false; filling = null; refresh(); }}>Reload plan</button></div>{/if}
 </div>
+
+{#if report}
+  <FileViewer url={report} name="report.md" onclose={() => report = ''} />
+{/if}
 
 <style>
   .work-row { background:var(--surface); border-top:1px solid var(--accent-700); color:var(--text); font:14px/1.45 var(--sans); overflow-wrap:anywhere; flex:none; }

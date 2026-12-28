@@ -17,7 +17,7 @@ use mecha_core::{
     message::{Block, Role},
     session::{Record, RunConfig, Session, SessionKind, SessionMeta},
     work,
-    work_brief::{planning, Act, Brief, Status, Store, Thread},
+    work_brief::{planning, Act, Brief, Deliverable, Status, Store, Thread},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -287,6 +287,9 @@ impl Progress {
         let word = if item.status == Status::Dropped {
             "stopped"
         } else if item.deliverable_id.is_some() {
+            if item.report_sha256 == item.deliverable_id {
+                p["report"] = json!(task);
+            }
             "done"
         } else {
             let active = self
@@ -388,6 +391,13 @@ impl Progress {
                 }
             } else if running {
                 "working"
+            } else if item.report_sha256.is_none()
+                && item
+                    .approved
+                    .as_ref()
+                    .is_some_and(|b| b.deliverable == Deliverable::Report)
+            {
+                "no_report"
             } else {
                 "failed"
             }
@@ -930,6 +940,215 @@ mod tests {
         let poll = Progress::default();
         assert_eq!(poll.of(&end)?["state"], "done");
         assert!(poll.stores.get().is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn local_deliveries_close_the_board_once_and_only_the_report_opens() -> Result<()> {
+        use crate::{
+            commands::{questions, tasks},
+            testenv::{GraphBin, HomeGuard},
+            GlobalOpts,
+        };
+        use mecha_core::{
+            closure::{Actor, ClosureStore, Surface},
+            outbox::{OutboxRoute, OutboxStore},
+            questions::ParkingAsker,
+            work_brief::{execution::Execution, REPORT_FILE},
+        };
+        use std::fs;
+
+        for (kind, done, actor, surface) in [
+            ("report", "report_saved", Actor::Harness, Surface::Report),
+            (
+                "decision",
+                "decision_recorded",
+                Actor::Owner,
+                Surface::Decision,
+            ),
+        ] {
+            let home = HomeGuard::new("row-delivery");
+            let graph =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../eval/fixtures/board_server.py");
+            let _bin = GraphBin::new(&home, &format!("exec python3 {graph:?}"));
+            fs::write(home.dir.join("config.toml"), format!(
+                "[features]\ngraph=true\n[[mcp]]\nname='graph'\ncommand={:?}\n[mcp.env]\nMECHA_FIXTURE_DIR={:?}\n",
+                home.dir.join("graph"),home.dir))?;
+            let global = GlobalOpts {
+                global_config_only: true,
+                ..Default::default()
+            };
+            let task = "task-elm";
+            let key = Thread {
+                account: "desk".into(),
+                thread_id: "leaf".into(),
+            };
+            let board = home.dir.join("board.json");
+            fs::write(&board,json!({"v":1,"next":2,"tasks":[{"id":task,"name":"Tiles","status":"waiting","session":"oak",
+                "captured_from":{"kind":"mail","id":"leaf","account":"desk"}}]}).to_string())?;
+            let store = Store::in_home(&home.dir);
+            let brief = serde_json::from_value(json!({
+                "deliverable":kind, "preview":{"text":"Tiles","blanks":[]},
+                "steps":[{"by":"mecha","text":"Compare tiles."}],"people_to_ask":[],
+                "done_when":{"kind":done,"id":"claim"}
+            }))?;
+            store
+                .apply(
+                    &key,
+                    Act::Plan {
+                        session_id: "plan".into(),
+                        take: false,
+                    },
+                    None,
+                )
+                .await?;
+            let proposed = store
+                .apply(
+                    &key,
+                    Act::Propose {
+                        session_id: "plan".into(),
+                        brief,
+                    },
+                    None,
+                )
+                .await?;
+            store
+                .apply(&key, Act::AgreeUnder(task.into()), None)
+                .await?;
+            let item = store
+                .apply(
+                    &key,
+                    Act::Agree {
+                        version: proposed.version(),
+                    },
+                    None,
+                )
+                .await?;
+            let workspace = work::ensure(task)?;
+            let session = Session::create(
+                &Session::default_dir()?,
+                SessionMeta {
+                    id: "oak".into(),
+                    created_at: chrono::Utc::now(),
+                    provider: "script".into(),
+                    model: "script".into(),
+                    workspace: workspace.clone(),
+                    title: None,
+                    kind: Some(SessionKind::Task),
+                },
+            )?;
+            let mut agent = super::super::chat::test_agent();
+            agent.ctx_mut().workspace = workspace.clone();
+            let route = OutboxRoute::new(OutboxStore::open(home.dir.join("outbox"))?, [], []);
+            route.task.set(task.into()).unwrap();
+            agent.set_outbox(Arc::new(route));
+            let qs = Arc::new(QuestionStore::open(QuestionStore::default_root()?)?);
+            let asker = Arc::new(ParkingAsker::new(qs.clone(), "oak", Some(task.into())));
+            let flows = WorkflowStore::default_store()?;
+            let guard = flows.start_task(
+                task,
+                "Tiles",
+                "oak",
+                &workspace,
+                mecha_core::notification::StartedBy::Owner,
+                chrono::Utc::now(),
+            )?;
+            let report = Execution::install(
+                &mut agent,
+                store.clone(),
+                &item,
+                &session,
+                &mut Conversation::new(),
+                guard.run_id(),
+                Some(&asker),
+            )?;
+            if let Some(report) = report {
+                flows.finish_task(
+                    task,
+                    guard.run_id(),
+                    false,
+                    vec![],
+                    vec![],
+                    chrono::Utc::now(),
+                )?;
+                assert_eq!(
+                    Progress::default().of(&store.get(&key)?.unwrap())?["state"],
+                    "no_report"
+                );
+                fs::write(workspace.join(REPORT_FILE), "Blue tiles")?;
+                report.finish(StopCause::Completed)?.unwrap();
+                let saved = store.get(&key)?.unwrap();
+                assert!(tasks::finish_local(&global, &store, &saved).await?);
+                // Replay the crash after the board moved but before binding.
+                let path = fs::read_dir(home.dir.join("work-briefs"))?
+                    .flatten()
+                    .map(|e| e.path())
+                    .find(|p| p.extension().is_some_and(|e| e == "json"))
+                    .unwrap();
+                fs::write(path, serde_json::to_vec(&saved)?)?;
+                assert!(tasks::finish_local(&global, &store, &saved).await?);
+                assert_eq!(
+                    Progress::default().of(&store.get(&key)?.unwrap())?["report"],
+                    task
+                );
+                let open = || {
+                    super::super::files::download(
+                        State(super::super::tests::test_state()),
+                        axum::extract::Path(task.into()),
+                        axum::extract::Query(super::super::files::DownloadQuery {
+                            path: REPORT_FILE.into(),
+                            report: Some("oak".into()),
+                        }),
+                    )
+                };
+                assert_eq!(open().await.status(), StatusCode::OK);
+                fs::write(workspace.join(REPORT_FILE), "Changed")?;
+                assert_eq!(open().await.status(), StatusCode::NOT_FOUND);
+            } else {
+                let tool = agent.registry().get("ask_decision").unwrap().clone();
+                assert!(
+                    !tool
+                        .call(
+                            json!({"question":"Which tile?","options":["Blue","Gold"]}),
+                            agent.ctx()
+                        )
+                        .await?
+                        .is_error
+                );
+                flows.finish_task(
+                    task,
+                    guard.run_id(),
+                    false,
+                    vec![],
+                    asker.parked(),
+                    chrono::Utc::now(),
+                )?;
+                let id = asker.parked().remove(0);
+                questions::run(
+                    &global,
+                    questions::Args {
+                        cmd: Some(questions::Cmd::Answer {
+                            question: id.clone(),
+                            answer: vec!["Gold".into()],
+                            plan_answers: None,
+                            unattended: true,
+                        }),
+                    },
+                )
+                .await?;
+                assert_eq!(qs.get(&id)?.answer.as_deref(), Some("Gold"));
+                assert_eq!(store.get(&key)?.unwrap().deliverable_id, Some(id));
+            }
+            let end = store.get(&key)?.unwrap();
+            assert_eq!(Progress::default().of(&end)?["state"], "done");
+            assert!(!tasks::finish_local(&global, &store, &end).await?);
+            let board: Value = serde_json::from_slice(&fs::read(board)?)?;
+            assert_eq!(board["tasks"][0]["status"], "done");
+            assert_eq!(board["events"][0]["actor"], actor.as_str());
+            let moves = ClosureStore::open(ClosureStore::default_root()?)?.transitions()?;
+            assert_eq!(moves.len(), 1);
+            assert_eq!((moves[0].actor, moves[0].surface), (actor, surface));
+        }
         Ok(())
     }
 

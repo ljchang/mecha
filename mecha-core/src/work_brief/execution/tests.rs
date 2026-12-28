@@ -102,18 +102,37 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Result<Self> {
+        Self::job(Deliverable::Reply)
+    }
+
+    fn job(kind: Deliverable) -> Result<Self> {
         let dir = TestDir::new("brief-run");
         let store = Store::in_home(&dir);
         let key = Thread {
             account: "mint".into(),
             thread_id: "spruce".into(),
         };
-        let brief = serde_json::from_value(json!({
+        let mut brief: Brief = serde_json::from_value(json!({
             "deliverable":"reply","goes_to":{"addresses":[{"address":"a@example.test"}]},
             "preview":{"text":"{{count}} at {{where}}.","blanks":[{"name":"count","source":{"kind":"read","tool":"read_tiles"}},{"name":"where","source":{"kind":"owner"}}]},
             "steps":[{"by":"mecha","text":"Count tiles"}],"people_to_ask":[],
             "done_when":{"kind":"reply_sent","id":"spruce"}
         }))?;
+        if kind != Deliverable::Reply {
+            brief.deliverable = kind;
+            brief.done_when.id = "model-claim".into();
+            brief.done_when.kind = match kind {
+                Deliverable::Report => DoneKind::ReportSaved,
+                Deliverable::Decision => DoneKind::DecisionRecorded,
+                Deliverable::NewMessage => DoneKind::MessageSent,
+                _ => unreachable!(),
+            };
+            if kind == Deliverable::NewMessage {
+                brief.goes_to.as_mut().unwrap().subject = Some("Tiles".into());
+            } else {
+                brief.goes_to = None;
+            }
+        }
         store.record(
             &key,
             Act::Plan {
@@ -217,6 +236,7 @@ impl Fixture {
             session,
             &mut convo,
             run,
+            None,
         )?;
         convo.push(Message::user(item.opening()?));
         session.record_messages(&[], &convo.messages)?;
@@ -477,41 +497,54 @@ async fn own_thread_and_owner_blanks_do_not_accept_recorded_calls() -> Result<()
 
 #[tokio::test]
 async fn only_a_confirmed_deliverable_on_the_approved_account_and_thread_counts() -> Result<()> {
-    let f = Fixture::new()?;
-    f.attempt(
-        &f.session()?,
-        "first",
-        vec![
-            fetch(),
-            call("draft", "mail_reply", json!({"thread_id":"spruce"})),
-        ],
-    )
-    .await?;
-    let store = OutboxStore::open(f.dir.join("outbox"))?;
-    let mut draft = store.items_strict()?.remove(0);
-    let item = f.store.for_task("tile-task")?.unwrap();
-    assert!(!item.confirmed(&draft));
-    draft.args["body_markdown"] = json!("seven at noon.");
-    let receipt = MailReceipt {
-        account: "mint".into(),
-        thread_id: "spruce".into(),
-        message_id: "leaf".into(),
-        recipients: vec!["a@example.test".into()],
-    };
-    draft.status = "sent".into();
-    draft.mail_receipt = Some(receipt.clone());
-    assert!(!item.confirmed(&draft));
-    let owner = crate::closure::Actor::Owner;
-    store.update_args(&draft.id, draft.args, owner)?;
-    store.begin_delivery(&draft.id)?;
-    let mut sent =
-        store.resolve_with_receipt(&draft.id, "sent", None, None, owner, Some(receipt))?;
-    assert!(item.confirmed(&sent));
-    sent.mail_receipt.as_mut().unwrap().account = "another".into();
-    assert!(!item.confirmed(&sent));
-    sent.mail_receipt.as_mut().unwrap().account = "mint".into();
-    sent.mail_receipt.as_mut().unwrap().thread_id = "other".into();
-    assert!(!item.confirmed(&sent));
+    for (kind, tool, args) in [
+        (
+            Deliverable::Reply,
+            "mail_reply",
+            json!({"thread_id":"spruce"}),
+        ),
+        (
+            Deliverable::NewMessage,
+            "mail_send",
+            json!({"to":"a@example.test"}),
+        ),
+    ] {
+        let f = Fixture::job(kind)?;
+        f.attempt(
+            &f.session()?,
+            "first",
+            vec![fetch(), call("draft", tool, args)],
+        )
+        .await?;
+        let store = OutboxStore::open(f.dir.join("outbox"))?;
+        let mut draft = store.items_strict()?.remove(0);
+        let item = f.store.for_task("tile-task")?.unwrap();
+        assert!(!item.confirmed(&draft));
+        draft.args["body_markdown"] = json!("seven at noon.");
+        let receipt = MailReceipt {
+            account: "mint".into(),
+            thread_id: "spruce".into(),
+            message_id: "leaf".into(),
+            recipients: vec!["a@example.test".into()],
+        };
+        draft.status = "sent".into();
+        draft.mail_receipt = Some(receipt.clone());
+        assert!(!item.confirmed(&draft));
+        let owner = crate::closure::Actor::Owner;
+        store.update_args(&draft.id, draft.args, owner)?;
+        store.begin_delivery(&draft.id)?;
+        let mut sent =
+            store.resolve_with_receipt(&draft.id, "sent", None, None, owner, Some(receipt))?;
+        assert!(item.confirmed(&sent));
+        sent.mail_receipt.as_mut().unwrap().account = "another".into();
+        assert!(!item.confirmed(&sent));
+        sent.mail_receipt.as_mut().unwrap().account = "mint".into();
+        sent.mail_receipt.as_mut().unwrap().thread_id = "other".into();
+        assert_eq!(item.confirmed(&sent), kind == Deliverable::NewMessage);
+        sent.mail_receipt.as_mut().unwrap().recipients.clear();
+        assert!(!item.confirmed(&sent));
+        assert!(f.store.local_delivery(&item)?.is_none());
+    }
     Ok(())
 }
 
@@ -962,6 +995,172 @@ async fn several_requests_end_with_the_brief_or_its_planning_session() -> Result
             }
         }
         assert!(flows.get("tile-task")?.wait.is_none(), "{action}");
+    }
+    Ok(())
+}
+
+#[test]
+fn only_a_changed_finished_report_from_this_run_can_bind() -> Result<()> {
+    use crate::agent::StopCause;
+    use std::{fs, os::unix::fs::symlink};
+    let f = Fixture::job(Deliverable::Report)?;
+    let folder = f.dir.join("work/tile-task");
+    fs::create_dir_all(&folder)?;
+    let file = folder.join(REPORT_FILE);
+    let session = f.session()?;
+    let begin = || -> Result<Report> {
+        let mut agent = f.agent(vec![])?;
+        agent.ctx_mut().workspace = folder.clone();
+        let item = f.store.for_task("tile-task")?.unwrap();
+        assert!(item.opening()?.contains("report.md"));
+        Ok(Execution::install(
+            &mut agent,
+            f.store.clone(),
+            &item,
+            &session,
+            &mut Conversation::new(),
+            &Session::new_id(),
+            None,
+        )?
+        .unwrap())
+    };
+    let done = StopCause::Completed;
+    assert!(begin()?.finish(done)?.is_none());
+    for bytes in [
+        vec![],
+        b"   \n".to_vec(),
+        vec![255],
+        vec![b'a'; 1024 * 1024 + 1],
+        b"See {{ Other }}.".to_vec(),
+    ] {
+        let run = begin()?;
+        fs::write(&file, bytes)?;
+        assert!(run.finish(done)?.is_none());
+    }
+    fs::remove_file(&file)?;
+    let run = begin()?;
+    fs::create_dir(&file)?;
+    assert!(run.finish(done)?.is_none());
+    fs::remove_dir(&file)?;
+    for target in [f.dir.join("outside"), folder.join("inside")] {
+        let run = begin()?;
+        fs::write(&target, "Seven tiles")?;
+        symlink(target, &file)?;
+        assert!(run.finish(done)?.is_none());
+        fs::remove_file(&file)?;
+    }
+    let run = begin()?;
+    fs::write(&file, "Old")?;
+    assert!(run.finish(StopCause::Stopped)?.is_none());
+    let run = begin()?;
+    fs::write(&file, "Old")?;
+    assert!(run.finish(done)?.is_none());
+    let old = f.store.for_task("tile-task")?.unwrap();
+    let wire = serde_json::to_value(&old)?;
+    assert!(wire.get("report_sha256").is_none() && wire.get("decision_question").is_none());
+    let old: Item = serde_json::from_value(wire)?;
+    assert!(!old.ended() && f.store.local_delivery(&old)?.is_none());
+    let stale = begin()?;
+    let run = begin()?;
+    fs::write(&file, "Seven tiles")?;
+    assert!(stale.finish(done).is_err());
+    run.finish(done)?.unwrap();
+    let saved = f.store.for_task("tile-task")?.unwrap();
+    let id = f.store.local_delivery(&saved)?.unwrap();
+    assert!(crate::carried::is_sha256(id));
+    assert_eq!(f.store.report(&saved)?, b"Seven tiles");
+    assert!(f.store.bind_delivery(&saved, "model-claim").is_err());
+    let end = f.store.bind_delivery(&saved, id)?;
+    assert!(end.ended() && f.store.local_delivery(&end)?.is_none());
+    assert_eq!(
+        f.store.bind_delivery(&saved, id)?.deliverable_id.as_deref(),
+        Some(id)
+    );
+    fs::write(&file, "Other")?;
+    assert!(f.store.report(&end).is_err());
+    let next = f.store.record(
+        &end.thread,
+        Act::Plan {
+            session_id: "next".into(),
+            take: false,
+        },
+    )?;
+    assert!(!next.ended() && next.report_sha256.is_none());
+    assert!(f.store.bind_delivery(&saved, id).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_the_parked_decision_accepts_the_owners_answer() -> Result<()> {
+    use crate::questions::{ParkingAsker, QuestionStore};
+    for action in ["dismiss", "abandon", "answer", "drop"] {
+        let f = Fixture::job(Deliverable::Decision)?;
+        let session = f.session()?;
+        let questions = Arc::new(QuestionStore::open(f.dir.join("questions"))?);
+        let asker = Arc::new(ParkingAsker::new(
+            questions.clone(),
+            &session.meta.id,
+            f.item.task_id.clone(),
+        ));
+        let mut agent = f.agent(vec![])?;
+        Execution::install(
+            &mut agent,
+            f.store.clone(),
+            &f.item,
+            &session,
+            &mut Conversation::new(),
+            "run",
+            Some(&asker),
+        )?;
+        let ask = agent.registry().get("ask_decision").unwrap().clone();
+        let options = vec!["Blue".to_string(), "Gold".to_string()];
+        let input = json!({"question":"Which tile?", "options":options});
+        let side = || {
+            questions.park(
+                "Your answer ends this job. Which tile?",
+                options.clone(),
+                &session.meta.id,
+                f.item.task_id.clone(),
+                None,
+                f.item.taint(),
+                None,
+            )
+        };
+        let before = side()?;
+        assert!(!ask.call(input.clone(), agent.ctx()).await?.is_error);
+        assert!(ask.call(input, agent.ctx()).await?.is_error);
+        assert_eq!(asker.parked().len(), 1);
+        let id = &asker.parked()[0];
+        let after = side()?;
+        let item = f.store.for_task("tile-task")?.unwrap();
+        assert_eq!(item.decision_question.as_ref(), Some(id));
+        assert!(f.store.bind_delivery(&item, id).is_err());
+        for q in [before, after] {
+            assert!(!item.asks_decision(&questions.answer(&q.id, "Blue")?));
+            assert!(f.store.local_delivery(&item)?.is_none());
+        }
+        match action {
+            "dismiss" => {
+                questions.dismiss(id)?;
+            }
+            "abandon" => {
+                questions.abandon(id)?;
+            }
+            "drop" => {
+                questions.answer(id, "Gold")?;
+                f.store.record(&item.thread, Act::DropTask)?;
+                assert!(f.store.bind_delivery(&item, id).is_err());
+            }
+            _ => {
+                questions.answer(id, "Gold")?;
+                let saved = f.store.local_delivery(&item)?.unwrap();
+                assert_eq!(saved, id);
+                assert!(f.store.bind_delivery(&item, saved)?.ended());
+                continue;
+            }
+        }
+        let current = f.store.get(&item.thread)?.unwrap();
+        assert!(current.deliverable_id.is_none() && f.store.local_delivery(&current)?.is_none());
     }
     Ok(())
 }
