@@ -77,11 +77,11 @@ export function keyAct(e) {
   return [...(e.key ?? '')].length === 1 ? { kind: 'text', text: e.key } : null;
 }
 
-// Quote the control from the step record. The request itself comes only
+// The control as the step record names it, shown as text. The request itself comes only
 // from the vault, including the words that describe a standing permission.
 export function lastPressed(steps) {
   const step = steps?.findLast((s) => ['click', 'choose', 'type'].includes(s.action) && s.on);
-  return step ? JSON.stringify(step.on) : '';
+  return step ? step.on : '';
 }
 
 export function heldProblem(status) {

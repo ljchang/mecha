@@ -70,9 +70,9 @@ assert.deepEqual(modes, ['running', 'paused', 'yours']);
 for (const mode of modes) assert.notEqual(modeLine(mode), modeLine(undefined));
 
 import { heldProblem, lastPressed, passkeyProblem, passkeyAnswer, passkeyOptions } from '../src/lib/browser-view.js';
-assert.equal(lastPressed([{ action: 'click', on: 'button "Save"' }, { action: 'read' }]), JSON.stringify('button "Save"'));
+assert.equal(lastPressed([{ action: 'click', on: 'button "Save"' }, { action: 'read' }]), 'button "Save"');
 assert.equal(lastPressed([{ action: 'open', on: 'address' }]), '');
-assert.equal(lastPressed([{ action: 'type', on: '<tag>', with: 'private' }]), '"<tag>"');
+assert.equal(lastPressed([{ action: 'type', on: '<tag>', with: 'private' }]), '<tag>');
 assert.match(heldProblem(408), /time ran out/);
 assert.match(heldProblem(410), /site was closed/);
 assert.match(passkeyProblem('AbortError'), /cancelled/);
