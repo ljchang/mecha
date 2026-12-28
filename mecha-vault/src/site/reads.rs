@@ -75,19 +75,30 @@ pub(crate) struct Candidate {
     pub id: String,
     pub write: Write,
     paused: Option<(String, String)>,
-    exchange: Exchange,
+    exchange: Option<Exchange>,
+    /// It is a page's own next page, and that page answers nothing until it
+    /// is let go or dropped.
+    leaves: bool,
 }
+
+/// The kinds of request whose response is stopped too: what a page or a
+/// worker is made from, `Other` being a worker's own script.
+const ANSWERED: [&str; 3] = ["Document", "Script", "Other"];
 
 /// A request and its answer: the network's own id, which a redirect keeps,
 /// and the address, which it may change.
 type Exchange = (String, String);
 
-fn exchange(event: &Event) -> Exchange {
+/// None for a request whose response is not stopped, since what looks like
+/// its answer is a new request.
+fn exchange(event: &Event) -> Option<Exchange> {
     let p = &event.params;
-    (
-        text(&p["networkId"]).into(),
-        text(&p["request"]["url"]).into(),
-    )
+    ANSWERED.contains(&text(&p["resourceType"])).then(|| {
+        (
+            text(&p["networkId"]).into(),
+            text(&p["request"]["url"]).into(),
+        )
+    })
 }
 
 impl Candidate {
@@ -162,6 +173,7 @@ pub(crate) type Check =
 #[derive(Default)]
 pub struct Reads {
     writes: Mutex<Writes>,
+    holding: tokio::sync::Notify,
     check: Option<Check>,
 
     refused: Mutex<BTreeSet<Refused>>,
@@ -216,8 +228,15 @@ impl Reads {
         let mut all = locked(&self.writes);
         let at = all.held.iter().position(|c| c.id == id)?;
         let taken = all.held.remove(at);
-        all.gone.insert(taken.exchange.clone());
+        all.gone.extend(taken.exchange.clone());
         Some(taken)
+    }
+
+    /// Returns once a page's own next page is held.
+    pub(super) async fn leaving(&self) {
+        while !locked(&self.writes).held.iter().any(|c| c.leaves) {
+            self.holding.notified().await;
+        }
     }
 
     pub(super) async fn clear(&self, cdp: &Cdp) {
@@ -238,7 +257,7 @@ impl Reads {
         // redirect's status on the request the redirect makes, and that one
         // is a new write.
         let answered = p["responseErrorReason"].is_string() || p["responseStatusCode"].is_u64();
-        if answered && locked(&self.writes).gone.remove(&exchange(event)) {
+        if answered && exchange(event).is_some_and(|e| locked(&self.writes).gone.remove(&e)) {
             return Decision::Ordinary;
         }
         let address = text(&request["url"]);
@@ -275,7 +294,7 @@ impl Reads {
             return Decision::Stop;
         }
         if kind.as_ref().is_some_and(|k| allowed.contains(k)) {
-            locked(&self.writes).gone.insert(exchange(event));
+            locked(&self.writes).gone.extend(exchange(event));
             return Decision::Continue;
         }
         let mut all = locked(&self.writes);
@@ -288,7 +307,9 @@ impl Reads {
                     write,
                     paused: Some((session.clone(), id.into())),
                     exchange: exchange(event),
+                    leaves: p["resourceType"] == "Document",
                 });
+                self.holding.notify_one();
                 return Decision::Hold;
             }
         }
@@ -307,6 +328,7 @@ impl Reads {
             write,
             paused: None,
             exchange: exchange(event),
+            leaves: false,
         });
         Decision::Stop
     }
@@ -353,12 +375,10 @@ impl Reads {
             json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}),
         )
         .await?;
-        // The kinds of response a page or a worker is made from, `Other`
-        // being a worker's own script. What a page fetches is not replaced:
-        // it can be endless.
+        // What a page fetches is not replaced: it can be endless.
         let mut patterns = vec![json!({"urlPattern": "*"})];
         patterns.extend(
-            ["Document", "Script", "Other"].map(
+            ANSWERED.map(
                 |of| json!({"urlPattern": "*", "requestStage": "Response", "resourceType": of}),
             ),
         );
@@ -587,7 +607,8 @@ mod tests {
         let act = reads.acting(&Step::Click {
             reference: "e1".into(),
         });
-        let first = event(1, own);
+        let mut first = event(1, own);
+        first.params["resourceType"] = "Document".into();
         assert!(matches!(reads.decide(&first, true), Decision::Hold));
         let candidate = reads.take("w1").unwrap();
         let site = acme().digest();
@@ -601,10 +622,15 @@ mod tests {
         assert!(matches!(reads.decide(&redirected, true), Decision::Stop));
         // The answer to the write that was let go passes, once. The same
         // status on a write that was not is no answer, wherever it leads.
-        let mut answer = event(1, own);
+        let mut answer = first.clone();
         answer.params["responseStatusCode"] = 307.into();
         assert!(matches!(reads.decide(&answer, true), Decision::Ordinary));
         assert!(matches!(reads.decide(&answer, true), Decision::Stop));
+        // The answer to a fetch is not stopped, so none is waited for.
+        let mut fetched = event(2, own);
+        fetched.params["resourceType"] = "Fetch".into();
+        fetched.params["responseStatusCode"] = 307.into();
+        assert!(matches!(reads.decide(&fetched, true), Decision::Stop));
         redirected.params["request"]["url"] = "https://app.acme.example/again".into();
         redirected.params["responseStatusCode"] = 307.into();
         assert!(matches!(reads.decide(&redirected, true), Decision::Stop));

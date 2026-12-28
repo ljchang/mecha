@@ -157,6 +157,7 @@ fetch('/said?home-ran');
 <button onclick="fetch('/once',{method:'POST',body:'one'}).then(()=>document.title='Done')">Once</button>
 <button onclick="fetch('/move',{method:'POST',body:'two'})">Move</button>
 <button onclick="fetch('/end',{method:'POST',body:'three'})">End</button>
+<form method=post action="/plain"><input name=q aria-label="Word"><button>Plain</button></form>
 <script>
 navigator.sendBeacon('/background','beacon');
 for (const name of ['read','miss']) {
@@ -177,6 +178,7 @@ for (const name of ['read','miss']) {
             "text/html",
             "<title>Orders</title><h1>Two orders</h1>".into(),
         ),
+        "/plain" => ("text/html", "<h1>Sent plainly</h1>".into()),
         "/found" => ("text/html", "<h1>Found lamp</h1>".into()),
         "/form" => (
             "text/html",
@@ -498,4 +500,67 @@ async fn a_write_and_its_307_in_a_bare_chrome() {
     view.end().await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(arrivals(), ["/list", "/once", "/move"]);
+}
+
+/// An ordinary form's request is the page's own navigation. Held, it is said
+/// at once; dropped, the page is there again; let go, it leads on.
+pub(super) async fn a_plain_form_is_held_at_once(view: &View, site: &Writer) {
+    use super::drive::Step;
+    let reads = view.reads.as_ref().unwrap();
+    let on = |page: &str, name: &str| {
+        let line = page.lines().find(|l| l.contains(name));
+        let line = line.unwrap_or_else(|| panic!("no {name} in {page}"));
+        let (_, reference) = line.rsplit_once('[').unwrap();
+        reference.trim_end_matches(']').to_string()
+    };
+    for enter in [false, true] {
+        let page = view.step(&Step::Read).await.unwrap();
+        assert!(reads.rows().0.is_empty());
+        let step = match enter {
+            false => Step::Click {
+                reference: on(&page, "button \"Plain\""),
+            },
+            true => Step::Type {
+                reference: on(&page, "textbox \"Word\""),
+                text: "lamp".into(),
+                submit: true,
+            },
+        };
+        let began = std::time::Instant::now();
+        let said = view.step(&step).await.unwrap();
+        let took = began.elapsed();
+        assert!(took < Duration::from_secs(5), "{took:?}: {said}");
+        assert!(said.starts_with("(done."), "{said}");
+        assert_eq!(reads.rows().0[0].path, "/plain");
+        assert!(!site.posts.lock().unwrap().iter().any(|p| p == "/plain"));
+    }
+    let held = reads.rows().0[0].id.clone();
+    let held = reads.take(&held).unwrap();
+    assert_eq!(held.write.body, "q=lamp");
+    held.settle(&view.cdp, true).await.unwrap();
+    let mut page = String::new();
+    for _ in 0..50 {
+        page = view.step(&Step::Read).await.unwrap();
+        if page.contains("Sent plainly") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(page.contains("Sent plainly"), "{page}");
+    let posts = site.posts.lock().unwrap().clone();
+    assert_eq!(posts.iter().filter(|p| *p == "/plain").count(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MECHA_TEST_CHROME"]
+async fn a_plain_form_in_a_bare_chrome() {
+    use super::view::Place;
+    let site = Writer::start().await;
+    let profile = tempfile::tempdir().unwrap();
+    let (cdp, _child) = bare(profile.path());
+    let home = site.home().replace("/home", "/writes");
+    let place = Place::served(&home, "me").opened(true);
+    let view = View::over(cdp, place).await.unwrap();
+    a_plain_form_is_held_at_once(&view, &site).await;
 }

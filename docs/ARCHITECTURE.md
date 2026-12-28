@@ -5004,7 +5004,10 @@ not break. The live view, a sign-in, a reading and the look for a new site open 
   can load assets where the owner must never be asked to send a write.
   Only a complete, password-checked request can match a signed kind or
   be held. A fresh Fetch event faces the rule again, including a 307: a
-  status on a write that was never let go is not read as its answer.
+  status on a write that was never let go is not read as its answer. An
+  ordinary form's request is its page's own navigation, and Chrome does not
+  describe that page while it is held: the step ends there and says so. It
+  once waited 50 s and told the driver a press that worked had failed.
   One signature binds the site digest, reading, question, pause, method,
   full address, content type, body digest and act. The two permissions
   alone take the web origin. Setup keeps stored kinds by default and
