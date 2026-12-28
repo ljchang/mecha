@@ -75,6 +75,19 @@ pub(crate) struct Candidate {
     pub id: String,
     pub write: Write,
     paused: Option<(String, String)>,
+    exchange: Exchange,
+}
+
+/// A request and its answer: the network's own id, which a redirect keeps,
+/// and the address, which it may change.
+type Exchange = (String, String);
+
+fn exchange(event: &Event) -> Exchange {
+    let p = &event.params;
+    (
+        text(&p["networkId"]).into(),
+        text(&p["request"]["url"]).into(),
+    )
 }
 
 impl Candidate {
@@ -131,6 +144,8 @@ struct Writes {
     w: usize,
     r: usize,
     incomplete: bool,
+    /// Writes let go and not answered yet, each good for one answer.
+    gone: HashSet<Exchange>,
 }
 
 pub(super) struct Acting<'a>(&'a Reads);
@@ -180,11 +195,11 @@ impl Reads {
     }
 
     pub(crate) fn rows(&self) -> (Vec<Row>, Vec<Row>, bool) {
-        let all = locked(&self.writes);
+        let mut all = locked(&self.writes);
         (
             all.held.iter().map(Candidate::row).collect(),
             all.failed.iter().map(Candidate::row).collect(),
-            all.incomplete,
+            std::mem::take(&mut all.incomplete),
         )
     }
 
@@ -200,7 +215,9 @@ impl Reads {
     pub(crate) fn take(&self, id: &str) -> Option<Candidate> {
         let mut all = locked(&self.writes);
         let at = all.held.iter().position(|c| c.id == id)?;
-        Some(all.held.remove(at))
+        let taken = all.held.remove(at);
+        all.gone.insert(taken.exchange.clone());
+        Some(taken)
     }
 
     pub(super) async fn clear(&self, cdp: &Cdp) {
@@ -214,10 +231,14 @@ impl Reads {
         let p = &event.params;
         let request = &p["request"];
         let method = text(&request["method"]);
-        if p["responseErrorReason"].is_string()
-            || p["responseStatusCode"].is_u64()
-            || matches!(method, "GET" | "HEAD")
-        {
+        if matches!(method, "GET" | "HEAD") {
+            return Decision::Ordinary;
+        }
+        // An answer is one only to a write that was let go. Chrome may put a
+        // redirect's status on the request the redirect makes, and that one
+        // is a new write.
+        let answered = p["responseErrorReason"].is_string() || p["responseStatusCode"].is_u64();
+        if answered && locked(&self.writes).gone.remove(&exchange(event)) {
             return Decision::Ordinary;
         }
         let address = text(&request["url"]);
@@ -254,6 +275,7 @@ impl Reads {
             return Decision::Stop;
         }
         if kind.as_ref().is_some_and(|k| allowed.contains(k)) {
+            locked(&self.writes).gone.insert(exchange(event));
             return Decision::Continue;
         }
         let mut all = locked(&self.writes);
@@ -265,6 +287,7 @@ impl Reads {
                     id: id_for_driver,
                     write,
                     paused: Some((session.clone(), id.into())),
+                    exchange: exchange(event),
                 });
                 return Decision::Hold;
             }
@@ -283,6 +306,7 @@ impl Reads {
             id,
             write,
             paused: None,
+            exchange: exchange(event),
         });
         Decision::Stop
     }
@@ -574,6 +598,15 @@ mod tests {
         assert!(matches!(reads.decide(&redirected, true), Decision::Hold));
         assert_ne!(digest(&reads.take("w2").unwrap()), signed);
         drop(act);
+        assert!(matches!(reads.decide(&redirected, true), Decision::Stop));
+        // The answer to the write that was let go passes, once. The same
+        // status on a write that was not is no answer, wherever it leads.
+        let mut answer = event(1, own);
+        answer.params["responseStatusCode"] = 307.into();
+        assert!(matches!(reads.decide(&answer, true), Decision::Ordinary));
+        assert!(matches!(reads.decide(&answer, true), Decision::Stop));
+        redirected.params["request"]["url"] = "https://app.acme.example/again".into();
+        redirected.params["responseStatusCode"] = 307.into();
         assert!(matches!(reads.decide(&redirected, true), Decision::Stop));
         assert_ne!(candidate.digest(site, "another", "q"), signed);
         assert_ne!(candidate.digest(Digest::of(b"new"), "turn", "q"), signed);
