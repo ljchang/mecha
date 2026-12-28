@@ -175,7 +175,21 @@ test('each section sorts newest first, including two running rows with starts', 
   assert.deepEqual(out.needs.map((r) => r.started_at), [at(9), at(3)]);
   assert.deepEqual(out.running.map((r) => r.started_at), [at(5), at(2)]);
   assert.deepEqual(out.finished.map((r) => r.started_at), [at(4), at(1)]);
-  assert.equal(resultLine({ ...out.running[0], turn: 4, tool: 'fs_read' }), 'Turn 4 · fs_read');
+  const row = out.running[0];
+  const line = (tool, more = 0) => resultLine({ ...row, live: { turn: 14, tool, more } });
+  assert.equal(line('fs_read'), 'turn 14 · reading a file');
+  assert.equal(line('web_search', 1), 'turn 14 · searching the web and 1 more');
+  assert.equal(line(null), 'turn 14 · thinking');
+  for (const [name, words] of [
+    ['mail__mail_get_thread', 'reading mail'], ['mail__mail_reply', 'drafting mail'],
+    ['mail__calendar_list_events', 'reading the calendar'], ['mail__calendar_hold', 'changing the calendar'],
+    ['kg_task_list', 'reading tasks'], ['kg_search', 'searching notes'], ['docs__docs_read', 'reading a document'],
+    ['files__fs_read', 'reading a file'], ['code', 'running code'],
+  ]) assert.equal(line(name), 'turn 14 · ' + words);
+  for (const name of ['lamp_tool', 'constructor', '__proto__']) {
+    assert.equal(line(name), 'turn 14 · using a tool');
+  }
+  assert.equal(resultLine({ ...row, turns: 4, current_tool: 'lamp_tool' }), 'In progress');
 });
 
 test('a waiting run with no question recorded stays in Needs you, and says so', () => {

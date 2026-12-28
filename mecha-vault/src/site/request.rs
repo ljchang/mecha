@@ -244,6 +244,21 @@ fn operation(value: &Value) -> bool {
         || value.pointer("/extensions/persistedQuery").is_some()
 }
 
+/// Whether something within is an operation that is not read as a query. A
+/// word that is searched for has no brace.
+fn hides_a_change(value: &Value) -> bool {
+    match value {
+        Value::Object(of) => {
+            let query = of.get("query").and_then(Value::as_str);
+            query.is_some_and(|q| q.contains('{') && !graphql::queries(q))
+                || value.pointer("/extensions/persistedQuery").is_some()
+                || of.values().any(hides_a_change)
+        }
+        Value::Array(of) => of.iter().any(hides_a_change),
+        _ => false,
+    }
+}
+
 fn pattern(mut value: Value) -> Option<Pattern> {
     // Several operations sent as one list. Any of them could be a mutation
     // whose numbers a JSON pattern would leave free.
@@ -268,6 +283,9 @@ fn pattern(mut value: Value) -> Option<Pattern> {
             shape(&mut value, true)?;
             return Some(Pattern::Graphql(value.to_string()));
         }
+    }
+    if hides_a_change(&value) {
+        return None;
     }
     shape(&mut value, false)?;
     Some(Pattern::Json(value.to_string()))
@@ -548,6 +566,13 @@ mod tests {
         assert!(kind(json!({"query":"mutation { x }"})).is_err());
         assert!(kind(json!([{"query":"mutation { x(n:1) }","variables":{"n":1}}])).is_err());
         assert!(kind(json!([{"n":1},{"extensions":{"persistedQuery":{"hash":"h"}}}])).is_err());
+        for within in [
+            json!({"query":"mutation($i: Int) { x(id: $i) }","variables":{"i":5}}),
+            json!({"extensions":{"persistedQuery":{"hash":"h"}}}),
+        ] {
+            assert!(kind(json!({"ops":[within]})).is_err());
+        }
+        assert!(kind(json!({"filter":{"query":"shoes"},"n":1})).is_ok());
         assert!(
             kind(json!({"query":"subscription { x }","extensions":{"persistedQuery":{}}})).is_err()
         );

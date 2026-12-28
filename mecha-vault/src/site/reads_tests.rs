@@ -399,6 +399,7 @@ async fn a_site_is_gone_through_in_a_bare_chrome() {
         .await
         .unwrap();
     assert!(off.contains("Orders"), "{off}");
+    assert!(off.starts_with("(not done: it leads to"), "{off}");
     for address in [
         format!("http://other.localhost:{}/orders", site.at.port()),
         "about:blank".into(),
@@ -782,6 +783,7 @@ pub(super) async fn new_tabs_are_held_to_the_rules(view: &View, site: &Writer) {
     }
     let said = press("Offsite").await;
     assert!(said.contains("Newtab"), "{said}");
+    assert!(said.starts_with("(not done: it leads to"), "{said}");
     for (n, name) in ["Newtab", "Opener", "Framed"].into_iter().enumerate() {
         let said = press(name).await;
         assert!(said.starts_with("(done."), "{name}: {said}");

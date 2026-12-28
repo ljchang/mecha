@@ -782,11 +782,17 @@ test('a dismissed question is history on the task card', () => {
 });
 
 test('the running card offers steering but no status move, and shows only run evidence', () => {
-  const html = draw({ ...live, run: { turn: 3, current_tool: 'read', summary: 'unverified' } }, { board: true });
+  const t = { ...live, run: { live: { turn: 3, tool: 'fs_read', more: 2 }, summary: 'unverified' } };
+  const row = { ...t.run, kind: 'task', task: t.id, state: 'running', questions: [] };
+  const html = draw(t, { board: true });
   assert.match(html, /Steer the live run/);
-  assert.match(html, /turn 3/);
-  assert.match(html, /read/);
-  assert.doesNotMatch(html, /unverified|Move…|work on it|>drop</);
+  const run = render(RunCard, { props: { row, now: 0 } }).body;
+  for (const card of [run, html, draw(t, { open: false, grouped: true })]) {
+    assert.match(card, /turn 3 · reading a file and 2 more/);
+    assert.doesNotMatch(card, /fs_read|unverified|Move…|work on it|>drop</);
+  }
+  assert.doesNotMatch(draw({ ...t, stalled: true }), /turn 3/);
+  assert.doesNotMatch(draw({ ...live, run: { turns: 9, current_tool: 'lamp_tool' } }), /turn 9|lamp_tool/);
 });
 
 test('an unsaved draft outranks a poll and never fills the instruction box', () => {

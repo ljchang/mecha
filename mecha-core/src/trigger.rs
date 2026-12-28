@@ -1715,7 +1715,7 @@ impl TriggerStore {
     /// rules — a marker beside the flock rather than the flock, a dead pid
     /// reading as not-running, a cancel file rather than a signal, and
     /// clearing both files. Two copies is two places for one of them to rot.
-    fn markers(&self) -> crate::runmarker::RunMarkers {
+    pub fn markers(&self) -> crate::runmarker::RunMarkers {
         crate::runmarker::RunMarkers::new(self.locks_dir())
     }
 

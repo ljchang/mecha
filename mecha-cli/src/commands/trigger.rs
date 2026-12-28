@@ -2287,7 +2287,10 @@ async fn run_agent(
     }
     progress.observe(&mut cx);
     let outcome = match attempt.check_retry(store, Utc::now()) {
-        Ok(()) => prepared.agent.run_in(&cx, &mut convo, None).await,
+        Ok(()) => {
+            let events = store.markers().events(&t.name, &session.meta.id);
+            prepared.agent.run_in(&cx, &mut convo, Some(events)).await
+        }
         Err(e) => Err(e),
     };
     progress.ended(&cx, &convo);
@@ -3408,9 +3411,7 @@ cat "$MECHA_HOME/events""#,
         let opened = body
             .find("open_run(&session, &mut convo, t, user)")
             .expect("run_agent opens its run through open_run");
-        let ran = body
-            .find("prepared.agent.run_in(&cx, &mut convo, None)")
-            .unwrap();
+        let ran = body.find(".run_in(&cx, &mut convo, Some(events))").unwrap();
         let armed = body.find("convo.taint.merge(check_taint)").unwrap();
         assert!(armed < opened && opened < ran);
     }
@@ -3991,7 +3992,7 @@ cat "$MECHA_HOME/events""#,
         let observe = body
             .find("progress.observe(&mut cx);")
             .expect("run_agent installs the observer");
-        let run = body.find(".run_in(&cx, &mut convo, None)").unwrap();
+        let run = body.find(".run_in(&cx, &mut convo, Some(events))").unwrap();
         let ended = body
             .find("progress.ended(&cx, &convo);")
             .expect("run_agent reads the run's ending into the observer");
