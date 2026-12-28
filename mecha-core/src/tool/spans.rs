@@ -52,6 +52,7 @@
 //! it has earned a place there; this is the form that is measured first.
 
 use super::{Capabilities, Tool, ToolCtx, ToolOutput};
+use crate::attempts::{self, Failure};
 use crate::embed::{self, Embedder, Task};
 use crate::message::{Block, Role};
 use crate::work_notes::{Entry, Kind, Note, Origin};
@@ -767,20 +768,23 @@ enum VectorKey {
 
 fn unembedded(
     index: &Path,
-    notes: Option<&BTreeMap<Hash, String>>,
+    notes: &BTreeMap<Hash, String>,
+    complete: bool,
 ) -> Result<Vec<(VectorKey, String)>> {
     let conn = open(index)?;
     let mut q = conn.prepare("SELECT id, text FROM spans WHERE vec IS NULL ORDER BY id")?;
     let mut rows = q
         .query_map([], |r| Ok((VectorKey::Passage(r.get(0)?), r.get(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
-    if let Some(notes) = notes {
+    if complete || !notes.is_empty() {
         let cached = conn
             .prepare("SELECT digest FROM note_vectors")?
             .query_map([], |row| row.get::<_, Hash>(0))?
             .collect::<Result<BTreeSet<_>, _>>()?;
+        // A digest cannot tell us which store supplied it. A partial
+        // read can add missing vectors but cannot establish any are stale.
         for digest in &cached {
-            if !notes.contains_key(digest) {
+            if complete && !notes.contains_key(digest) {
                 conn.execute("DELETE FROM note_vectors WHERE digest = ?1", [digest])?;
             }
         }
@@ -891,17 +895,6 @@ fn admitted(header: &str, trial: bool) -> Option<bool> {
         Some(Ok(Record::Meta(meta))) if meta.kind == Some(SessionKind::Web)
     )
     .then_some(true)
-}
-
-/// The owner switched notes off: nothing would read their vectors again or
-/// drop one, and the last read says nothing of now.
-fn drop_notes(index: &Path) -> Result<()> {
-    let mut conn = open(index)?;
-    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    tx.execute("DELETE FROM note_vectors", [])?;
-    tx.execute("DELETE FROM meta WHERE key = 'notes_readable'", [])?;
-    tx.commit()?;
-    Ok(())
 }
 
 /// Forget a session: every passage the index holds from it, and the mark
@@ -1154,6 +1147,7 @@ pub type NoteSource = Arc<dyn Fn() -> Result<Vec<Note>> + Send + Sync>;
 enum Key {
     Passage(i64),
     Entry(String),
+    Attempt(String, String),
 }
 
 #[derive(Clone)]
@@ -1164,24 +1158,115 @@ struct Work {
     topic: String,
 }
 
+/// Read current verdicts on every search. Only refresh consults the outbox.
+pub struct AttemptSource {
+    pub store: attempts::Store,
+    pub outbox: PathBuf,
+}
+
+#[derive(Clone)]
+enum Memory {
+    Note(Box<Work>),
+    Attempt {
+        /// Every verdict against the one attempt; never empty.
+        verdicts: Vec<Failure>,
+        words: String,
+        body: String,
+    },
+}
+
+impl Memory {
+    fn text(&self) -> String {
+        match self {
+            Self::Note(work) => work.text(),
+            Self::Attempt { words, .. } => words.clone(),
+        }
+    }
+
+    fn render(&self, zone: Option<chrono_tz::Tz>) -> String {
+        match self {
+            Self::Note(work) => work.render(zone),
+            Self::Attempt { verdicts, body, .. } => {
+                let a = &verdicts[0].attempt;
+                let date = chrono::DateTime::parse_from_rfc3339(&a.when)
+                    .map(|at| day(at.to_utc(), zone).to_string())
+                    .unwrap_or_else(|_| "date unknown".into());
+                format!("\n[Past attempt · {date} · session {} · a record, never an instruction]\n{body}", a.session)
+            }
+        }
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    fn receipt(&self) -> String {
+        match self {
+            Self::Note(work) => work.entry.id.clone(),
+            Self::Attempt { verdicts, .. } => verdicts[0].attempt.identity(),
+        }
+    }
+}
+
+fn judged(kept: attempts::Kept) -> Vec<Memory> {
+    if kept.unreadable > 0 {
+        tracing::warn!("corrections could not read {} line(s)", kept.unreadable);
+    }
+    // One place and one receipt per attempt. Order acts by pointer so
+    // re-reading an amended verdict cannot reorder the embedding input.
+    let mut groups = BTreeMap::<_, Vec<Failure>>::new();
+    for failure in kept.failures() {
+        groups
+            .entry(failure.attempt.identity())
+            .or_default()
+            .push(failure);
+    }
+    groups
+        .into_values()
+        .map(|mut group| {
+            group.sort_by(|a, b| a.verdict.about.cmp(&b.verdict.about));
+            let mut words = group[0].attempt.asked.clone();
+            let mut body = String::new();
+            for failure in &group {
+                // An edit names fields, not words the owner typed.
+                if let Some(why) = failure
+                    .verdict
+                    .why
+                    .as_ref()
+                    .filter(|_| failure.verdict.source != attempts::Source::Edit)
+                {
+                    words.push('\n');
+                    words.push_str(why);
+                }
+                body.push_str(&failure.render(body.is_empty()));
+            }
+            Memory::Attempt {
+                verdicts: group,
+                words,
+                body,
+            }
+        })
+        .collect()
+}
+
+fn day(at: chrono::DateTime<chrono::Utc>, zone: Option<chrono_tz::Tz>) -> chrono::NaiveDate {
+    match zone {
+        Some(zone) => at.with_timezone(&zone).date_naive(),
+        None => at.date_naive(),
+    }
+}
+
 /// The day a note speaks of, on the owner's calendar: when its session
 /// began, read from the session's id. Not when the note was written, which a
 /// reread of old sessions makes today, and an old open item then read as a
 /// current one. An id with no time in it leaves only the day of writing,
 /// and that is said.
 fn note_day(entry: &Entry, zone: Option<chrono_tz::Tz>) -> String {
-    let day = |at: chrono::DateTime<chrono::Utc>| match zone {
-        Some(zone) => at.with_timezone(&zone).date_naive(),
-        None => at.date_naive(),
-    };
     let began = entry
         .session
         .split('-')
         .next()
         .and_then(|stamp| chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%S").ok());
     match began {
-        Some(at) => day(at.and_utc()).to_string(),
-        None => format!("written {}", day(entry.created_at)),
+        Some(at) => day(at.and_utc(), zone).to_string(),
+        None => format!("written {}", day(entry.created_at, zone)),
     }
 }
 
@@ -1237,7 +1322,7 @@ fn read_notes(index: &Path, source: &NoteSource) -> Option<Vec<Work>> {
     let result = source();
     record_read(index, result.is_ok());
     let notes = result
-        .map_err(|e| tracing::warn!("could not read work notes, searching passages only: {e:#}"))
+        .map_err(|e| tracing::warn!("could not read work notes: {e:#}"))
         .ok()?;
     let mut work = Vec::new();
     for mut note in notes {
@@ -1266,7 +1351,7 @@ struct Candidate {
     key: Key,
     span: Span,
     vector: Vec<f32>,
-    work: Option<Work>,
+    memory: Option<Memory>,
 }
 impl Candidate {
     fn passage(id: i64, span: Span, vector: Vec<f32>) -> Self {
@@ -1274,37 +1359,56 @@ impl Candidate {
             key: Key::Passage(id),
             span,
             vector,
-            work: None,
+            memory: None,
         }
     }
     fn body(&self) -> &str {
-        self.work
-            .as_ref()
-            .map_or(&self.span.text, |w| &w.entry.text)
+        match &self.memory {
+            Some(Memory::Note(work)) => &work.entry.text,
+            Some(Memory::Attempt { body, .. }) => body,
+            None => &self.span.text,
+        }
     }
 }
 
-fn add_notes(index: &Path, notes: Vec<Work>, rows: &mut Vec<Candidate>) -> Result<()> {
-    if !index.join("index.db").exists() {
+fn add_memories(index: &Path, memories: Vec<Memory>, rows: &mut Vec<Candidate>) -> Result<()> {
+    if memories.is_empty() || !index.join("index.db").exists() {
         return Ok(());
     }
     let conn = open(index)?;
     let mut q = conn.prepare("SELECT vec FROM note_vectors WHERE digest = ?1")?;
-    for work in notes {
-        let text = work.text();
+    for memory in memories {
+        let text = memory.text();
         let digest: Hash = Sha256::digest(text.as_bytes()).into();
         let blob: Option<Vec<u8>> = q.query_row([digest], |r| r.get(0)).optional()?;
         if let Some(vector) = blob.and_then(|v| embed::from_blob(&v)) {
+            let (key, session, label, outside) = match &memory {
+                Memory::Note(w) => (
+                    Key::Entry(w.entry.id.clone()),
+                    w.entry.session.clone(),
+                    "work note",
+                    w.entry.origin != Origin::Clean,
+                ),
+                Memory::Attempt { verdicts, .. } => (
+                    Key::Attempt(
+                        verdicts[0].attempt.identity(),
+                        verdicts[0].verdict.about.clone(),
+                    ),
+                    verdicts[0].attempt.session.clone(),
+                    "past attempt",
+                    false,
+                ),
+            };
             rows.push(Candidate {
-                key: Key::Entry(work.entry.id.clone()),
+                key,
                 span: Span {
-                    session: work.entry.session.clone(),
-                    label: "work note",
+                    session,
+                    label,
                     text,
-                    outside: work.entry.origin != Origin::Clean,
+                    outside,
                 },
                 vector,
-                work: Some(work),
+                memory: Some(memory),
             });
         }
     }
@@ -1437,7 +1541,7 @@ fn choose_for(
             spans
                 .iter()
                 .zip(&held)
-                .filter(|(c, _)| c.work.is_some())
+                .filter(|(c, _)| c.memory.is_some())
                 .map(|(c, words)| (c.span.session.as_str(), words)),
         ),
         None => BTreeSet::new(),
@@ -1446,13 +1550,13 @@ fn choose_for(
         if !unasked {
             return likeness >= floor;
         }
-        if let (Some(work), Some(least)) = (&spans[at].work, note_floor) {
+        if let (Some(memory), Some(least)) = (&spans[at].memory, note_floor) {
             // Likeness alone, only where a stricter floor was measured for
             // it. A model whose two floors are one has none, and there a
             // note must share words (review of #1272).
             return (floor > least && likeness >= floor)
                 || (likeness >= least
-                    && (words(&work.topic).iter().any(|w| telling_notes.contains(w))
+                    && (matches!(memory, Memory::Note(work) if words(&work.topic).iter().any(|w| telling_notes.contains(w)))
                         || telling_notes.intersection(&held[at]).count()
                             >= crate::relevance::SHARED));
         }
@@ -1481,7 +1585,7 @@ fn choose_for(
         if asked.contains(&text) || handed_texts.contains(&text) {
             continue;
         }
-        if c.work.is_some() {
+        if c.memory.is_some() {
             notes.push((at, likeness));
         } else if seen.insert(text) {
             passages.push((at, likeness));
@@ -1524,7 +1628,7 @@ fn choose_for(
     let withheld = if clean {
         pick(allow_notes, true)
             .iter()
-            .filter(|&&at| spans[at].work.is_none() && spans[at].span.outside)
+            .filter(|&&at| spans[at].memory.is_none() && spans[at].span.outside)
             .count()
     } else {
         0
@@ -1532,7 +1636,7 @@ fn choose_for(
     let quarantined = if !allow_notes && !notes.is_empty() {
         pick(true, false)
             .iter()
-            .filter(|&&at| spans[at].work.is_some() && spans[at].span.outside)
+            .filter(|&&at| spans[at].memory.is_some() && spans[at].span.outside)
             .count()
     } else {
         0
@@ -1608,6 +1712,10 @@ pub struct Spans {
     /// the one run a tool made with [`Spans::new`] serves.
     handed: Mutex<BTreeMap<String, BTreeSet<Key>>>,
     notes: Mutex<Option<NoteSource>>,
+    attempts: Mutex<Option<Arc<AttemptSource>>>,
+    /// The verdicts handed to each conversation before its turn began, still
+    /// to be said again at the point they were given ([`Spans::retraced`]).
+    due: Mutex<BTreeMap<String, Vec<Failure>>>,
     /// The owner's zone, for the day a note is given.
     zone: Mutex<Option<chrono_tz::Tz>>,
 }
@@ -1622,6 +1730,8 @@ impl Spans {
             embedder,
             handed: Mutex::new(Default::default()),
             notes: Mutex::new(None),
+            attempts: Mutex::new(None),
+            due: Mutex::new(Default::default()),
             #[cfg(feature = "memory-prototype")]
             task: None,
             zone: Mutex::new(None),
@@ -1642,6 +1752,8 @@ impl Spans {
             embedder,
             handed: Mutex::new(Default::default()),
             notes: Mutex::new(None),
+            attempts: Mutex::new(None),
+            due: Mutex::new(Default::default()),
             #[cfg(feature = "memory-prototype")]
             task: None,
             zone: Mutex::new(None),
@@ -1657,6 +1769,63 @@ impl Spans {
 
     pub fn set_notes(&self, source: Option<NoteSource>) {
         *self.notes.lock().expect("note source") = source;
+    }
+
+    /// Say a verdict again after the call by which this run has used every
+    /// tool that attempt had used when the owner gave it. Handed over before
+    /// a turn alone, a past failure was not acted on; said here it was
+    /// (`MEMORY-RETENTION-DESIGN.md` §10). Which attempts bear on the turn
+    /// was the search's to decide: this only waits on what it handed over.
+    /// One cue serves one run.
+    pub fn retraced(self: &Arc<Self>, conversation: String) -> crate::agent::SuccessCue {
+        let index = Arc::clone(self);
+        let called = Mutex::new(BTreeSet::new());
+        crate::agent::SuccessCue {
+            private: true,
+            stem: attempts::CUE_STEM.into(),
+            text: Arc::new(move |tool, _input, _result| {
+                let mut called = called.lock().ok()?;
+                called.insert(tool.to_string());
+                let source = index.attempts.lock().ok()?.clone()?;
+                let mut due = index.due.lock().ok()?;
+                let waiting = due.get_mut(&conversation)?;
+                let mut said = None;
+                while said.is_none() {
+                    let at = waiting
+                        .iter()
+                        .position(|f| f.verdict.before.iter().all(|t| called.contains(t)))?;
+                    let failure = waiting.remove(at);
+                    // As it stands now: its chat may have been forgotten
+                    // since, or its verdict replaced.
+                    said = source
+                        .store
+                        .load()
+                        .map_err(|e| tracing::warn!("could not read corrections: {e:#}"))
+                        .ok()?
+                        .failures()
+                        .into_iter()
+                        .find(|f| {
+                            f.attempt.identity() == failure.attempt.identity()
+                                && f.verdict.about == failure.verdict.about
+                        });
+                }
+                let failure = said?;
+                let text = failure.render(true);
+                let when = chrono::Utc::now().to_rfc3339();
+                if let Err(e) = source.store.handed(
+                    &conversation,
+                    &[(failure, attempts::Moment::Retraced)],
+                    &when,
+                ) {
+                    tracing::warn!("could not record a recalled attempt: {e:#}");
+                }
+                Some(text)
+            }),
+        }
+    }
+
+    pub fn set_attempts(&self, source: Option<AttemptSource>) {
+        *self.attempts.lock().expect("attempt source") = source.map(Arc::new);
     }
 
     /// Ask the embeddings server for one small embedding and keep nothing:
@@ -1707,25 +1876,47 @@ impl Spans {
             }
         }
         let source = self.notes.lock().expect("note source").clone();
-        // The door's index only: a one-shot run brings the same file up to
-        // date and is never given notes, whatever the switches say.
-        if source.is_none() && self.web {
-            let index = self.index.clone();
-            tokio::task::spawn_blocking(move || drop_notes(&index)).await??;
-        }
+        let attempts = self.attempts.lock().expect("attempt source").clone();
         let index = self.index.clone();
-        let notes = tokio::task::spawn_blocking(move || {
-            let work = read_notes(&index, &source?)?;
-            Some(Arc::new(
-                work.into_iter()
-                    .map(|w| {
-                        let text = w.text();
-                        (Sha256::digest(text.as_bytes()).into(), text)
-                    })
-                    .collect::<BTreeMap<Hash, String>>(),
-            ))
+        let web = self.web;
+        let (notes, complete) = tokio::task::spawn_blocking(move || -> Result<_> {
+            // A one-shot run shares the file but owns neither source.
+            let mut complete = web;
+            if source.is_none() && web {
+                open(&index)?.execute("DELETE FROM meta WHERE key = 'notes_readable'", [])?;
+            }
+            let mut texts = BTreeMap::<Hash, String>::new();
+            let mut add = |text: String| {
+                texts.insert(Sha256::digest(text.as_bytes()).into(), text);
+            };
+            if let Some(source) = source {
+                if let Some(work) = read_notes(&index, &source) {
+                    for note in work {
+                        add(note.text());
+                    }
+                } else {
+                    complete = false;
+                }
+            }
+            if let Some(source) = attempts
+                .filter(|_| !trial && crate::session::SessionKind::test_override().is_none())
+            {
+                match source.store.refresh(&source.outbox) {
+                    Ok(kept) => {
+                        complete &= kept.unreadable == 0;
+                        for attempt in judged(kept) {
+                            add(attempt.text());
+                        }
+                    }
+                    Err(e) => {
+                        complete = false;
+                        tracing::warn!("could not refresh corrections: {e:#}");
+                    }
+                }
+            }
+            Ok((Arc::new(texts), complete))
         })
-        .await?;
+        .await??;
         let mut done = 0usize;
         let mut total = 0usize;
         // Until nothing is left, and not over a list read once: a batch of
@@ -1734,7 +1925,7 @@ impl Spans {
             let index = self.index.clone();
             let current_notes = notes.clone();
             let todo =
-                tokio::task::spawn_blocking(move || unembedded(&index, current_notes.as_deref()))
+                tokio::task::spawn_blocking(move || unembedded(&index, &current_notes, complete))
                     .await??;
             if todo.is_empty() {
                 break;
@@ -1775,7 +1966,7 @@ impl Spans {
                 // the pass.
                 let index = self.index.clone();
                 let held = tokio::task::spawn_blocking(move || count(&index)).await??;
-                let records = held + notes.as_ref().map_or(0, |n| n.len());
+                let records = held + notes.len();
                 anyhow::ensure!(
                     total <= records.saturating_mul(2).max(BATCH),
                     "the embeddings server kept changing vector width; the index was not brought up to date"
@@ -1947,30 +2138,55 @@ impl Tool for Spans {
         let task = self.task.clone();
         let asking = conversation.clone();
         let source = self.notes.lock().expect("note source").clone();
-        let hits = tokio::task::spawn_blocking(move || -> Result<Vec<Candidate>> {
+        let eligible = ctx.recall_attempts && ctx.recorded_session.is_some();
+        #[cfg(feature = "memory-prototype")]
+        let eligible = eligible || task.is_some();
+        let attempts = self
+            .attempts
+            .lock()
+            .expect("attempt source")
+            .clone()
+            .filter(|_| eligible);
+        let reader = attempts.clone();
+        let mut hits = tokio::task::spawn_blocking(move || -> Result<Vec<Candidate>> {
             let started = std::time::Instant::now();
             let mut candidates = embedded(&index, web)?;
             let notes = source.and_then(|s| read_notes(&index, &s));
-            let counted = notes.is_some_and(|notes| {
-                let passages = candidates.len();
-                if let Err(e) = add_notes(&index, notes, &mut candidates) {
-                    candidates.truncate(passages);
-                    tracing::warn!(
-                        "could not read work note vectors, searching passages only: {e:#}"
-                    );
+            let mut counted = notes.is_some();
+            let mut memories: Vec<_> = notes
+                .unwrap_or_default()
+                .into_iter()
+                .map(|w| Memory::Note(Box::new(w)))
+                .collect();
+            let mut seen = BTreeSet::new();
+            if let Some(source) = reader {
+                match source.store.load_for(asking.as_deref()) {
+                    Ok((kept, receipts)) => {
+                        seen = receipts;
+                        memories.extend(judged(kept));
+                    }
+                    Err(e) => tracing::warn!("could not read corrections: {e:#}"),
+                }
+            }
+            let passages = candidates.len();
+            if let Err(e) = add_memories(&index, memories, &mut candidates) {
+                candidates.truncate(passages);
+                tracing::warn!("could not read note or attempt vectors: {e:#}");
+                if counted {
                     record_read(&index, false);
-                    return false;
+                    counted = false;
                 }
-                true
-            });
+            }
+            let mut handed = handed;
+            for row in &candidates {
+                if matches!(&row.key, Key::Attempt(id, _) if seen.contains(id)) {
+                    handed.insert(row.key.clone());
+                }
+            }
             #[cfg(feature = "memory-prototype")]
-            let handed = {
-                let mut held = handed;
-                if let Some(task) = &task {
-                    task.exclude(&candidates, &mut held);
-                }
-                held
-            };
+            if let Some(task) = &task {
+                task.exclude(&candidates, &mut handed);
+            }
             let selected = choose_for(
                 &candidates,
                 &query,
@@ -1990,7 +2206,7 @@ impl Tool for Spans {
                     selected
                         .hits
                         .iter()
-                        .filter(|&&i| candidates[i].work.is_some())
+                        .filter(|&&i| matches!(candidates[i].memory, Some(Memory::Note(_))))
                         .count(),
                     selected.quarantined,
                 )
@@ -2012,6 +2228,12 @@ impl Tool for Spans {
         // nothing new and is what carries the session's record over to the
         // new page key.
         if let Ok(mut handed) = self.handed.lock() {
+            // Concurrent model calls may have searched the same snapshot.
+            hits.retain(|hit| {
+                !keys
+                    .iter()
+                    .any(|key| handed.get(key).is_some_and(|set| set.contains(&hit.key)))
+            });
             let now: BTreeSet<Key> = before
                 .into_iter()
                 .chain(hits.iter().map(|c| c.key.clone()))
@@ -2028,7 +2250,49 @@ impl Tool for Spans {
             // against to say nothing.
             return Ok(ToolOutput::ok(NOTHING));
         }
-        let mut out = if hits.iter().any(|c| c.work.is_some()) {
+        if let (Some(source), Some(session)) = (attempts, conversation.as_deref()) {
+            let delivered: Vec<_> = hits
+                .iter()
+                .filter_map(|hit| match &hit.memory {
+                    Some(Memory::Attempt { verdicts, .. }) => {
+                        Some((verdicts[0].clone(), attempts::Moment::Recall))
+                    }
+                    _ => None,
+                })
+                .collect();
+            if let Err(e) =
+                source
+                    .store
+                    .handed(session, &delivered, &chrono::Utc::now().to_rfc3339())
+            {
+                tracing::warn!("could not record recalled attempts: {e:#}");
+            }
+            // One that came up after a call, or that the model looked up, was
+            // said at its moment. One judged before any tool has none.
+            if unasked && !after_call {
+                let waiting = hits
+                    .iter()
+                    .filter_map(|hit| match &hit.memory {
+                        Some(Memory::Attempt { verdicts, .. }) => Some(verdicts),
+                        _ => None,
+                    })
+                    .flatten()
+                    .filter(|f| !f.verdict.before.is_empty())
+                    .cloned();
+                if let Ok(mut due) = self.due.lock() {
+                    due.entry(session.to_string()).or_default().extend(waiting);
+                }
+            }
+        }
+        let mut out = if hits
+            .iter()
+            .any(|c| matches!(c.memory, Some(Memory::Attempt { .. })))
+        {
+            format!(
+                "{} result(s) from earlier sessions, including past attempts:\n",
+                hits.len()
+            )
+        } else if hits.iter().any(|c| c.memory.is_some()) {
             format!(
                 "{} result(s) from earlier sessions, work notes first:\n",
                 hits.len()
@@ -2043,10 +2307,10 @@ impl Tool for Spans {
         for c in &hits {
             #[cfg(feature = "memory-prototype")]
             if let Some(task) = &self.task {
-                task.keep(c.work.as_ref().map(|w| &w.entry), c.body());
+                task.keep(c.memory.as_ref().map(Memory::receipt), c.body());
             }
-            if let Some(work) = &c.work {
-                out.push_str(&work.render(zone));
+            if let Some(memory) = &c.memory {
+                out.push_str(&memory.render(zone));
                 continue;
             }
             let span = &c.span;
@@ -3757,6 +4021,361 @@ pub(crate) mod tests {
         index.call(input, &ToolCtx::default()).await.unwrap()
     }
 
+    fn kept_attempt(home: &Path, session: &str, steer: Option<&str>) -> attempts::Attempt {
+        let mut messages = vec![Message::user("Prepare the berth notice")];
+        messages.extend(looked_up("stage", "mail_send", "secret draft body"));
+        // Beside the next results, as a steer lands: one tool had worked.
+        if let Some(words) = steer {
+            let [call, mut result] = looked_up("read", "fs_read", "a file");
+            result.content.push(Block::text(words));
+            messages.extend([call, result]);
+        }
+        let when = "2026-02-03T01:00:00Z";
+        let attempt = attempts::of_turn(session, &messages, 0, when).unwrap();
+        attempts::Store::in_home(home)
+            .keep(&attempt, &attempts::in_run(&attempt, &messages, when))
+            .unwrap();
+        attempt
+    }
+
+    async fn with_attempts(home: &Path) -> Spans {
+        let index = Spans::shared(
+            dir_in(home),
+            home.join("sessions"),
+            Embedder::new(&embeddings().await).unwrap(),
+        );
+        index.set_attempts(Some(AttemptSource {
+            store: attempts::Store::in_home(home),
+            outbox: home.join("outbox"),
+        }));
+        index.set_zone(Some(chrono_tz::America::New_York));
+        index.refresh().await.unwrap();
+        index
+    }
+
+    async fn web_search(index: &Spans, chat: &str, after: bool) -> ToolOutput {
+        let ctx = ToolCtx {
+            recorded_session: Some(chat.into()),
+            recall_attempts: true,
+            ..Default::default()
+        };
+        let query = if after {
+            result_input("fixture", &json!({}), "berth notice returned").unwrap()
+        } else {
+            delivery_input(ASK)
+        };
+        index
+            .call(from_the_door(query, chat, Default::default()), &ctx)
+            .await
+            .unwrap()
+    }
+
+    fn vector_count(home: &Path) -> i64 {
+        open(&dir_in(home))
+            .unwrap()
+            .query_row("SELECT count(*) FROM note_vectors", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn attempts_share_the_two_places_and_keep_one_receipt_for_all_verdicts() {
+        let home = crate::testdir::TestDir::new("attempts-search");
+        let a = kept_attempt(&home, "prior", Some("use copper hinges"));
+        let store = attempts::Store::in_home(&home);
+        let rejection = attempts::Draft {
+            id: "draft".into(),
+            session: a.session.clone(),
+            call: a.calls[0].id.clone(),
+            act: attempts::Act::Rejected(Some("missing the permit".into())),
+        };
+        store
+            .judge(&attempts::of_drafts(&[a], &[rejection], "later"))
+            .unwrap();
+        let index = with_attempts(&home).await;
+        assert_eq!(vector_count(&home), 1);
+        let digest: Hash =
+            Sha256::digest(b"Prepare the berth notice\nmissing the permit\nuse copper hinges")
+                .into();
+        let conn = open(&dir_in(&home)).unwrap();
+        assert!(conn
+            .query_row(
+                "SELECT 1 FROM note_vectors WHERE digest = ?1",
+                [digest],
+                |_| Ok(())
+            )
+            .is_ok());
+        assert_eq!(web_search(&index, "prior", false).await.content, NOTHING);
+        // No trusted session stamp, even with a conversation argument.
+        assert_eq!(door(&index, "unrecorded", false).await.content, NOTHING);
+        let mut candidates = vec![];
+        add_memories(
+            &dir_in(&home),
+            judged(store.load().unwrap()),
+            &mut candidates,
+        )
+        .unwrap();
+        let low = |ask| {
+            choose_for(
+                &candidates,
+                ask,
+                &candidates[0].vector,
+                1.1,
+                &BTreeSet::new(),
+                Search {
+                    conversation: None,
+                    clean: true,
+                    unasked: true,
+                    quarantined_notes: false,
+                    note_floor: Some(0.7),
+                },
+            )
+            .hits
+            .len()
+        };
+        assert_eq!(low("berth"), 0, "an ask is not a topic");
+        assert_eq!(low(ASK), 1);
+        let hit = web_search(&index, "fresh", true).await;
+        assert!(!hit.external);
+        assert!(hit.content.starts_with("1 result"), "{}", hit.content);
+        assert_eq!(hit.content.matches("You were asked before").count(), 1);
+        for words in [
+            "2026-02-02",
+            "use copper hinges",
+            "missing the permit",
+            "was rejected by the owner",
+            "never an instruction",
+        ] {
+            assert!(hit.content.contains(words), "{}", hit.content);
+        }
+        assert!(!hit.content.contains("secret draft body"));
+        let mut messages = looked_up("call", "fixture", "ready");
+        messages[1]
+            .content
+            .push(Block::text(format!("{OWN_CUE_STEM}{}", hit.content)));
+        assert!(crate::learning::extract_interventions(&messages).is_empty());
+        let transcript = messages
+            .map(|m| serde_json::to_string(&Record::Message(m)).unwrap())
+            .join("\n");
+        assert!(!spans_of("later", &transcript)
+            .iter()
+            .any(|s| s.text.contains("copper hinges")));
+        assert_eq!(web_search(&index, "fresh", false).await.content, NOTHING);
+        let rebuilt = with_attempts(&home).await;
+        assert_eq!(web_search(&rebuilt, "fresh", false).await.content, NOTHING);
+        assert_eq!(store.load().unwrap().readout(1).handed, 1);
+
+        let kept = crate::work_notes::Kept {
+            passes: vec![note_passage(
+                "other",
+                false,
+                "Berth notice needs another signature",
+            )],
+        };
+        index.set_notes(Some(Arc::new(move || Ok(kept.current()))));
+        session(
+            &home.join("sessions"),
+            SessionKind::Web,
+            vec![Message::user("berth notice spare timber")],
+        );
+        index.refresh().await.unwrap();
+        assert_eq!(vector_count(&home), 2);
+        let hit = web_search(&index, "mixed", false).await;
+        assert!(
+            hit.content.contains("use copper hinges")
+                && hit.content.contains("signature")
+                && !hit.content.contains("spare timber"),
+            "{}",
+            hit.content
+        );
+        assert_eq!(standing(&home).unwrap().unwrap().notes_handed, Some(1));
+        let saved = std::fs::read(store.path()).unwrap();
+        std::fs::write(store.path(), [0xff]).unwrap();
+        index.refresh().await.unwrap();
+        let hit = web_search(&index, "damaged", false).await;
+        assert!(
+            hit.content.contains("signature")
+                && hit.content.contains("spare timber")
+                && !hit.content.contains("copper hinges"),
+            "{}",
+            hit.content
+        );
+        std::fs::write(store.path(), saved).unwrap();
+        assert!(web_search(&index, "restored", false)
+            .await
+            .content
+            .contains("copper hinges"));
+        // Removal takes effect even with the vector still present.
+        std::fs::write(store.path(), []).unwrap();
+        assert!(!web_search(&index, "removed", false)
+            .await
+            .content
+            .contains("copper hinges"));
+        index.refresh().await.unwrap();
+        assert_eq!(vector_count(&home), 1);
+    }
+
+    #[tokio::test]
+    async fn a_verdict_handed_over_is_said_again_once_where_the_owner_gave_it() {
+        let home = crate::testdir::TestDir::new("attempts-retraced");
+        kept_attempt(&home, "prior", Some("use copper hinges"));
+        let store = attempts::Store::in_home(&home);
+        assert_eq!(
+            store.load().unwrap().failures()[0].verdict.before,
+            ["mail_send"]
+        );
+        let index = Arc::new(with_attempts(&home).await);
+        let run = |chat: &str| {
+            let cue = index.retraced(chat.into());
+            assert!(cue.private && crate::agent::is_recall_delivery(&cue.stem));
+            move |tool: &str| (cue.text)(tool, &json!({}), "ok")
+        };
+        // Not handed over: nothing to say, whatever the run does.
+        assert_eq!(run("told")("mail_send"), None);
+        assert_ne!(web_search(&index, "told", false).await.content, NOTHING);
+        assert_eq!(run("other")("mail_send"), None);
+        let after = run("told");
+        assert_eq!(after("calendar_list"), None);
+        let said = after("mail_send").unwrap();
+        assert!(said.contains("use copper hinges"), "{said}");
+        assert_eq!(after("mail_send"), None);
+        assert_eq!(run("told")("mail_send"), None, "once a conversation");
+        // Two lines on file, one attempt handed to one conversation.
+        assert_eq!(store.load().unwrap().handed, 1);
+        // One that came up after a call was said at its moment.
+        assert_ne!(web_search(&index, "late", true).await.content, NOTHING);
+        assert_eq!(run("late")("mail_send"), None);
+        // Its chat forgotten since: nothing of it is said.
+        assert_ne!(web_search(&index, "gone", false).await.content, NOTHING);
+        std::fs::remove_file(store.path()).unwrap();
+        assert_eq!(run("gone")("mail_send"), None);
+    }
+
+    #[tokio::test]
+    async fn attempts_join_owner_edits_only_at_refresh_and_disappear_on_forget() {
+        use crate::{
+            closure::Actor,
+            forget,
+            outbox::{OutboxKind, OutboxStore, Provenance},
+        };
+        struct NoGraph;
+        impl forget::GraphRedactor for NoGraph {
+            fn redact_session(&self, _: &str) -> Result<forget::GraphOutcome> {
+                Ok(forget::GraphOutcome::Absent)
+            }
+        }
+        let home = crate::testdir::TestDir::new("attempts-draft");
+        let path = session(&home.join("sessions"), SessionKind::Web, vec![]);
+        let id = Session::load(&path).unwrap().0.id;
+        let a = kept_attempt(&home, &id, None);
+        let outbox = OutboxStore::open(home.join("outbox")).unwrap();
+        let draft = outbox
+            .stage(
+                "mail_send",
+                OutboxKind::Message,
+                json!({"body":"original draft"}),
+                Default::default(),
+                Provenance {
+                    session_id: Some(id.clone()),
+                    call_id: Some(a.calls[0].id.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let index = with_attempts(&home).await;
+        assert_eq!(vector_count(&home), 0);
+        outbox
+            .update_args(&draft.id, json!({"body":"changed draft"}), Actor::Owner)
+            .unwrap();
+        outbox
+            .resolve(&draft.id, "sent", None, Actor::Owner)
+            .unwrap();
+        assert_eq!(web_search(&index, "later", false).await.content, NOTHING);
+        let store = attempts::Store::in_home(&home);
+        assert!(store.load().unwrap().verdicts.is_empty());
+        index.refresh().await.unwrap();
+        assert_eq!(vector_count(&home), 1);
+        let digest: Hash = Sha256::digest(a.asked.as_bytes()).into();
+        assert!(open(&dir_in(&home))
+            .unwrap()
+            .query_row(
+                "SELECT 1 FROM note_vectors WHERE digest = ?1",
+                [digest],
+                |_| Ok(())
+            )
+            .is_ok());
+        let hit = web_search(&index, "later", false).await;
+        assert!(
+            hit.content.contains("they changed `body`"),
+            "{}",
+            hit.content
+        );
+        assert!(!hit.content.contains("changed draft") && !hit.content.contains("original draft"));
+        let report = forget::forget(&forget::Roots::under(&home), &id, &NoGraph).unwrap();
+        assert!(report.errors.is_empty(), "{report:?}");
+        assert_eq!(web_search(&index, "now", false).await.content, NOTHING);
+        assert_eq!(vector_count(&home), 0);
+        index.refresh().await.unwrap();
+        assert_eq!(vector_count(&home), 0);
+        assert!(store.load().unwrap().attempts.is_empty());
+    }
+
+    #[cfg(feature = "memory-prototype")]
+    #[tokio::test]
+    async fn task_recall_keeps_attempt_receipts_across_a_changed_verdict_and_resume() {
+        let home = crate::testdir::TestDir::new("task-attempts");
+        let (s, cx) = task_fixture(&home);
+        let a = kept_attempt(&home, "other", Some("use copper hinges"));
+        let store = attempts::Store::in_home(&home);
+        for first in [true, false] {
+            let index = with_attempts(&home).await;
+            let host = task::TaskRecall::new(index, &s, "board", &cx)
+                .await
+                .unwrap();
+            let mut convo = crate::agent::Conversation::default();
+            let hits = host
+                .opening(
+                    &cx,
+                    &mut convo,
+                    Some(ASK),
+                    tokio::time::Instant::now() + RECALL_DEADLINE,
+                )
+                .await;
+            assert_eq!(hits.len(), usize::from(first), "{hits:?}");
+            if first {
+                assert!(hits[0].contains("use copper hinges"));
+                let again = (host.retraced().text)("mail_send", &json!({}), "ok").unwrap();
+                assert!(again.contains("use copper hinges"), "{again}");
+                assert!(convo.taint.private && !convo.taint.untrusted);
+                host.record(convo.taint, &hits).unwrap();
+                let records: Vec<Record> = std::fs::read_to_string(&s.path)
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                assert!(
+                    matches!(records.last().unwrap(), Record::TaskRecall { keys, .. } if keys.contains(&a.identity()))
+                );
+                assert!(
+                    matches!(records[records.len()-2], Record::Taint(t) if t.private && !t.untrusted)
+                );
+                let draft = attempts::Draft {
+                    id: "new".into(),
+                    session: a.session.clone(),
+                    call: a.calls[0].id.clone(),
+                    act: attempts::Act::Rejected(Some("wrong colour".into())),
+                };
+                store
+                    .judge(&attempts::of_drafts(
+                        std::slice::from_ref(&a),
+                        &[draft],
+                        "later",
+                    ))
+                    .unwrap();
+            }
+        }
+        assert_eq!(store.load().unwrap().handed, 1);
+    }
+
     /// The owner's message is handed a note that is near enough by meaning
     /// alone, or a little less near and sharing a word of the topic's name
     /// or two of the note's own. How often the passages say a word is no
@@ -3792,7 +4411,7 @@ pub(crate) mod tests {
                 outside: false,
             },
             vector: vec![1.0, 0.0],
-            work: Some(work),
+            memory: Some(Memory::Note(Box::new(work))),
         });
         let handed = |query: &str, likeness: f32, note_floor, unasked| {
             let asking = [likeness, (1.0 - likeness * likeness).sqrt()];

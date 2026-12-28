@@ -64,12 +64,12 @@ The opening instruction counts as outside content, including your `--note`,
 because a mail rule or a model can also write the board fields it contains.
 `mecha run` and CLI chat still select a store with `--episodic-memory FILE`.
 
-With `memory`, `recall` and `work_notes` on and a complete store, every
-new board task searches notes and passages by name. This includes
-automatic starts. Tasks also search by what a tool returned. The two
-best matches have their own space.
+With `recall` on, new board tasks search by task name when you enable
+`corrections` or have `memory` and `work_notes` on with a complete store.
+This includes automatic starts. Tasks also search by what a tool returned.
+Past attempts, work notes and passages share two places.
 
-A task also gets up to six earlier notes about that task from other
+With work notes on, a task also gets up to six earlier notes about that task from other
 sessions, within 4,096 bytes. Decisions and open items come first, newest
 first in each group. The block says how many were left out. These
 notes still arrive when the embeddings server is down because the board
@@ -590,8 +590,16 @@ chats and one-shot runs said when it bears on the chat you are in: before a
 turn, by what you asked, and after a tool call, by what the call returned.
 It is off until you turn it on.
 
+- Turn on `corrections` to keep attempts from ordinary web chats.
+  With `recall` also on, chats and board tasks can find attempts you
+  corrected. These include steers, denials, draft edits or rejections
+  and later messages read as corrections. Drafts are checked when the
+  index refreshes. Each attempt appears once per conversation, with all
+  its corrections. It counts as private and carries no draft text.
+  `mecha corrections` shows what was kept and how often it was shared.
 - With `memory` and `work_notes` also enabled, web chats search current
-  work notes first. Notes and passages share two places. A matching note
+  work notes. Notes and attempts rank together ahead of passages.
+  All three share two places. A matching note or attempt
   replaces passages from its session. Each note gives mecha's account of
   that session. Decisions include your words. An open item may have been
   finished since the note was written.
@@ -619,7 +627,7 @@ It is off until you turn it on.
   handed less.
 - Permanently deleting a session removes its passages from the index at
   once.
-- The passage index caches only vectors and hashes for work notes. Each
+- The index caches only vectors and hashes for work notes and attempts. Each
   search reads the current entries from encrypted memory, so forgetting
   or marking a session as an experiment, closing an item or replacing an
   entry takes effect on the next search. A new entry can be found after

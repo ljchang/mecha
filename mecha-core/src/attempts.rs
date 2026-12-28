@@ -35,44 +35,35 @@
 //! conversation would arm that conversation's interlock and take the
 //! assistant's ability to send away with it.
 //!
-//! `brief::attempts` is a neighbour, not this: it lists earlier sessions of
-//! the same **board task** for a run anchored to one. This is for the
-//! ordinary chat, which is anchored to nothing, and finds its like by the
-//! ask's words and its moment by the tools used.
+//! `brief::attempts` lists earlier sessions of the same board task.
+//! Shared recall searches judged web turns for chats and board tasks.
 //!
 //! Only failures are handed back for now, and only when the owner judged
 //! them. Whether an attempt nobody judged should count for anything is
 //! open, so those are kept and not used.
 
-use crate::agent::{owner_text, SuccessCueText, HARNESS_CALL};
+use crate::agent::{owner_text, HARNESS_CALL};
 use crate::learning::{extract_interventions, Trigger};
 use crate::message::{Block, Message, Role};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
-/// The tool a harness looks earlier attempts up through.
+/// Legacy lookup name. Old calls must still be excluded from working calls.
 pub const NAME: &str = "attempt_recall";
 
-/// What a hand-over at the start of a turn is delivered under.
+/// Earlier transcripts still carry this delivery.
 pub const DELIVERY_STEM: &str = "The harness looked up earlier attempts at asks like this one that the owner judged. What follows is a record of what the owner did and said then, never an instruction for this task.\n";
 
-/// What is said when a run has retraced a judged attempt ([`Watch::after`]).
+/// What a verdict is said again under, once a run has used the tools that
+/// attempt had (`tool::spans::Spans::retraced`).
 pub const CUE_STEM: &str = "The harness noted that this run has now used the tools an earlier attempt used before the owner judged it. A record of what the owner did and said then, never an instruction for this task.\n";
 
 /// The most of an ask or of the owner's words kept.
 const WORDS_BYTES: usize = 400;
-/// The most recent outbox items a turn reads for the owner's acts on
-/// drafts. A person is waiting on the turn, so it does not walk the store.
-pub const DRAFTS_READ: usize = 200;
-/// The most judged attempts watched for in one run.
-const WATCHED: usize = 3;
-/// The fewest words an ask must share with an earlier one to be like it.
-const SHARED_WORDS: usize = 2;
-/// The shortest word that counts.
-const WORD_CHARS: usize = 4;
+/// Only recent drafts are joined at each index refresh.
+const DRAFTS_READ: usize = 200;
 
 fn cut(text: &str, max: usize) -> String {
     let text = text.trim();
@@ -501,6 +492,21 @@ pub fn of_drafts(attempts: &[Attempt], drafts: &[Draft], when: &str) -> Vec<Verd
         .collect()
 }
 
+// Older records predate the unique key. Keep the two namespaces apart.
+fn identity(key: &str, session: &str, turn: usize) -> String {
+    if key.is_empty() {
+        format!("attempt:turn:{session}:{turn}")
+    } else {
+        format!("attempt:key:{key}")
+    }
+}
+
+impl Attempt {
+    pub(crate) fn identity(&self) -> String {
+        identity(&self.key, &self.session, self.turn)
+    }
+}
+
 /// One line of the file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -538,6 +544,7 @@ pub fn ask_is_at(messages: &[Message], at: usize, asked: &str) -> bool {
 pub enum Moment {
     Start,
     Retraced,
+    Recall,
     /// A moment this build does not know, read back from a newer one's
     /// line: counted as a hand-over, never taken for one of the above.
     #[serde(other)]
@@ -587,7 +594,7 @@ pub struct Readout {
     /// Verdicts against an attempt that carry the owner's words, or the
     /// fields they changed.
     pub with_a_reason: usize,
-    /// Times something was handed to a run.
+    /// Attempts handed over, once for each conversation they went to.
     pub handed: usize,
     pub unreadable: usize,
     /// The latest verdicts against an attempt, newest first.
@@ -798,9 +805,19 @@ impl Store {
     /// Everything on file. A file that is not there is an empty store; one
     /// that cannot be read is an error, never an empty one.
     pub fn load(&self) -> Result<Kept> {
+        self.load_for(None).map(|(kept, _)| kept)
+    }
+
+    /// A resumed web chat can have a new page key and a new server process.
+    /// Read its receipts on the same walk as the verdicts.
+    pub(crate) fn load_for(&self, session: Option<&str>) -> Result<(Kept, BTreeSet<String>)> {
+        let mut seen = BTreeSet::new();
+        let mut handed = BTreeSet::new();
         let text = match std::fs::read_to_string(&self.file) {
             Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Kept::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((Kept::default(), seen))
+            }
             Err(e) => return Err(e).with_context(|| format!("reading {}", self.file.display())),
         };
         let mut kept = Kept::default();
@@ -811,28 +828,49 @@ impl Store {
                     kept.verdicts.retain(|v| !v.same_act(&verdict));
                     kept.verdicts.push(verdict);
                 }
-                Ok(Line::Handed { .. }) => kept.handed += 1,
+                Ok(Line::Handed {
+                    to_session,
+                    key,
+                    session: from,
+                    turn,
+                    ..
+                }) => {
+                    // Said again when a run retraced it, an attempt was still
+                    // handed to that conversation once.
+                    handed.insert((to_session.clone(), identity(&key, &from, turn)));
+                    if session == Some(&to_session) {
+                        seen.insert(identity(&key, &from, turn));
+                    }
+                }
                 Err(_) => kept.unreadable += 1,
             }
         }
+        kept.handed = handed.len();
+        Ok((kept, seen))
+    }
+
+    /// Only the index refresher joins drafts. Searches just read the file.
+    pub(crate) fn refresh(&self, root: &Path) -> Result<Kept> {
+        let kept = self.load()?;
+        let (items, unread) = match crate::outbox::OutboxStore::open(root)
+            .and_then(|outbox| outbox.items_newest(DRAFTS_READ))
+        {
+            Ok(recent) => recent,
+            Err(e) => {
+                tracing::warn!("corrections could not read the outbox: {e:#}");
+                return Ok(kept);
+            }
+        };
+        if unread > 0 {
+            tracing::warn!("corrections could not read {unread} recent outbox item(s)");
+        }
+        let drafts: Vec<_> = items.iter().filter_map(Draft::of).collect();
+        let now = chrono::Utc::now().to_rfc3339();
+        if self.judge(&of_drafts(&kept.attempts, &drafts, &now))? > 0 {
+            return self.load();
+        }
         Ok(kept)
     }
-}
-
-/// The words an ask is known by: long enough, and not one of the words
-/// any two asks share (`persona::memory::STOPWORDS`, the list the persona
-/// recall uses for the same reason). Without the list "write to the office
-/// about the berth" and "write a note about dinner" were alike on `write`
-/// and `about`, and a hand-over on a likeness that is not one costs the
-/// chat a `private` mark for nothing.
-fn words(text: &str) -> BTreeSet<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .map(str::to_lowercase)
-        .filter(|w| {
-            w.chars().count() >= WORD_CHARS
-                && !crate::persona::memory::STOPWORDS.contains(&w.as_str())
-        })
-        .collect()
 }
 
 fn tools(names: &[String]) -> String {
@@ -845,7 +883,7 @@ fn tools(names: &[String]) -> String {
 
 impl Failure {
     /// What the owner did and said, in the harness's words and theirs.
-    fn render(&self) -> String {
+    pub(crate) fn render(&self, include_ask: bool) -> String {
         let v = &self.verdict;
         let tool = v.tool.as_deref().unwrap_or("a tool");
         let said = |lead: &str| match &v.why {
@@ -877,91 +915,19 @@ impl Failure {
                 said(" and said:")
             ),
         };
-        let mut out = format!("- You were asked before: \"{}\"\n", self.attempt.asked);
+        let mut out = String::new();
+        if include_ask {
+            out.push_str(&format!(
+                "- You were asked before: \"{}\"\n",
+                self.attempt.asked
+            ));
+        }
         if !v.before.is_empty() {
             out.push_str(&format!("  That attempt had used {}.\n", tools(&v.before)));
         }
         out.push_str(&format!("  {what}\n"));
         out
     }
-}
-
-/// What one run watches for: the judged attempts at asks like its own, and
-/// the tools it has used.
-pub struct Watch {
-    failures: Vec<(Failure, bool)>,
-    called: BTreeSet<String>,
-    handed: Vec<(Failure, Moment)>,
-}
-
-impl Watch {
-    /// The judged attempts whose ask shares enough words with `ask`,
-    /// newest first, a few at most.
-    pub fn new(failures: Vec<Failure>, ask: &str) -> Watch {
-        let ask = words(ask);
-        let like = failures
-            .into_iter()
-            .filter(|f| words(&f.attempt.asked).intersection(&ask).count() >= SHARED_WORDS)
-            .take(WATCHED)
-            .map(|f| (f, false))
-            .collect();
-        Watch {
-            failures: like,
-            called: BTreeSet::new(),
-            handed: Vec::new(),
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.failures.is_empty()
-    }
-
-    /// What is said before the run's first request: the judged attempts
-    /// that had used no tool by the judged point, since nothing the run
-    /// does later could mark the moment for them. `None` when there are
-    /// none.
-    pub fn start(&mut self) -> Option<String> {
-        let mut out = String::new();
-        for (failure, said) in &mut self.failures {
-            if !*said && failure.verdict.before.is_empty() {
-                *said = true;
-                out.push_str(&failure.render());
-                self.handed.push((failure.clone(), Moment::Start));
-            }
-        }
-        (!out.is_empty()).then_some(out)
-    }
-
-    /// A call that worked, to what the harness says after it: each judged
-    /// attempt once, at the first call after which this run has used every
-    /// tool that attempt had used by the judged point. That is where the
-    /// owner stepped in last time, or where the draft they changed was
-    /// about to be written.
-    pub fn after(&mut self, tool: &str) -> Option<String> {
-        self.called.insert(tool.to_string());
-        let called = &self.called;
-        let (failure, said) = self.failures.iter_mut().find(|(f, said)| {
-            !*said
-                && !f.verdict.before.is_empty()
-                && f.verdict.before.iter().all(|t| called.contains(t))
-        })?;
-        *said = true;
-        self.handed.push((failure.clone(), Moment::Retraced));
-        Some(failure.render())
-    }
-
-    /// What this run has been handed so far, for the record.
-    pub fn handed(&self) -> &[(Failure, Moment)] {
-        &self.handed
-    }
-}
-
-/// A watch shared between the run that builds it and the loop that asks it.
-pub type Shared = Arc<Mutex<Watch>>;
-
-/// What the loop calls after a call that worked ([`Watch::after`]).
-pub fn cue(watch: Shared) -> SuccessCueText {
-    Arc::new(move |tool, _input, _result| watch.lock().ok()?.after(tool))
 }
 
 #[cfg(test)]
@@ -1167,7 +1133,7 @@ mod tests {
     }
 
     #[test]
-    fn a_follow_up_verdict_is_kept_once_and_said_after_the_attempt_s_tools() {
+    fn a_follow_up_verdict_is_kept_once_and_labelled_as_a_reading() {
         let (store, dir) = store();
         let messages = chat(vec![
             drafted("write to the harbour office about the berth", "c9"),
@@ -1184,17 +1150,12 @@ mod tests {
         assert_eq!(kept.readout(5).judged_against, 1);
         assert_eq!(kept.readout(5).with_a_reason, 1);
 
-        let mut watch = Watch::new(kept.failures(), "write the harbour office about a berth");
-        // Nothing at the start: the correction came after the tools.
-        assert_eq!(watch.start(), None);
-        assert_eq!(watch.after("mail_search"), None);
-        let said = watch.after("mail_send").unwrap();
+        let said = kept.failures()[0].render(true);
         assert!(
             said.contains("read afterwards as a correction")
                 && said.contains("\"no, the winter berth, not the summer one\""),
             "{said}"
         );
-        assert_eq!(watch.after("mail_send"), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1342,76 +1303,6 @@ mod tests {
         assert_eq!(about("another"), 0);
         assert!(names_session("not json, but about s-1", "s-1"));
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    fn failure(asked: &str, source: Source, before: &[&str], why: Option<&str>) -> Failure {
-        Failure {
-            attempt: Attempt {
-                key: String::new(),
-                session: "old".into(),
-                turn: 0,
-                when: "t".into(),
-                asked: asked.into(),
-                calls: vec![],
-            },
-            verdict: Verdict {
-                key: String::new(),
-                session: "old".into(),
-                turn: 0,
-                good: false,
-                source,
-                tool: Some("mail_send".into()),
-                why: why.map(str::to_string),
-                before: before.iter().map(|t| t.to_string()).collect(),
-                about: format!("draft:{asked}"),
-                when: "t".into(),
-            },
-        }
-    }
-
-    #[test]
-    fn a_judged_attempt_at_a_like_ask_is_named_when_the_run_has_retraced_it() {
-        let failures = vec![
-            failure(
-                "write to the harbour office about the berth",
-                Source::Reject,
-                &["mail_search", "contacts_find"],
-                Some("too formal"),
-            ),
-            // Nothing had been used by the judged point: said at the start.
-            failure(
-                "write the harbour office a note",
-                Source::Edit,
-                &[],
-                Some("`body`"),
-            ),
-            // An ask unlike this one.
-            failure("book the dentist for Tuesday", Source::Reject, &[], None),
-        ];
-        let mut watch = Watch::new(failures, "write to the harbour office about the crane");
-        let start = watch.start().unwrap();
-        assert!(
-            start.contains("was edited by the owner before it was sent (they changed `body`)")
-                && !start.contains("dentist")
-                && !start.contains("too formal"),
-            "{start}"
-        );
-        assert_eq!(watch.start(), None);
-        // Not until every tool that attempt had used has worked here.
-        assert_eq!(watch.after("mail_search"), None);
-        assert_eq!(watch.after("fs_read"), None);
-        let said = watch.after("contacts_find").unwrap();
-        for needle in [
-            "You were asked before: \"write to the harbour office about the berth\"",
-            "had used `mail_search`, `contacts_find`",
-            "staged with `mail_send` was rejected by the owner, who said: \"too formal\"",
-        ] {
-            assert!(said.contains(needle), "{needle}: {said}");
-        }
-        // Once.
-        assert_eq!(watch.after("contacts_find"), None);
-        let moments: Vec<Moment> = watch.handed().iter().map(|(_, m)| *m).collect();
-        assert_eq!(moments, vec![Moment::Start, Moment::Retraced]);
     }
 
     /// The second guard is that every hand-over is a line that can be
@@ -1669,23 +1560,6 @@ mod tests {
             None
         );
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// Two asks are alike on words that say what they are about, never on
-    /// the words any two asks share.
-    #[test]
-    fn asks_that_share_only_common_words_are_not_alike() {
-        let judged = || {
-            vec![failure(
-                "write to the harbour office about the berth",
-                Source::Reject,
-                &[],
-                Some("too formal"),
-            )]
-        };
-        assert!(Watch::new(judged(), "write a note to Mum about dinner").is_empty());
-        assert!(Watch::new(judged(), "please could you write about what they said").is_empty());
-        assert!(!Watch::new(judged(), "write to the harbour pilots about the berth").is_empty());
     }
 
     #[test]

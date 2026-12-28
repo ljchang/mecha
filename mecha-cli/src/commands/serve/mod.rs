@@ -7617,16 +7617,6 @@ mod boundary_tests {
         }
     }
 
-    /// The most recent attempt kept, once there are `count` of them.
-    fn kept_after(
-        store: &mecha_core::attempts::Store,
-        count: usize,
-    ) -> mecha_core::attempts::Attempt {
-        let kept = store.load().unwrap();
-        assert_eq!(kept.attempts.len(), count, "{kept:?}");
-        kept.attempts.last().unwrap().clone()
-    }
-
     /// An embeddings server for a test: one dimension a word of a small
     /// vocabulary, so two texts are alike by the words they share.
     async fn word_embeddings() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
@@ -7885,7 +7875,7 @@ mod boundary_tests {
         let old = work_entry("early", "Harbour berth", "Replace the timber panel", false);
         let id = old.records[0].entry.id.clone();
         memory.retain_notes(&old).unwrap();
-        chat::configure_notes(&index, &cfg);
+        chat::configure_sources(&index, &cfg);
         index.refresh().await.unwrap();
         let found = || async {
             let input = spans::from_the_door(
@@ -7904,7 +7894,7 @@ mod boundary_tests {
         for switch in [Feature::Recall, Feature::WorkNotes, Feature::Memory] {
             for on in [false, true] {
                 set_switch(&mut cfg, switch, on);
-                chat::configure_notes(&index, &cfg);
+                chat::configure_sources(&index, &cfg);
                 assert_eq!(found().await, on, "{switch:?}");
             }
         }
@@ -8068,134 +8058,84 @@ mod boundary_tests {
         }
     }
 
-    /// Corrections, end to end through the web chat's own turn: a turn that
-    /// used a tool is kept as an attempt; once the owner has judged it, a
-    /// later turn with a like ask is told when it has used the same tool,
-    /// in the message carrying that tool's result; what it was told is on
-    /// record; and with the switch off none of it happens.
     #[tokio::test]
-    async fn a_judged_attempt_is_named_in_a_later_turn_that_retraces_it() {
-        use mecha_core::attempts;
+    async fn corrections_keep_web_turns_but_only_recall_hands_them_over() {
+        use mecha_core::{attempts, message::Message, session::Session, tool::spans};
+        mecha_core::session::ignore_kind_env_for_tests();
         let _home = crate::testenv::HomeGuard::new("corrections");
-        let chat = chat::test_chat_looking_up(true);
-        let off = chat::test_chat_looking_up(false);
-        let silent = app(off.clone());
-        let app = app(chat.clone());
-        converse(&app, "main", "when does the harbour office berth open").await;
-        let store = attempts::Store::in_dir(chat.attempts_dir());
-        let kept = store.load().unwrap();
-        // A session marked as a test is not the owner's work: nothing of it
-        // is kept, which is all there is to check under the mark.
-        if mecha_core::session::SessionKind::test_override().is_some() {
-            assert!(kept.attempts.is_empty(), "{kept:?}");
-            return;
-        }
-        assert_eq!(kept.attempts.len(), 1, "{kept:?}");
-        let first = kept.attempts[0].clone();
-        assert_eq!(first.calls.len(), 1);
-        assert_eq!(first.calls[0].tool, "schedule_lookup");
-        // Nobody has judged it: a like ask is told nothing.
-        converse(&app, "main", "when does the harbour office crane open").await;
-        let path = chat::test_transcript(&chat, "main").await;
-        let cues = |path: &std::path::Path| {
-            std::fs::read_to_string(path)
-                .unwrap()
-                .matches("has now used the tools an earlier attempt used")
-                .count()
-        };
-        assert_eq!(cues(&path), 0);
-
-        // A judged attempt whose ask is like this one, in a chat that never
-        // reaches the point it was judged at (it had also used a tool this
-        // chat does not have): the chat is told nothing, so it holds
-        // nothing of the owner's from elsewhere and is not marked private.
-        let second = kept_after(&store, 2);
-        store
-            .judge(&[attempts::Verdict {
-                key: second.key.clone(),
-                session: second.session.clone(),
-                turn: second.turn,
-                good: false,
-                source: attempts::Source::Steer,
-                tool: None,
-                why: Some("radio the pilot boat first".into()),
-                before: vec!["schedule_lookup".into(), "harbour_radio".into()],
-                about: "message:6".into(),
-                when: "t".into(),
-            }])
+        let (embed, _) = word_embeddings().await;
+        for (corrections, recall) in [(true, true), (true, false), (false, true)] {
+            let chat = chat::test_lookup(corrections, recall.then_some(&embed));
+            let app = app(chat.clone());
+            let ask = "when does the harbour office berth open";
+            converse(&app, "main", ask).await;
+            let store = attempts::Store::in_dir(chat.attempts_dir());
+            let kept = store.load().unwrap();
+            assert_eq!(kept.attempts.len(), usize::from(corrections));
+            let path = chat::test_transcript(&chat, "main").await;
+            let (meta, convo) = Session::load(&path).unwrap();
+            let mut messages = convo.messages;
+            let start = messages
+                .iter()
+                .position(|m| mecha_core::agent::owner_text(m) == ask)
+                .unwrap();
+            if !corrections {
+                // A file from before the switch was turned off.
+                store
+                    .keep(
+                        &attempts::of_turn(&meta.id, &messages, start, "2026-12-01T00:00:00Z")
+                            .unwrap(),
+                        &[],
+                    )
+                    .unwrap();
+            }
+            let kept = store.load().unwrap();
+            assert_eq!(kept.attempts[0].calls[0].tool, "schedule_lookup");
+            let reason = "ask the pilot boat first";
+            messages.push(Message::user(reason));
+            let verdict = attempts::of_followup(
+                &kept.attempts,
+                &meta.id,
+                &messages,
+                messages.len() - 1,
+                "later",
+            )
             .unwrap();
-        converse(&app, "side", "when does the harbour office gate open").await;
-        let side = chat::test_transcript(&chat, "side").await;
-        let side_text = std::fs::read_to_string(&side).unwrap();
-        assert!(
-            !side_text.contains("radio the pilot boat first"),
-            "{side_text}"
-        );
-        let side = mecha_core::session::Session::read(&side).unwrap();
-        assert!(
-            !side.convo.taint.private,
-            "a chat that matched and was told nothing is marked private"
-        );
-
-        // The owner's verdict on the first attempt, as an act of theirs
-        // would be joined: against the call that had worked by then.
-        store
-            .judge(&[attempts::Verdict {
-                key: first.key.clone(),
-                session: first.session.clone(),
-                turn: first.turn,
-                good: false,
-                source: attempts::Source::Steer,
-                tool: None,
-                why: Some("ask the harbour master, not the schedule".into()),
-                before: vec!["schedule_lookup".into()],
-                about: "message:2".into(),
-                when: "t".into(),
-            }])
-            .unwrap();
-        converse(&app, "main", "when does the harbour office slip open").await;
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(cues(&path), 1, "{text}");
-        assert!(
-            text.contains("ask the harbour master, not the schedule"),
-            "{text}"
-        );
-        // Beside the result of the call that retraced it, and the
-        // conversation now holds the owner's earlier words: private.
-        let t = mecha_core::session::Session::read(&path).unwrap();
-        let told = t
-            .convo
-            .messages
-            .iter()
-            .find(|m| {
-                m.content.iter().any(|b| {
-                    matches!(b, mecha_core::message::Block::Text { text }
-                        if text.starts_with(attempts::CUE_STEM))
+            store.judge(&[verdict]).unwrap();
+            if recall {
+                chat::test_recall_refreshed(&chat).await;
+            }
+            converse(&app, "main", ask).await;
+            assert!(!std::fs::read_to_string(&path).unwrap().contains(reason));
+            for _ in 0..2 {
+                converse(&app, "side", ask).await;
+            }
+            let side = chat::test_transcript(&chat, "side").await;
+            let (_, after) = Session::load(&side).unwrap();
+            let on = corrections && recall;
+            let delivered: Vec<_> = after
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .filter_map(|b| match b {
+                    mecha_core::message::Block::Text { text } if text.contains(reason) => {
+                        Some(text)
+                    }
+                    _ => None,
                 })
-            })
-            .expect("the cue is in no message");
-        assert!(told
-            .content
-            .iter()
-            .any(|b| matches!(b, mecha_core::message::Block::ToolResult { .. })));
-        assert!(t.convo.taint.private && !t.convo.taint.untrusted);
-        // What was handed over is on record, and the cue is never mined as
-        // the owner's own turn.
-        let kept = store.load().unwrap();
-        assert_eq!(
-            (kept.attempts.len(), kept.handed),
-            (4, 1),
-            "{kept:?}\n{text}"
-        );
-        assert!(kept.attempts.iter().all(|a| !a.asked.contains("harness")));
-
-        // Switched off: nothing is kept and nothing is said.
-        converse(&silent, "main", "when does the harbour office berth open").await;
-        assert!(attempts::Store::in_dir(off.attempts_dir())
-            .load()
-            .unwrap()
-            .attempts
-            .is_empty());
+                .collect();
+            // Before the turn, and once more when it has used the same tool.
+            assert_eq!(delivered.len(), if on { 2 } else { 0 }, "{delivered:?}");
+            if on {
+                assert!(delivered[0].starts_with(spans::OWN_DELIVERY_STEM));
+                assert!(delivered[1].starts_with(attempts::CUE_STEM));
+                assert!(after.taint.private && !after.taint.untrusted);
+            }
+            let kept = store.load().unwrap();
+            assert_eq!(kept.readout(5).handed, usize::from(on));
+            assert_eq!(kept.attempts.len(), if corrections { 4 } else { 1 });
+            assert!(kept.attempts.iter().all(|a| a.asked == ask));
+        }
     }
 
     /// A kept chat's picture is drawn past its turn (§5.4): the turn answers

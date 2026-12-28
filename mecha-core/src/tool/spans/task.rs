@@ -47,8 +47,9 @@ impl History {
     pub(super) fn exclude(&self, rows: &[Candidate], handed: &mut BTreeSet<Key>) {
         let seen = self.seen.lock().expect("task history");
         for row in rows {
-            if row.work.as_ref().is_some_and(|w| {
-                w.board.as_ref() == Some(&self.board) || seen.contains(&w.entry.id)
+            if row.memory.as_ref().is_some_and(|m| {
+                matches!(m, Memory::Note(w) if w.board.as_ref() == Some(&self.board))
+                    || seen.contains(&m.receipt())
             }) || seen.contains(&body_key(row.body()))
             {
                 handed.insert(row.key.clone());
@@ -56,14 +57,10 @@ impl History {
         }
     }
 
-    pub(super) fn keep(&self, entry: Option<&Entry>, body: &str) {
+    pub(super) fn keep(&self, entry: Option<String>, body: &str) {
         let mut seen = self.seen.lock().expect("task history");
         let mut pending = self.pending.lock().expect("task receipts");
-        for key in entry
-            .map(|e| e.id.clone())
-            .into_iter()
-            .chain([body_key(body)])
-        {
+        for key in entry.into_iter().chain([body_key(body)]) {
             if seen.insert(key.clone()) {
                 pending.push(key);
             }
@@ -102,6 +99,11 @@ impl TaskRecall {
             session: session.clone(),
             outside_due: AtomicBool::new(false),
         })
+    }
+
+    /// [`Spans::retraced`] for this task's session.
+    pub fn retraced(&self) -> crate::agent::SuccessCue {
+        self.index.retraced(self.session.meta.id.clone())
     }
 
     pub fn refresh(&self) {
@@ -195,7 +197,7 @@ impl TaskRecall {
             }
             body.push_str(&line);
             external |= w.entry.origin != Origin::Clean;
-            history.keep(Some(&w.entry), &w.entry.text);
+            history.keep(Some(w.entry.id.clone()), &w.entry.text);
             held += 1;
         }
         // A count alone tells the run nothing and would still make it private.

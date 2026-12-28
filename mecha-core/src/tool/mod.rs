@@ -987,6 +987,9 @@ pub struct ToolCtx {
     /// incognito chat — and a consumer must refuse rather than guess, never
     /// point at the wrong transcript.
     pub recorded_session: Option<String>,
+    /// Only ordinary recorded web turns may search past attempts through
+    /// the shared registry. A model argument cannot opt a chat in.
+    pub recall_attempts: bool,
     /// The transcript a browse's step record belongs to
     /// (`crate::browser::record`), so the owner finds it from the run and
     /// forgetting the run removes it. Every front end that records a session
@@ -1459,6 +1462,7 @@ impl Default for ToolCtx {
             grants: crate::grant::Grants::default(),
             conversation: None,
             recorded_session: None,
+            recall_attempts: false,
             browse_session: None,
             browse_record: None,
             browse_control: None,
