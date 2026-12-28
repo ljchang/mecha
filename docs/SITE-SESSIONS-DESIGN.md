@@ -212,8 +212,9 @@ above and the rest of the vault unit's except the two it cannot have:
 
 The built service, placed by `install.sh --site` in the same VM, passes the
 Mac's own tests of hosts, sessions and sandbox (`site/wall_tests.rs`, eight
-runs). Not measured, and in step 1's gate: x86_64, and a host whose AppArmor
-rules refuse user namespaces.
+runs). On an arm64 Ubuntu 24.04 host whose AppArmor restricts user namespaces
+(2026-12-28, Google's Chrome 159), the installed units pass every wall test,
+Chrome's own sandbox included. Not measured: x86_64.
 
 ### 3.4 The window the owner signs in to by hand
 
@@ -257,6 +258,11 @@ in the disk that `install-macos.sh --site` places.
 Measured on the owner's Mac (2026-12-27): 1.2 s to open in the wall, about
 2 s to the first picture on the page, some 50 ms from a key to the picture
 that shows it, 1.5 s for the check afterwards.
+
+**The screen runs without OpenGL.** Xvfb loads the machine's own graphics
+driver for it, and NVIDIA's crashes in a wall that shows it no device, so on
+such a machine no window opened (arm64, 2026-12-28; containers without the
+driver had passed). Chrome draws in software and does not ask for it.
 
 **Not covered**: a site that signs in only with its own passkey; "Sign in
 with Google" and anything else that opens a second window; pasting; letters
