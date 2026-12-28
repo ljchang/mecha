@@ -3,10 +3,10 @@
 //! which field is which, fills them, and says whether the site then shows
 //! the enrolled account.
 //!
-//! The asker is mecha's own code, which has a pass with no tools choose
-//! among the fields. The vault takes no more from it than a choice: which
-//! entry is used, where its value may go and whose account it must land in
-//! are the owner's, from the enrolment and the approval.
+//! A pass chooses fields. Only the harness may answer a request for mail.
+//! The site states which value fits. The vault checks it again because a
+//! link opens a page inside the owner's session. A failed account check
+//! closes that session before the next visit.
 //!
 //! - *A password is typed once in an attempt, and so is a code.* A site
 //!   that asks again did not take it, and trying again is how an account
@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
-use crate::enrolled::Site;
+use crate::enrolled::{Site, Wants};
 use crate::entry::{Digest, Handle, Kind};
 use crate::proto::{RefusalKind, Response};
 use crate::seal::Secret;
@@ -59,7 +59,19 @@ pub enum Step {
     /// The site shows the enrolled account.
     SignedIn,
     /// Which field is which? `turn` goes back with the answer.
-    Choose { turn: String, reading: Reading },
+    Choose {
+        turn: String,
+        reading: Reading,
+        #[serde(default)]
+        passwordless: bool,
+    },
+    Emailed {
+        turn: String,
+        since: u64,
+        to: String,
+        from: String,
+        wants: Wants,
+    },
     /// It needs the owner, and why.
     Owner { why: String },
 }
@@ -77,6 +89,7 @@ pub(crate) struct Login {
 pub(crate) enum Next {
     SignedIn,
     Choose(Reading),
+    Emailed(Reading, Form),
     Owner(String),
 }
 
@@ -86,6 +99,8 @@ pub(crate) struct Attempt {
     steps: usize,
     password_given: bool,
     code_given: bool,
+    link: bool,
+    emailed: bool,
 }
 
 impl Attempt {
@@ -95,6 +110,8 @@ impl Attempt {
             steps: 0,
             password_given: false,
             code_given: false,
+            link: false,
+            emailed: false,
         }
     }
 
@@ -163,6 +180,9 @@ impl Attempt {
         if let Err(e) = self.view.fill(form, &values).await {
             return Next::Owner(format!("the sign-in was not filled in: {e:#}"));
         }
+        if self.emailed {
+            return self.after_mail().await;
+        }
         let until = Instant::now() + NEXT;
         let mut last = None;
         while Instant::now() < until {
@@ -171,6 +191,12 @@ impl Attempt {
                 return Next::SignedIn;
             }
             let now = self.view.read_sign_in().await.ok();
+            if self.link
+                && now.as_ref().is_some_and(|r| r.fields.is_empty())
+                && self.view.asks_for_mail()
+            {
+                return Next::Emailed(before.clone(), Form::default());
+            }
             let now = now.filter(|r| self.worth_asking(r) && r != before);
             // Twice the same: a page still being put together is not asked
             // about half made.
@@ -185,6 +211,19 @@ impl Attempt {
             "its sign-in did not go on from there"
         })
         .await
+    }
+
+    // After mail only the account check is read. Even a redirect can
+    // repeat a ticket in the next document.
+    async fn after_mail(&self) -> Next {
+        let until = Instant::now() + NEXT;
+        while Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if self.view.signed_in().await.unwrap_or(false) {
+                return Next::SignedIn;
+            }
+        }
+        self.settle("the emailed sign-in did not finish").await
     }
 
     /// Asks the page the site starts at, which has the last word.
@@ -219,6 +258,7 @@ struct Held {
     site: Site,
     attempt: Attempt,
     reading: Reading,
+    waiting: Option<Form>,
 }
 
 /// The sign-in there is, one at a time.
@@ -227,12 +267,47 @@ pub(crate) struct Signings {
     one: Arc<tokio::sync::Mutex<Option<Held>>>,
     /// The entries whose value did not sign in, with what, and when.
     failed: Arc<std::sync::Mutex<Vec<(Digest, Stored, Instant)>>>,
+    mail: Arc<std::sync::Mutex<Mail>>,
     /// The site open to be read. Here because it stands in the owner's way as
     /// a sign-in does, and gives way with it.
     pub(crate) readings: crate::reading::Readings,
 }
 
+#[derive(Default)]
+struct Mail {
+    asked: Vec<(String, Instant)>,
+    spent: Vec<(String, Digest, Instant)>,
+}
+
+impl Mail {
+    fn begin(&mut self, site: &str) -> bool {
+        self.asked.retain(|(_, at)| at.elapsed() < REST);
+        if self.asked.iter().filter(|(name, _)| name == site).count() >= 3 {
+            return false;
+        }
+        self.asked.push((site.into(), Instant::now()));
+        true
+    }
+
+    fn spend(&mut self, site: &str, value: &Secret) -> bool {
+        self.spent.retain(|(_, _, at)| at.elapsed() < REST);
+        let mark = Digest::of(value.expose());
+        if self
+            .spent
+            .iter()
+            .any(|(name, d, _)| name == site && *d == mark)
+        {
+            return false;
+        }
+        self.spent.push((site.into(), mark, Instant::now()));
+        true
+    }
+}
+
 impl Signings {
+    fn mail(&self) -> std::sync::MutexGuard<'_, Mail> {
+        self.mail.lock().unwrap_or_else(|e| e.into_inner())
+    }
     /// Ends a sign-in to `site` that is waiting for a choice, and waits for
     /// one that is at work: the owner wants the site.
     pub(crate) async fn give_way(&self, site: &str) {
@@ -293,12 +368,32 @@ impl Service {
     /// the owner, who is there to see it.
     pub(crate) fn login(&self, site: &Site, form: &Form, by_owner: bool) -> Result<Login, String> {
         let words = |e: &dyn std::fmt::Display| e.to_string();
+        if let Some(name) = &site.login {
+            if form.password.is_some() {
+                return Err("this site signs in without a password".into());
+            }
+            return Ok(Login {
+                name: name.clone(),
+                origins: std::iter::once(site.start.to_string())
+                    .chain(site.hosts.iter().filter_map(|host| match host {
+                        crate::HostPattern::Exact(h) => Some(format!("https://{h}")),
+                        _ => None,
+                    }))
+                    .collect(),
+                password: None,
+                code: None,
+                entries: Vec::new(),
+            });
+        }
         let handle = site.signs_in_with().map_err(|e| words(&e))?;
         let (mut login, handle, approved) = self.with_store(|store, definitions, _| {
             let approved =
                 crate::service::approved_for(definitions, &handle).map_err(|e| words(&e))?;
             let entry = store.usable(&handle, &approved).map_err(|e| words(&e))?;
             let name = entry.username.clone().unwrap_or(site.account.clone());
+            if site.emailed.is_some() && !crate::enrolled::address(&name) {
+                return Err("the login must be an email address".into());
+            }
             let origins = entry.origins.iter().map(|o| o.to_string()).collect();
             let login = Login {
                 entries: Vec::new(),
@@ -326,7 +421,10 @@ impl Service {
     /// nothing: what else the page asks, and the button, are theirs.
     pub(crate) async fn fill_for_the_owner(&self, site: &Site, view: &View) -> Result<(), String> {
         let words = |e: anyhow::Error| format!("{e:#}");
-        let form = view.read_sign_in().await.map_err(words)?.by_its_marks();
+        let mut form = view.read_sign_in().await.map_err(words)?.by_its_marks();
+        if site.login.is_some() {
+            form.password = None;
+        }
         if form.name.or(form.password).is_none() {
             return Err("there is no login to fill in on this page".into());
         }
@@ -431,7 +529,7 @@ impl Service {
             };
         }
         let began = Instant::now();
-        let attempt = match opener(Visit::of(&site)).await {
+        let mut attempt = match opener(Visit::of(&site)).await {
             Ok(view) => Attempt::of(view),
             Err(e) => {
                 let why = format!("the site did not open: {e:#}");
@@ -440,6 +538,10 @@ impl Service {
                 };
             }
         };
+        attempt.link = matches!(
+            site.emailed.as_ref().map(|m| &m.wants),
+            Some(Wants::Link { .. })
+        );
         let next = in_time(began, attempt.begin()).await;
         let tried = Tried {
             stored: self.stored(&site),
@@ -456,28 +558,116 @@ impl Service {
         let Some(mut held) = slot.take_if(|h| h.turn == turn) else {
             return Response::refused(RefusalKind::NotWhatWasShown, "that sign-in is over");
         };
-        let login = match held.attempt.may_give(form) {
-            Ok(()) => match self.login(&held.site, form, false) {
-                Ok(mut login) if form.code.is_some() => {
-                    let added = self.add_code(&held.site, &mut login).await;
-                    added.map(|()| login)
-                }
-                login => login,
-            },
-            Err(why) => Err(why),
+        let next = self.chosen(&mut held, form).await;
+        self.keep(&mut slot, held.tried, held.site, held.attempt, next)
+            .await
+    }
+
+    async fn chosen(&self, held: &mut Held, form: &Form) -> Next {
+        if held.waiting.is_some() {
+            return Next::Owner("the sign-in is waiting for mail".into());
+        }
+        if let Err(why) = held.attempt.may_give(form) {
+            return Next::Owner(why);
+        }
+        if form.code.is_some()
+            && matches!(
+                held.site.emailed.as_ref().map(|m| &m.wants),
+                Some(Wants::Code { .. })
+            )
+        {
+            let Ok(seed) = Handle::new(&held.site.name, Kind::TotpSeed) else {
+                return Next::Owner("unknown site".into());
+            };
+            if matches!(
+                self.with_store(|s, _, _| s.get(&seed)),
+                Err(crate::Refusal::NoSuchEntry(_))
+            ) {
+                return Next::Emailed(held.reading.clone(), form.clone());
+            }
+        }
+        if held.site.emailed.is_some()
+            && held.attempt.view.pressed().is_none()
+            && *form != Form::default()
+            && !self.signings.mail().begin(&held.site.name)
+        {
+            return Next::Owner(
+                "this site has already had three email sign-in attempts in an hour".into(),
+            );
+        }
+        let login = match self.login(&held.site, form, false) {
+            Ok(mut login) if form.code.is_some() => {
+                self.add_code(&held.site, &mut login).await.map(|()| login)
+            }
+            login => login,
         };
         if let Ok(login) = &login {
             held.tried.taken.extend(&login.entries);
         }
-        let next = match login {
+        match login {
             Ok(login) => {
                 let next = held.attempt.choose(&held.reading, form, &login);
                 in_time(Instant::now(), next).await
             }
             Err(why) => Next::Owner(why),
+        }
+    }
+
+    pub(crate) async fn emailed(&self, turn: &str, secret: Option<&Secret>) -> Response {
+        let Ok(mut slot) = self.signings.one.try_lock() else {
+            return busy();
         };
+        let Some(mut held) = slot.take_if(|h| h.turn == turn && h.waiting.is_some()) else {
+            return Response::refused(
+                RefusalKind::NotWhatWasShown,
+                "no sign-in is waiting for that value",
+            );
+        };
+        let next = in_time(Instant::now(), self.use_mail(&mut held, secret)).await;
         self.keep(&mut slot, held.tried, held.site, held.attempt, next)
             .await
+    }
+
+    async fn use_mail(&self, held: &mut Held, secret: Option<&Secret>) -> Next {
+        let Some((value, mail)) = secret.zip(held.site.emailed.as_ref()) else {
+            return Next::Owner("there is no emailed value for this site".into());
+        };
+        let text = std::str::from_utf8(value.expose()).unwrap_or_default();
+        if !mail.wants.accepts(text) {
+            return Next::Owner("the emailed value does not fit the site's rule".into());
+        }
+        let since = held.attempt.view.pressed();
+        let current = self.with_store(|store, _, now| {
+            since.is_some_and(|asked| now >= asked && now - asked < 100)
+                && store.sites().is_ok_and(|sites| sites.contains(&held.site))
+        });
+        if !current || held.tried.stored.is_none() || self.stored(&held.site) != held.tried.stored {
+            return Next::Owner("the request expired or the site changed".into());
+        }
+        if !self.signings.mail().spend(&held.site.name, value) {
+            return Next::Owner("that emailed value was already used".into());
+        }
+        let attempt = &mut held.attempt;
+        match &mail.wants {
+            Wants::Code { .. } => {
+                let form = held.waiting.take().expect("a waiting turn");
+                let mut login = match self.login(&held.site, &form, false) {
+                    Ok(login) => login,
+                    Err(why) => return Next::Owner(why),
+                };
+                login.code = Some(Zeroizing::new(text.to_owned()));
+                held.tried.taken.extend(&login.entries);
+                attempt.emailed = true;
+                attempt.choose(&held.reading, &form, &login).await
+            }
+            Wants::Link { .. } => {
+                attempt.emailed = true;
+                if attempt.view.open_link(text).await.is_err() {
+                    return Next::Owner("the emailed link did not open".into());
+                }
+                attempt.after_mail().await
+            }
+        }
     }
 
     async fn keep(
@@ -488,23 +678,52 @@ impl Service {
         attempt: Attempt,
         next: Next,
     ) -> Response {
+        let waiting = match &next {
+            Next::Emailed(_, form) => Some(form.clone()),
+            _ => None,
+        };
         let step = match next {
-            Next::Choose(reading) => match crate::page::a_token() {
-                Ok(turn) => {
-                    *slot = Some(Held {
-                        tried,
-                        turn: turn.clone(),
-                        site,
-                        attempt,
-                        reading: reading.clone(),
-                    });
-                    self.forget_in_time(turn.clone());
-                    return Response::SignIn {
-                        step: Step::Choose { turn, reading },
+            Next::Choose(reading) | Next::Emailed(reading, _) => {
+                let pending = crate::page::a_token().and_then(|turn| {
+                    let step = if waiting.is_some() {
+                        let since = attempt
+                            .view
+                            .pressed()
+                            .ok_or("the vault did not request an email")?;
+                        let mail = site.emailed.as_ref().ok_or("no email rule is signed")?;
+                        let login = self.login(&site, &Form::default(), false)?;
+                        Step::Emailed {
+                            turn: turn.clone(),
+                            since,
+                            to: login.name,
+                            from: mail.from.clone(),
+                            wants: mail.wants.clone(),
+                        }
+                    } else {
+                        Step::Choose {
+                            turn: turn.clone(),
+                            reading: reading.clone(),
+                            passwordless: site.login.is_some(),
+                        }
                     };
+                    Ok((turn, step))
+                });
+                match pending {
+                    Ok((turn, step)) => {
+                        self.forget_in_time(turn.clone());
+                        *slot = Some(Held {
+                            tried,
+                            turn,
+                            site,
+                            attempt,
+                            reading,
+                            waiting,
+                        });
+                        return Response::SignIn { step };
+                    }
+                    Err(why) => Step::Owner { why },
                 }
-                Err(why) => Step::Owner { why },
-            },
+            }
             Next::SignedIn => Step::SignedIn,
             Next::Owner(why) => Step::Owner { why },
         };
@@ -513,12 +732,27 @@ impl Service {
         }
         // What it is signed in to is written down as it closes, so one that
         // did not close is not said to be signed in.
+        let emailed = attempt.emailed;
         let step = match (attempt.end().await, step) {
             (Err(e), Step::SignedIn) => Step::Owner {
                 why: format!("the site did not close cleanly: {e:#}"),
             },
             (_, step) => step,
         };
+        if emailed && !matches!(step, Step::SignedIn) {
+            let cleared = match self.site_forgetter() {
+                Some(forget) => forget(site.name).await.is_ok(),
+                None => false,
+            };
+            let why = if cleared {
+                "the emailed sign-in did not confirm your account, so the site's session was cleared"
+            } else {
+                "the emailed sign-in did not confirm your account and the session could not be cleared. Sign out by hand"
+            };
+            return Response::SignIn {
+                step: Step::Owner { why: why.into() },
+            };
+        }
         Response::SignIn { step }
     }
 
@@ -541,6 +775,375 @@ mod tests {
     use super::*;
     use crate::site::view::{tests::Script, Place};
     use serde_json::json;
+
+    #[test]
+    fn the_harness_reads_this_mail_step() {
+        let step = Step::Emailed {
+            turn: "one".into(),
+            since: 123,
+            to: "owner@acme.example".into(),
+            from: "send@acme.example".into(),
+            wants: Wants::Code {
+                length: 6,
+                digits: true,
+            },
+        };
+        assert_eq!(
+            serde_json::to_string(&step).unwrap(),
+            r#"{"at":"emailed","turn":"one","since":123,"to":"owner@acme.example","from":"send@acme.example","wants":{"kind":"code","length":6,"digits":true}}"#
+        );
+        assert!(CHOICE > Duration::from_secs(100));
+    }
+
+    fn service(
+        script: &Script,
+        dir: &std::path::Path,
+        password: bool,
+        link: bool,
+    ) -> (Service, Arc<std::sync::atomic::AtomicBool>) {
+        let mut site = crate::enrolled::tests::acme();
+        let login = "owner@acme.example";
+        let wants = if link {
+            Wants::Link {
+                host: "app.acme.example".into(),
+                path: "/in".into(),
+            }
+        } else {
+            Wants::Code {
+                length: 6,
+                digits: true,
+            }
+        };
+        site.emailed = Some(crate::enrolled::Emailed {
+            from: "send@acme.example".into(),
+            wants,
+        });
+        let key = crate::Key::from_bytes(&[1; 32]).unwrap();
+        let store = crate::Store::open(&dir.join("store"), key).unwrap();
+        if password {
+            let entry = crate::NewEntry {
+                handle: site.signs_in_with().unwrap(),
+                username: Some(login.into()),
+                origins: vec![site.start.clone()],
+                uses: vec![],
+                hops: vec![],
+                carried: None,
+            };
+            let entry = store
+                .add(entry, Secret::new(b"pass".to_vec()).unwrap(), 1)
+                .unwrap();
+            store
+                .approve(&entry.handle, &crate::service::listed_only(), 1)
+                .unwrap();
+        } else {
+            site.login = Some(login.into());
+        }
+        store.enrol_site(site, None).unwrap();
+        let script = script.clone();
+        let erased = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = erased.clone();
+        let closed = script.closed.clone();
+        let door = crate::page::Door::at("https://vault.acme.example:444")
+            .unwrap()
+            .opening(Arc::new(move |visit| {
+                let script = script.clone();
+                Box::pin(async move { script.view(visit.place).await })
+            }))
+            .forgetting(Arc::new(move |name| {
+                assert_eq!(name, "acme");
+                assert!(closed.load(std::sync::atomic::Ordering::SeqCst));
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(async { Ok(()) })
+            }));
+        (
+            Service::new(store, 501).unwrap().door(Arc::new(door)),
+            erased,
+        )
+    }
+
+    fn page(script: &Script, doc: &str, kinds: &[&str], mail: bool) {
+        let fields: Vec<_> = kinds.iter().map(|kind| json!({"kind":kind})).collect();
+        *script.page.lock().unwrap() = Some(
+            json!({"document":doc,"title":doc,"origin":"https://app.acme.example","fields":fields,"presses":["Next"],"mail":mail}),
+        );
+    }
+
+    fn choice(answer: Response, without: bool) -> String {
+        let Response::SignIn {
+            step: Step::Choose {
+                turn, passwordless, ..
+            },
+        } = answer
+        else {
+            panic!("{answer:?}")
+        };
+        assert_eq!(passwordless, without);
+        turn
+    }
+
+    async fn asked(service: &Service, script: &Script, password: bool, link: bool) -> String {
+        page(
+            script,
+            "start",
+            if password {
+                &["email", "password"]
+            } else {
+                &["email"]
+            },
+            false,
+        );
+        let turn = choice(service.sign_in("acme").await, !password);
+        let secret = Secret::new(b"918372".to_vec()).unwrap();
+        assert!(matches!(
+            service.emailed(&turn, Some(&secret)).await,
+            Response::Refused { .. }
+        ));
+        let form = Form {
+            name: Some(0),
+            password: password.then_some(1),
+            code: None,
+            press: Some(0),
+        };
+        let before = crate::service::unix_now();
+        let (mut answer, ()) = tokio::join!(service.sign_in_with(&turn, &form), async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            page(script, "next", if link { &[] } else { &["text"] }, link);
+        });
+        if !link {
+            let turn = choice(answer, !password);
+            let form = Form {
+                code: Some(0),
+                press: Some(0),
+                ..Form::default()
+            };
+            answer = service.sign_in_with(&turn, &form).await;
+        }
+        let Response::SignIn {
+            step:
+                Step::Emailed {
+                    turn,
+                    since,
+                    to,
+                    from,
+                    wants,
+                },
+        } = answer
+        else {
+            panic!("{answer:?}")
+        };
+        assert!(since >= before && since <= crate::service::unix_now());
+        assert_eq!(to, "owner@acme.example");
+        assert_eq!(from, "send@acme.example");
+        assert_eq!(matches!(wants, Wants::Link { .. }), link);
+        turn
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stored_seed_always_wins_over_mail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let script = Script::default();
+        let (service, _) = service(&script, tmp.path(), true, false);
+        let entry = crate::NewEntry {
+            handle: Handle::new("acme", Kind::TotpSeed).unwrap(),
+            username: Some("owner@acme.example".into()),
+            origins: vec![crate::enrolled::tests::acme().start],
+            uses: vec![],
+            hops: vec![],
+            carried: None,
+        };
+        service.with_store(|store, _, now| {
+            let seed = Secret::new(b"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ".to_vec()).unwrap();
+            store.add(entry.clone(), seed, now).unwrap();
+            store
+                .approve(&entry.handle, &crate::service::listed_only(), now)
+                .unwrap();
+        });
+        page(&script, "code", &["text"], false);
+        let turn = choice(service.sign_in("acme").await, false);
+        let form = Form {
+            code: Some(0),
+            press: Some(0),
+            ..Default::default()
+        };
+        script
+            .signed
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            service.sign_in_with(&turn, &form).await,
+            Response::SignIn {
+                step: Step::SignedIn
+            }
+        );
+        assert_eq!(script.was_asked("Runtime.callFunctionOn").len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_password_actually_given_rests_after_mail_fails() {
+        for typed in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let script = Script::default();
+            let (service, _) = service(&script, tmp.path(), true, false);
+            page(&script, "start", &["email", "password"], false);
+            let turn = choice(service.sign_in("acme").await, false);
+            let form = Form {
+                name: Some(0),
+                password: typed.then_some(1),
+                press: Some(0),
+                code: None,
+            };
+            let (answer, ()) = tokio::join!(service.sign_in_with(&turn, &form), async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                page(&script, "next", &["text"], false);
+            });
+            let turn = choice(answer, false);
+            let form = Form {
+                code: Some(0),
+                press: Some(0),
+                ..Form::default()
+            };
+            let Response::SignIn {
+                step: Step::Emailed { turn, .. },
+            } = service.sign_in_with(&turn, &form).await
+            else {
+                panic!()
+            };
+            let given = Secret::new(b"918372".to_vec()).unwrap();
+            let answer = service.emailed(&turn, Some(&given)).await;
+            assert!(matches!(
+                answer,
+                Response::SignIn {
+                    step: Step::Owner { .. }
+                }
+            ));
+            let site = service.with_store(|s, _, _| s.sites().unwrap().remove(0));
+            let password = Form {
+                password: Some(0),
+                ..Form::default()
+            };
+            assert_eq!(service.login(&site, &password, false).is_err(), typed);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn emailed_codes_with_and_without_a_password_and_a_link() {
+        use std::sync::atomic::Ordering::SeqCst;
+        for (password, link) in [(true, false), (false, false), (false, true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let script = Script::default();
+            let (service, erased) = service(&script, tmp.path(), password, link);
+            let turn = asked(&service, &script, password, link).await;
+            let value = if link {
+                "https://app.acme.example/in?ticket=canary"
+            } else {
+                "918372"
+            };
+            let given = Secret::new(value.as_bytes().to_vec()).unwrap();
+            let (answer, ()) = tokio::join!(service.emailed(&turn, Some(&given)), async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                script.signed.store(true, SeqCst);
+            });
+            assert_eq!(
+                answer,
+                Response::SignIn {
+                    step: Step::SignedIn
+                }
+            );
+            assert!(!erased.load(SeqCst));
+            assert!(!format!("{answer:?}{given:?}").contains(value));
+            let calls = script.was_asked(if link {
+                "Page.navigate"
+            } else {
+                "Runtime.callFunctionOn"
+            });
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|p| p.to_string().contains(value))
+                    .count(),
+                1
+            );
+            assert!(matches!(
+                service.emailed(&turn, Some(&given)).await,
+                Response::Refused { .. }
+            ));
+            if !password {
+                let read = service.read_site("acme").await;
+                assert!(
+                    matches!(
+                        read,
+                        Response::Read {
+                            read: crate::reading::Read::Page { .. }
+                        }
+                    ),
+                    "{read:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_request_no_value_and_a_failed_account_check_clears_the_session() {
+        use std::sync::atomic::Ordering::SeqCst;
+        for link in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let script = Script::default();
+            let (service, erased) = service(&script, tmp.path(), false, link);
+            if !link {
+                page(&script, "code", &["text"], false);
+                let turn = choice(service.sign_in("acme").await, true);
+                let form = Form {
+                    code: Some(0),
+                    ..Form::default()
+                };
+                let refused = service.sign_in_with(&turn, &form).await;
+                assert!(
+                    matches!(refused,Response::SignIn{step:Step::Owner{why}} if why.contains("did not request"))
+                );
+            }
+            let turn = asked(&service, &script, false, link).await;
+            let bad = if link {
+                "https://other.acme.example/in?ticket=canary"
+            } else {
+                "91837x"
+            };
+            let given = Secret::new(bad.as_bytes().to_vec()).unwrap();
+            let answer = service.emailed(&turn, Some(&given)).await;
+            assert!(!format!("{answer:?}").contains(bad));
+            assert!(
+                matches!(answer,Response::SignIn{step:Step::Owner{why}} if why.contains("rule"))
+            );
+            assert!(!erased.load(SeqCst));
+            let turn = asked(&service, &script, false, link).await;
+            let good = if link {
+                "https://app.acme.example/in?ticket=canary"
+            } else {
+                "918372"
+            };
+            let given = Secret::new(good.as_bytes().to_vec()).unwrap();
+            let answer = service.emailed(&turn, Some(&given)).await;
+            assert!(
+                matches!(answer,Response::SignIn{step:Step::Owner{why}} if why.contains("cleared"))
+            );
+            assert!(erased.load(SeqCst));
+            let turn = asked(&service, &script, false, link).await;
+            let again = service.emailed(&turn, Some(&given)).await;
+            assert!(
+                matches!(again,Response::SignIn{step:Step::Owner{why}} if why.contains("already used"))
+            );
+            page(&script, "start", &["email"], false);
+            let turn = choice(service.sign_in("acme").await, true);
+            let form = Form {
+                name: Some(0),
+                ..Form::default()
+            };
+            let fourth = service.sign_in_with(&turn, &form).await;
+            assert!(
+                matches!(fourth,Response::SignIn{step:Step::Owner{why}} if why.contains("three"))
+            );
+            tokio::time::advance(REST).await;
+            assert!(service.signings.mail().begin("acme"));
+        }
+    }
 
     fn login() -> Login {
         Login {

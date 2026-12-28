@@ -114,6 +114,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A site can sign in with a code or link sent to your linked Gmail
+  address.** Choose how it signs in on the vault's site form, with or
+  without a password. Give the sender and the code format or link address
+  to approve with your passkey. If the message is missing, ambiguous or
+  cannot be verified, the site asks for you. Outlook still needs you.
+
 - Board tasks with recall and work notes enabled receive earlier notes
   for the task even when embeddings are down. Fresh tasks of every shape
   search by name. The first outside read can bring in quarantined notes.

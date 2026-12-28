@@ -224,6 +224,43 @@ fn acme_with(login: &str, was: (Value, Value)) -> Value {
         "entry": entry, "was_entry": was.1 })
 }
 
+#[test]
+fn passwordless_setup_removes_only_the_password_shown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(
+        &tmp.path().join("vault"),
+        Key::from_bytes(&[1; 32]).unwrap(),
+    )
+    .unwrap();
+    let definitions = Definitions::default();
+    let mut all = acme_with("owner@acme.example", (Value::Null, Value::Null));
+    let setup = |all: &Value| serde_json::from_value::<Setup>(all.clone()).unwrap();
+    let password = Secret::new(CANARY.as_bytes().to_vec()).unwrap();
+    set_up(setup(&all), Some(password), &store, &definitions, 1).unwrap();
+    all["was_site"] = json!(store.sites().unwrap()[0].digest());
+    all["entry"] = Value::Null;
+    assert!(setup(&all).check(&definitions, false).is_err());
+    all["site"]["login"] = json!("owner@acme.example");
+    all["site"]["emailed"] =
+        json!({"from":"send@acme.example","wants":{"kind":"code","length":6,"digits":true}});
+    assert!(setup(&all).check(&definitions, true).is_err());
+    assert!(set_up(setup(&all), None, &store, &definitions, 2).is_err());
+    all["was_entry"] = json!(store.list().unwrap().entries[0].entry.binding());
+    let says = setup(&all).says();
+    for word in [
+        "removed",
+        "owner@acme.example",
+        "send@acme.example",
+        "6 digits",
+    ] {
+        assert!(says.contains(word));
+    }
+    set_up(setup(&all), None, &store, &definitions, 2).unwrap();
+    let listed = listing(&store, &definitions).unwrap();
+    assert_eq!(listed["sites"][0]["site"], all["site"]);
+    assert_eq!(listed["entries"], json!([]));
+}
+
 /// One signature sets up the site and approves its password. Before it
 /// nothing is kept, and the value is in nothing the page is told.
 #[tokio::test]

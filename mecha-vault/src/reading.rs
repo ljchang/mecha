@@ -56,6 +56,7 @@ pub enum Read {
 }
 
 struct Open {
+    password: bool,
     turn: String,
     view: View,
     began: Instant,
@@ -215,6 +216,7 @@ impl Service {
             Err(e) => return over(format!("the site did not open: {e:#}")),
         };
         let open = Open {
+            password: site.login.is_none(),
             turn,
             view,
             began,
@@ -307,7 +309,11 @@ impl Service {
                     all.push_str(part);
                 }
             }
-            match self.shows_the_password(name, &all) {
+            match if open.password {
+                self.shows_the_password(name, &all)
+            } else {
+                Ok(false)
+            } {
                 Ok(false) => Ok((page, refused)),
                 Ok(true) => Err("its page shows the stored password, so it is not read".into()),
                 Err(why) => Err(format!("the page could not be checked: {why}")),

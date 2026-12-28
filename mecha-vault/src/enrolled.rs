@@ -8,6 +8,9 @@
 use crate::entry::{Digest, Handle, HostPattern, Invalid, Kind, Origin};
 use serde::{Deserialize, Serialize};
 
+#[path = "../../mecha-core/src/site_signin/emailed/value.rs"]
+mod value;
+
 /// The most hosts of each kind a site lists. A page with more is one the
 /// owner cannot be said to have read.
 pub const MAX_HOSTS: usize = 40;
@@ -31,6 +34,44 @@ pub struct Site {
     pub assets: Vec<HostPattern>,
     /// The account a signed-in page must show.
     pub account: String,
+    /// Present only when there is no password entry to name the login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emailed: Option<Emailed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Emailed {
+    pub from: String,
+    pub wants: Wants,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Wants {
+    Code { length: u8, digits: bool },
+    Link { host: String, path: String },
+}
+
+pub(crate) fn address(s: &str) -> bool {
+    let Some((local, domain)) = s.split_once('@') else {
+        return false;
+    };
+    s.len() <= 254
+        && !local.is_empty()
+        && local.len() <= 64
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+        && !local.contains("..")
+        && local
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".!#$%&'*+-/=?^_`{|}~".contains(&b))
+        && matches!(
+            HostPattern::parse(&domain.to_ascii_lowercase()),
+            Ok(HostPattern::Exact(_))
+        )
 }
 
 impl Site {
@@ -39,6 +80,38 @@ impl Site {
     pub fn check(&self) -> Result<(), Invalid> {
         let no = |why: String| Err(Invalid(why));
         self.signs_in_with()?;
+        if let Some(login) = &self.login {
+            if self.emailed.is_none() || !address(login) {
+                return no(
+                    "without a password, give the email address you use and what the site sends"
+                        .into(),
+                );
+            }
+        }
+        if let Some(mail) = &self.emailed {
+            if !address(&mail.from) {
+                return no("give one exact address the site sends from".into());
+            }
+            match &mail.wants {
+                Wants::Code { length: 4..=10, .. } => {}
+                Wants::Code { .. } => return no("a code has 4 to 10 characters".into()),
+                Wants::Link { host, path } => {
+                    if !self.hosts.contains(&HostPattern::Exact(host.clone())) {
+                        return no(
+                            "list the link's exact host among the site's own addresses".into()
+                        );
+                    }
+                    let prefix = path.strip_suffix('/').unwrap_or(path);
+                    if prefix.len() <= 1
+                        || path.len() > MAX_PATH
+                        || path.contains('*')
+                        || crate::PathPattern::parse(prefix).is_err()
+                    {
+                        return no("give a path like /sign/in, more than just /".into());
+                    }
+                }
+            }
+        }
         if !self.path.starts_with('/')
             || self.path.len() > MAX_PATH
             || !self.path.bytes().all(|b| b.is_ascii_graphic())
@@ -118,6 +191,69 @@ pub(crate) mod tests {
             hosts: vec![host("app.acme.example"), host("login.acme.example")],
             assets: vec![host("*.cdn.example")],
             account: "me@example.org".into(),
+            emailed: None,
+            login: None,
+        }
+    }
+
+    #[test]
+    fn an_old_site_still_has_the_bytes_that_were_signed() {
+        let old = r#"{"name":"acme","start":"https://app.acme.example","path":"/billing","hosts":["app.acme.example","login.acme.example"],"assets":["*.cdn.example"],"account":"me@example.org"}"#;
+        let site: Site = serde_json::from_str(old).unwrap();
+        assert_eq!(site, acme());
+        assert_eq!(serde_json::to_string(&site).unwrap(), old);
+        assert_eq!(
+            site.digest().to_string(),
+            "e23a7eb5ae8b9c3263659ad36871e738a6e6ed678a2e8f01919a97e65b162e48"
+        );
+    }
+
+    #[test]
+    fn only_one_sender_and_a_bounded_code_or_own_link_can_be_signed() {
+        let mut s = acme();
+        s.login = Some("owner@acme.example".into());
+        assert!(s.check().is_err());
+        let code = |length| Wants::Code {
+            length,
+            digits: true,
+        };
+        let link = |host: &str, path: &str| Wants::Link {
+            host: host.into(),
+            path: path.into(),
+        };
+        let own = "app.acme.example";
+        s.emailed = Some(Emailed {
+            from: "send@acme.example".into(),
+            wants: code(6),
+        });
+        s.check().unwrap();
+        let digest = s.digest();
+        s.login = Some("a,b@acme.example".into());
+        assert!(s.check().is_err());
+        s.login = None;
+        s.check().unwrap();
+        assert_ne!(s.digest(), digest);
+        let with_password = s.digest();
+        assert_ne!(with_password, acme().digest());
+        for bad in [
+            code(3),
+            code(11),
+            link(own, "/"),
+            link(own, "//"),
+            link(own, "/login/../"),
+            link(own, "/login%2f"),
+            link("other.example", "/x"),
+            link("*.cdn.example", "/x"),
+        ] {
+            s.emailed.as_mut().unwrap().wants = bad;
+            assert!(s.check().is_err());
+        }
+        s.emailed.as_mut().unwrap().wants = link(own, "/login/");
+        s.check().unwrap();
+        assert_ne!(s.digest(), with_password);
+        for bad in ["a", "a@acme.example,b@acme.example", "*@*.example"] {
+            s.emailed.as_mut().unwrap().from = bad.into();
+            assert!(s.check().is_err());
         }
     }
 

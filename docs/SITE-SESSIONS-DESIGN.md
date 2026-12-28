@@ -1,5 +1,8 @@
 # Signed-in sites on both systems, and their wall on a Mac
 
+**2026-12-28.** Step 4 is implemented for Gmail. See §4 for the
+provider limit and the outstanding measurements.
+
 **Ruled 2026-12-22 (§5). Of step 1 (§4), both walls, their installs and the
 Mac browser's update of itself are built; the Mac's was installed on the
 owner's Mac on 2026-12-22, where the vault's daemon starts the browser. Of
@@ -292,6 +295,12 @@ have it and as V3 rules.
 | 5 | `browse_site`, read-only: the driver, the request rule, the interlock's exemption, the owner allowing a kind of read. | mecha reads your sites, in a chat and on a schedule | `BROWSER-DESIGN.md` §10 step 4's, and step 5's line that an allowed kind added without the passkey is refused |
 | 4 | Emailed links and codes. Built after step 5 (SS5). | The same, for sites that email you | `VAULT-DESIGN.md` §9 step 3's |
 | 6 | Held writes. | mecha can act on a site, each write approved | `BROWSER-DESIGN.md` §10 step 5's |
+
+**Step 4, as built 2026-12-28.** Enrolment, automatic sign-in and the
+harness mail lookup use the same rules on both systems. Graph cannot show
+that the headers are complete, so Outlook goes to the owner. Scripted
+browsers and mail fixtures exercise the handoff. The live three-day
+passwordless test and the checks on installed browsers remain open.
 
 **Step 5, as built 2026-12-27.** Built: the reading at the vault, the
 driver, the exemption, `propose_browse` with a `site`, and the schedule

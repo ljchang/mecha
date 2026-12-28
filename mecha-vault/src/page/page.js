@@ -130,9 +130,38 @@ async function look(url) {
   return Boolean(found.signs_in_at);
 }
 
+const passwordless = () => field("how") === "email";
+
+function showMethod() {
+  const mail = field("how") !== "password";
+  const link = field("kind") === "link";
+  $("email-fields").hidden = !mail;
+  $("code-fields").hidden = link;
+  $("link-fields").hidden = !link;
+  $("sender").disabled = !mail;
+  $("length").disabled = !mail || link;
+  $("sender").required = mail;
+  $("length").required = mail && !link;
+  $("link-path").required = mail && link;
+  $("login").type = mail ? "email" : "text";
+  $("password-field").hidden = $("origin-field").hidden = passwordless();
+  $("kept").hidden = passwordless() || !passwordOf(field("name-of"));
+  $("review").replaceChildren();
+}
+
+$("how").onchange = $("kind").onchange = showMethod;
+$("address").oninput = () => {
+  try { $("link-host").placeholder = address(field("address")).hostname; }
+  catch { $("link-host").placeholder = "The site's start host"; }
+};
+
 function setup(url) {
   const name = field("name-of");
   const login = field("login");
+  const kind = field("kind");
+  const wants = kind === "code"
+    ? { kind, length: Number(field("length")), digits: field("alphabet") === "digits" }
+    : { kind, host: field("link-host").toLowerCase() || url.hostname, path: field("link-path") };
   const [site, entry] = [siteOf(name), passwordOf(name)];
   return {
     site: {
@@ -142,9 +171,11 @@ function setup(url) {
       hosts: [...new Set([url.hostname, ...lines("hosts")])],
       assets: [...new Set(lines("assets"))],
       account: field("shows") || login,
+      login: passwordless() ? login : undefined,
+      emailed: field("how") === "password" ? undefined : { from: field("sender"), wants },
     },
     was_site: site ? site.shown : null,
-    entry: {
+    entry: passwordless() ? undefined : {
       handle: `${name}/password`,
       username: login,
       origins: [address(field("signs-in")).origin],
@@ -167,7 +198,7 @@ async function review(url) {
       "x-vault-token": token,
       "x-vault-entry": encode(new TextEncoder().encode(JSON.stringify(all))),
     },
-    body: new TextEncoder().encode($("password").value),
+    body: new TextEncoder().encode(all.entry ? $("password").value : ""),
   });
   const asked = await said.json();
   if (said.status === 401) close();
@@ -191,6 +222,8 @@ async function review(url) {
 
 function clearForm() {
   $("site").reset();
+  showMethod();
+  $("address").oninput();
   $("review").replaceChildren();
   $("more").open = false;
   $("kept").hidden = true;
@@ -215,11 +248,25 @@ function edit(name) {
     $("address").value = site.start + site.path;
     $("hosts").value = site.hosts.join("\n");
     $("assets").value = site.assets.join("\n");
+    if (site.login || !entry) $("login").value = site.login || site.account;
     if (site.account !== $("login").value) $("shows").value = site.account;
-    if (!entry) $("login").value = site.account;
-    looked = entry ? address($("address").value).href : null;
+    if (site.emailed) {
+      const { from, wants } = site.emailed;
+      $("how").value = site.login ? "email" : "both";
+      $("sender").value = from;
+      $("kind").value = wants.kind;
+      if (wants.kind === "code") {
+        $("length").value = wants.length;
+        $("alphabet").value = wants.digits ? "digits" : "mixed";
+      } else {
+        $("link-host").value = wants.host;
+        $("link-path").value = wants.path;
+      }
+    }
+    looked = entry || site.login ? address($("address").value).href : null;
   }
-  $("kept").hidden = !entry;
+  $("address").oninput();
+  showMethod();
   $("adding").open = true;
   $("address").focus();
 }
@@ -369,7 +416,7 @@ async function openLive(name, shown, mine) {
   waiting.length = 0;
   liveSays("Starting the site's browser…");
   const entry = passwordOf(name);
-  $("live-fill").hidden = mine || !(entry && entry.approved);
+  $("live-fill").hidden = mine || !(siteOf(name)?.site.login || entry?.approved);
   $("live-back").hidden = $("live-check").hidden = false;
   if (mine) $("live-back").hidden = true;
   showUnlisted([]);
@@ -435,9 +482,9 @@ function siteCard({ site, says, shown }) {
   const entry = passwordOf(name);
   const card = element("div", "", "card");
   card.append(element("pre", entry ? `${says}\n${entry.says}` : says));
-  if (!entry) card.append(element("p", "No password is stored for it, so only you can sign in.", "why"));
-  else if (entry.cannot) card.append(element("p", `Its password cannot be approved: ${entry.cannot}`, "why"));
-  else if (!entry.approved) card.append(element("p", "Its password is not approved, so the vault does not use it.", "why"));
+  if (!entry && !site.login) card.append(element("p", "No password is stored for it, so only you can sign in.", "why"));
+  else if (entry?.cannot) card.append(element("p", `Its password cannot be approved: ${entry.cannot}`, "why"));
+  else if (entry && !entry.approved) card.append(element("p", "Its password is not approved, so the vault does not use it.", "why"));
   if (entry && !entry.approved && !entry.cannot) card.append(approve(entry));
   card.append(button("Open", () => openLive(name, shown, false)));
   card.append(button("Sign in myself", () => openLive(name, shown, true)));
@@ -541,7 +588,7 @@ $("site").addEventListener("submit", (event) => {
     const url = address(field("address"));
     // Before the look, which takes a while. A name typed under More may be
     // one whose password is stored.
-    if (!$("password").value && !passwordOf(field("name-of"))) throw new Error("Type the password.");
+    if (!passwordless() && !$("password").value && !passwordOf(field("name-of"))) throw new Error("Type the password.");
     if (looked !== url.href) {
       let found = false;
       try {
@@ -550,7 +597,7 @@ $("site").addEventListener("submit", (event) => {
         $("more").open = true;
         throw e;
       }
-      if (!found) {
+      if (!found && !passwordless()) {
         $("more").open = true;
         say("The vault found no sign-in there. Fill in where it asks for the password, then press Next.", true);
         return;

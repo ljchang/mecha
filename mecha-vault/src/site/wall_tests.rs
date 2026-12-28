@@ -862,6 +862,7 @@ async fn a_sign_in_in_steps_ends_signed_in_or_with_the_owner() {
                 Next::Choose(reading) => reading,
                 Next::SignedIn => break "signed in".to_string(),
                 Next::Owner(why) => break why,
+                Next::Emailed(..) => panic!("this site has no email rule"),
             };
             // The start page has nothing to fill in, and a link.
             let Some(first) = reading.fields.first() else {

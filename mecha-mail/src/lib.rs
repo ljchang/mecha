@@ -47,3 +47,5 @@ pub fn init_tracing() {
 }
 
 mod arrival;
+mod authenticated;
+mod signin;

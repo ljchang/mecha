@@ -1,5 +1,9 @@
 # General browsing — design
 
+**2026-12-28.** §5 now includes emailed codes and links for enrolled
+sites, with or without a password. See `SITE-SESSIONS-DESIGN.md` §4
+for the gate still open.
+
 **2026-12-14.** What is being designed: a model in mecha drives a web
 browser, on any site, signed out or signed in as the owner. The owner
 ruled on every decision the day it was written (§0); §10 is the order.
@@ -253,7 +257,12 @@ is today.
   and is not the guard.** A site can echo what was typed re-encoded, one
   character a tag, or split across nodes, and a string match sees none of
   those. The guard is the rule above: no model is handed the document.
-- **A code from a stored seed** is filled the same way (V6).
+- **A code from a stored seed** is filled the same way (V6). A stored
+  seed takes precedence. For an email-only login the vault tells the
+  pass to choose the email button. The owner signs the login address,
+  sender and either the code alphabet and length or the exact host and
+  path prefix. A link opens in the sign-in view. After either value the
+  account check is the only reading.
 - **An emailed link or code needs more than a site's hosts.** Rung 3 of
   `VAULT-DESIGN.md` §6 has seven bounds, and two of them read four values
   off a recipe:

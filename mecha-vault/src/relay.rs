@@ -71,6 +71,8 @@ pub const SIGN_IN: &str = "mecha/vault/sign-in";
 /// Says which of the fields it read is which. `{ "turn": .., "form": .. }`.
 pub const SIGN_IN_WITH: &str = "mecha/vault/sign-in/with";
 
+pub const EMAILED: &str = "mecha/vault/sign-in/emailed";
+
 /// The names of the sites the owner set up. `{}`.
 pub const SITES: &str = "mecha/vault/sites";
 
@@ -278,6 +280,20 @@ fn sign_in_with(socket: &Path, params: &Value) -> Result<Value, Value> {
     Ok(json!(step.map_err(|refused| failed(&refused))?))
 }
 
+fn emailed(socket: &Path, params: &Value) -> Result<Value, Value> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Given {
+        turn: String,
+        value: String,
+    }
+    let bad = || bad_params("give the sign-in's turn and one emailed value");
+    let given: Given = serde_json::from_value(params.clone()).map_err(|_| bad())?;
+    let secret = crate::Secret::new(given.value.into_bytes()).map_err(|_| bad())?;
+    let step = Client::connect(socket).and_then(|mut client| client.emailed(&given.turn, &secret));
+    Ok(json!(step.map_err(|refused| failed(&refused))?))
+}
+
 fn sites(socket: &Path) -> Result<Value, Value> {
     let names = Client::connect(socket).and_then(|mut client| client.sites());
     Ok(json!({"sites": names.map_err(|refused| failed(&refused))?}))
@@ -424,6 +440,7 @@ fn answer(socket: &Path, message: &Value) -> Option<Value> {
         VENDORS => vendors(socket),
         SIGN_IN => sign_in(socket, &params),
         SIGN_IN_WITH => sign_in_with(socket, &params),
+        EMAILED => emailed(socket, &params),
         SITES => sites(socket),
         READ | READ_STEP | READ_END => read(socket, method, &params),
         other => Err(json!({"code": -32601, "message": format!("unsupported method: {other}")})),
@@ -712,6 +729,7 @@ mod tests {
         assert_eq!(SAVED_KEY, "mecha-factory.ai/saved");
         assert_eq!(SAVED, "mecha/vault/saved");
         assert_eq!(SIGN_IN, "mecha/vault/sign-in");
+        assert_eq!(EMAILED, "mecha/vault/sign-in/emailed");
         assert_eq!(SIGN_IN_WITH, "mecha/vault/sign-in/with");
         assert_eq!(SITES, "mecha/vault/sites");
         assert_eq!(READ, "mecha/vault/read");

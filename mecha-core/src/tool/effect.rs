@@ -291,7 +291,7 @@ pub fn told_what_was_saved(server: FirstParty, tool: &str) -> Option<&'static st
 /// the entry point reaches no other server and no other method. The
 /// vault's set a month's need list, sign in to a site the owner set up, and
 /// read the approved vendors a statement is matched against (`mecha-vault/src/relay.rs`, `NEED` and
-/// `VENDORS`). Mail reads the arrival metadata for a reply wait.
+/// `VENDORS`). Mail checks arrivals for reply waits and sign-ins.
 /// These methods are outside the list of tools a model can call.
 pub fn harness_methods(server: FirstParty) -> &'static [&'static str] {
     match server {
@@ -300,12 +300,13 @@ pub fn harness_methods(server: FirstParty) -> &'static [&'static str] {
             "mecha/vault/vendors",
             crate::site_signin::SIGN_IN,
             crate::site_signin::SIGN_IN_WITH,
+            crate::site_signin::EMAILED,
             "mecha/vault/sites",
             "mecha/vault/read",
             "mecha/vault/read/step",
             "mecha/vault/read/end",
         ],
-        FirstParty::Mail => &[crate::wait::ARRIVALS],
+        FirstParty::Mail => &[crate::wait::ARRIVALS, crate::site_signin::emailed::METHOD],
         FirstParty::Docs | FirstParty::Graph => &[],
     }
 }
