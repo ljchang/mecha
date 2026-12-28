@@ -114,11 +114,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Two more tasks can be shared.** Start a decision to see the options
-  and choose for yourself. Start a wait to have mecha watch for an event
-  and tell you when it happens. Neither starts on its own. Tasks already
-  on your board keep their lane.
-
 - Board tasks with recall and work notes enabled receive earlier notes
   for the task even when embeddings are down. Fresh tasks of every shape
   search by name. The first outside read can bring in quarantined notes.
@@ -140,6 +135,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Tap the label to change or clear it. List items get a checklist
   offer on the card. `mecha tasks labels` shows how often you corrected
   a label.
+
+- **Two more tasks can be shared.** Start a decision to see the options
+  and choose for yourself. Start a wait to have mecha watch for an event
+  and tell you when it happens. Neither starts on its own. Tasks already
+  on your board keep their lane.
 
 - **Choose which tasks mecha starts on its own.** Turn on look-ups,
   contact tasks or drafts in Tasks → Schedules or with `mecha tasks auto`.
