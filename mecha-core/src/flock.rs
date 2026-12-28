@@ -71,9 +71,14 @@ fn write_script_with(path: &Path, body: &str, writing: impl FnOnce(&File)) -> st
         let file = File::open(path)?;
         let started = Instant::now();
         // A program being started runs, or fails to, in far less than this.
-        while matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
-            && started.elapsed() < Duration::from_secs(2)
-        {
+        while matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
+            if started.elapsed() > Duration::from_secs(2) {
+                tracing::warn!(
+                    "{} is still open for writing somewhere and may refuse to run",
+                    path.display()
+                );
+                break;
+            }
             std::thread::sleep(Duration::from_millis(1));
         }
     }
