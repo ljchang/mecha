@@ -1484,6 +1484,11 @@ fn api() -> gate::Owned {
             get(browser_runs::show),
         )
         .at(
+            "/api/browser-runs/{id}/held",
+            Owner::Core,
+            get(browser_runs::held).post(browser_runs::answer),
+        )
+        .at(
             "/api/browser-runs/{id}/live",
             Owner::Core,
             get(browser_runs::live).post(browser_runs::act),
@@ -2891,6 +2896,7 @@ mod tests {
             ("/api/browser-runs", Owner::Core),
             ("/api/browser-runs/{id}", Owner::Core),
             ("/api/browser-runs/{id}/live", Owner::Core),
+            ("/api/browser-runs/{id}/held", Owner::Core),
             ("/api/browser-runs/{id}/steps/{n}/picture", Owner::Core),
             ("/api/autopilot/pause", Owner::Core),
             ("/api/notifications", Owner::Core),

@@ -1,5 +1,10 @@
 # The vault and the vendor browser — design
 
+**2026-12-28.** Rung 3 of §6 is implemented for enrolled sites.
+The harness checks Gmail messages. Outlook cannot establish that all
+headers were read. The scripted checks cover §9 step 3, with the live
+three-day gate still open. Invoice recipes have no such handoff yet.
+
 **2026-12-12.** What is being designed: mecha signs in to a vendor's API or
 website on the owner's behalf and brings back an invoice as a PDF, with the
 sign-in secret held where no model and no tool can read it. Three parts: a
@@ -697,7 +702,13 @@ The `sign_in` step walks a ladder and stops at the first rung that works.
    will often fail, which is why the rungs below exist.
 2. **The vault fills a password**, and a code from a stored seed if the
    vendor asks for one.
-3. **An emailed link or code.** The harness, not a model, asks the mail
+3. **An emailed link or code.** For enrolled sites the signed site
+   supplies the sender and rule. The vault returns `Emailed` after a
+   press. `mecha/mail/sign-in` and `mecha/vault/sign-in/emailed` are the
+   two private calls. Provider times are compared in whole Unix seconds,
+   with no grace before the press. One further poll after five seconds
+   must confirm the same single message inside 100 seconds. The vault
+   takes the value once, in the same view. The harness, not a model, asks the mail
    server, **meaning the operator's own global `mecha-mail` entry and no
    other** (`from_operator`, as `carried.rs` picks its server), for
    every message from the recipe's stated sender received after its own

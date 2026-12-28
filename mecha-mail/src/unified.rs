@@ -4577,6 +4577,10 @@ impl crate::mcp::ToolProvider for MailTools {
         self.definitions.clone()
     }
 
+    async fn mail_sign_in(&self, params: &Value) -> Option<Value> {
+        crate::signin::lookup(&self.accounts, params).await
+    }
+
     async fn mail_arrivals(&self, params: &Value) -> Option<Value> {
         let name = params["account"].as_str()?;
         let thread = params["thread_id"].as_str()?;
@@ -5698,6 +5702,22 @@ mod tests {
             default_calendar: calendar.map(String::from),
             accounts: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn sign_in_is_private_and_never_uses_an_alias() {
+        use crate::mcp::ToolProvider;
+        let mut tools = tools_over(&["work"], None);
+        tools.definitions = tool_definitions(&names(&["work"]), &conf(None, None, None));
+        tools.accounts[0].address = Some("owner@acme.example".into());
+        let method = "mecha/mail/sign-in";
+        let q = json!({"to":"owner+alias@acme.example","from":"send@acme.example","since":123});
+        assert!(!tools.tools().iter().any(|t| t["name"] == method));
+        assert!(tools.call(method, &q).await.is_none());
+        assert_eq!(
+            tools.mail_sign_in(&q).await.unwrap(),
+            json!({"status":"no_account"})
+        );
     }
 
     #[tokio::test]

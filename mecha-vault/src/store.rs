@@ -677,6 +677,15 @@ impl Store {
         self.opens(&self.load(handle)?)
     }
 
+    /// Whether `text` has the password of `site` in it. Only a site that needs
+    /// none may have none: one can be left behind when that is set up.
+    pub(crate) fn shows_password(&self, site: &Site, text: &str) -> Result<bool, Refusal> {
+        match self.shown_in(&site.signs_in_with().map_err(Refusal::from)?, text) {
+            Err(Refusal::NoSuchEntry(_)) if site.login.is_some() => Ok(false),
+            shown => shown,
+        }
+    }
+
     /// Whether `text` has the entry's value in it: as it is, as JSON writes it,
     /// which is how a page is shown to a model, or in one of the forms an
     /// address or a script puts a value in. The value is opened, looked for

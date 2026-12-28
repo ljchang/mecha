@@ -17,8 +17,8 @@ enum Part {
 }
 
 impl SiteBound {
-    /// The site's browser, which reaches one site and sends it nothing but
-    /// `GET` and `HEAD`. Its run is not stopped for holding what that site
+    /// The tool reaches one site and sends nothing itself. The vault alone
+    /// sends the request or kind the owner signed. Its run is not stopped for holding what that site
     /// showed it, as long as it is the only tool the run has.
     pub(super) const DRIVER: SiteBound = SiteBound(Part::Driver);
     /// `browse_site`: judged on what the conversation holds without it, and

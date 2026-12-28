@@ -51,6 +51,7 @@ const FIND: &str = r#"(() => {
   return {
     origin: location.origin,
     title: cut(document.title),
+    mail: /\b(check|open|look (?:in|at)) (?:your )?(?:e-?mail|mail|inbox)\b|\b(?:sent|emailed) (?:you )?(?:an? )?(?:sign.in )?(?:link|e-?mail)\b/i.test(document.body?.innerText || ''),
     fields: fields.map(e => ({
       kind: e.type,
       label: cut([...(e.labels || [])].map(l => l.innerText).join(' ') || e.getAttribute('aria-label')),
@@ -195,6 +196,8 @@ pub(super) struct State {
     read: Option<Read>,
     /// The documents given a value, by the browser's own name for each.
     filled: Vec<String>,
+    pressed: Option<u64>,
+    mail: bool,
 }
 
 fn place_of(
@@ -212,6 +215,32 @@ fn place_of(
 }
 
 impl View {
+    pub(crate) fn pressed(&self) -> Option<u64> {
+        self.signing().pressed
+    }
+
+    pub(crate) fn asks_for_mail(&self) -> bool {
+        self.signing().mail
+    }
+
+    pub(crate) async fn open_link(&self, link: &str) -> Result<()> {
+        let session = self.driven().await?;
+        self.signing().read = None;
+        let answer = self
+            .ask(&session, "Page.navigate", json!({"url":link}))
+            .await?;
+        if answer.get("errorText").is_some() {
+            bail!("the link did not open");
+        }
+        let document = self.frames(&session).await?.1;
+        let mut state = self.signing();
+        state.filled.push(document);
+        if let Some(loader) = answer["loaderId"].as_str() {
+            state.filled.push(loader.to_string());
+        }
+        Ok(())
+    }
+
     /// Whether a password or a code was typed into any page of this view.
     pub(crate) fn was_given_a_secret(&self) -> bool {
         !self.signing().filled.is_empty()
@@ -310,6 +339,7 @@ impl View {
             };
             let origin: String = found["origin"].as_str().unwrap_or_default().to_string();
             if nth == 0 {
+                self.signing().mail = found["mail"] == true;
                 reading.title = text(&found["title"]);
             }
             let (fields, presses) = (
@@ -395,8 +425,11 @@ impl View {
                 .await
                 .with_context(|| format!("the {what} was not filled in"))?;
         }
+        if !send {
+            return Ok(());
+        }
+        self.signing().pressed = Some(crate::service::unix_now());
         match press {
-            _ if !send => Ok(()),
             Some((context, at)) => {
                 self.run(
                     &read.session,
