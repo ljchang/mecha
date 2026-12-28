@@ -552,7 +552,7 @@ async fn mails() -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
                     "/by-link" if head.contains("signed=other") => (
                         "200 OK",
                         "",
-                        "<p>Signed in as other@example.org</p>".to_string(),
+                        "<p>Signed in as some@example.org, once x.me@example.org.uk</p>".to_string(),
                     ),
                     "/by-code" | "/by-link" => (
                         "200 OK",
@@ -605,7 +605,8 @@ where
         (false, "918372"),
         (true, "/in?ticket=good"),
         (true, "/in?ticket=spent"),
-        // Someone else's own link, mailed to the owner.
+        // Someone else's own link, mailed to the owner. Their address has the
+        // owner's within it.
         (true, "/in?ticket=theirs"),
     ] {
         let (at, asked) = mails().await;
