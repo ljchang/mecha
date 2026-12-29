@@ -20,7 +20,11 @@ in "target". Only a new owner decision on the very same matter can supersede
 a decision. A progress report never does. List up to eight further open items
 this settles in "also", by id in the same topic. Write 'the owner', never he or she.
 For decided, quote the owner exactly and write only what the owner said in
-that message. What the assistant worked out is learned. Use done for finished
+that message. What the assistant worked out is learned. A decision is a choice
+later work must still respect, such as which option, account or method, with
+the owner's reason. Asking for one piece of work, or saying how to hand it in,
+is not a decision. If a request also states a choice, keep only the choice.
+Otherwise keep what came of it, or nothing. Use done for finished
 work and open for unfinished work. Keep text under 600 characters.
 Always cite the message number.
 For a tool call include its id in source.call. Never return a rewritten note."#;

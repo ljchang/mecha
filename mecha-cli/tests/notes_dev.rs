@@ -45,7 +45,7 @@ fn notes_dev_requires_the_writer_at_creation() {
     assert!(output.status.success(), "{err}");
     let manifest = Manifest::load(&stored).unwrap();
     let trials = manifest.trials(&manifest.tasks.ids, "local", "fixture");
-    assert_eq!(trials.len(), 90);
+    assert_eq!(trials.len(), 153);
     let hashes: std::collections::BTreeSet<_> = trials
         .iter()
         .filter(|t| t.seed == Some(1))
