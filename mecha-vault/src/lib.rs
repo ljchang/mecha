@@ -28,6 +28,7 @@
 #[cfg(target_os = "macos")]
 pub mod accounts;
 pub mod attach;
+pub mod aws;
 pub mod client;
 pub mod definition;
 pub mod enrolled;
@@ -43,6 +44,7 @@ pub mod relay;
 mod seal;
 pub mod service;
 pub mod signing;
+mod sigv4;
 pub mod site;
 mod store;
 pub mod totp;

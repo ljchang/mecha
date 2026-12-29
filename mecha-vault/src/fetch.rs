@@ -56,6 +56,14 @@ impl Period {
         Ok(Period { year, month })
     }
 
+    pub(crate) fn year(self) -> u16 {
+        self.year
+    }
+
+    pub(crate) fn month(self) -> u8 {
+        self.month
+    }
+
     /// `YYYY-MM`, and only that.
     pub fn parse(s: &str) -> Result<Period, Invalid> {
         let bad = || Invalid(format!("{s:?} is not a month: it is written YYYY-MM"));
@@ -186,6 +194,8 @@ pub enum NotFetched {
     NotSent(NotSent),
     /// The list answered with something other than 200.
     ListStatus(u16),
+    /// AWS refused a signed request, for a reason in a closed list.
+    AwsRefused(&'static str),
     /// The list's answer is not what the definition says it is.
     ListUnreadable(&'static str),
     /// The last page the definition allows still had invoices on it, so
@@ -229,6 +239,7 @@ impl fmt::Display for NotFetched {
                     "the vendor answered the list of invoices with status {status}"
                 )
             }
+            NotFetched::AwsRefused(why) => write!(f, "AWS refused the request: {why}"),
             NotFetched::ListUnreadable(why) => write!(
                 f,
                 "the vendor's list of invoices is not what its definition describes: {why}"
@@ -284,7 +295,7 @@ struct Listed {
 
 /// A total as hundredths: `12`, `12.5` or `12.50`, as a number or as
 /// text. Anything else is not read.
-fn cents(value: &serde_json::Value) -> Option<i64> {
+pub(crate) fn cents(value: &serde_json::Value) -> Option<i64> {
     let text = match value {
         serde_json::Value::String(text) => text.clone(),
         serde_json::Value::Number(number) => number.to_string(),
@@ -393,25 +404,37 @@ impl Service {
         limits: &FetchLimits,
     ) -> Result<Vec<Invoice>, NotFetched> {
         let no_definition = || NotFetched::NoDefinition(vendor.to_string());
-        // A name that is no vendor's has no definition.
-        let handle = Handle::new(vendor, Kind::ApiToken).map_err(|_| no_definition())?;
+        // A name that is no vendor's has no definition. Which kind of key
+        // it has is the definition's to say.
+        let named = Handle::new(vendor, Kind::ApiToken).map_err(|_| no_definition())?;
         // Read once. This one definition is what is asked with, and its
         // digest is what the approval must be for, on every request.
         let definitions = self.definitions();
         let definition = definitions
-            .of(&handle)
+            .of(&named)
             .map_err(|unreadable| {
                 NotFetched::NotSent(NotSent::Entry(Refusal::Unreadable(unreadable)))
             })?
             .ok_or_else(no_definition)?;
+        let handle = definition.handle().map_err(|_| no_definition())?;
         let approved_for = definition.digest();
+        if !definition.has_invoices() {
+            return Err(NotFetched::NoInvoices(vendor.to_string()));
+        }
+        let period = match which {
+            Which::Invoiced(period) => period,
+            Which::Charged(month) => definition
+                .invoiced(month)
+                .ok_or(NotFetched::NoMonthBefore(month))?,
+        };
+        if let Some(aws) = &definition.aws {
+            return self
+                .fetch_aws(net, &handle, &approved_for, aws, period, limits)
+                .await;
+        }
         let by = definition
             .invoices()
             .ok_or_else(|| NotFetched::NoInvoices(vendor.to_string()))?;
-        let period = match which {
-            Which::Invoiced(period) => period,
-            Which::Charged(month) => by.invoiced(month).ok_or(NotFetched::NoMonthBefore(month))?,
-        };
 
         let pages = by.list.pages.as_ref().map_or(1, |pages| pages.max);
         let mut listed: Vec<Listed> = Vec::new();

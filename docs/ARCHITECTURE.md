@@ -4595,6 +4595,27 @@ definition, is dropped a minute early or on a 401, and callers who come
 together sign in once. The client id is the definition's: it is an
 identifier, and the owner reads it when approving.
 
+**A signing key signs, and is on no wire** (`sigv4.rs`, `aws.rs`,
+`Kind::SigningKey`). AWS takes no key on a request: the request carries a
+signature made with it. `sigv4::authorization` is checked against AWS's two
+published examples and a signature botocore made for a request of the
+vault's own shape, since a test vendor that verifies with our own code would
+agree with our own mistake. **Every AWS operation is `POST /`, with the
+operation in a header, so the entry's list of requests cannot bound the
+key.** What does is code: `aws::LIST` and `aws::FILE` are the only two
+signed, no caller names one, and the owner reads both when approving; the
+key's policy at AWS should allow the same two. That is why this vendor is
+code where another is a definition alone; its definition says the account,
+the access key id, the names on a statement and the host files may be on.
+The file comes from a link in the answer, on a storage host in the
+definition's `hops`, followed once with nothing attached
+(`attach::link`). An error is one of a closed list by AWS's name for it
+(`NotFetched::AwsRefused`), never its message. A document of a kind that is
+not known, or for another month, refuses the month; a receipt is skipped;
+a credit's total is not read, since its sign is not documented. The kind of
+key a vendor has is its definition's to say (`Definition::handle`), so
+nothing builds a handle from a vendor's name and a kind it assumed.
+
 **A month's invoices are fetched by the definition, read once**
 (`fetch.rs`, `Service::fetch`). The caller names a vendor and a month and
 nothing else. The one thing a vendor's answer chooses is an invoice's

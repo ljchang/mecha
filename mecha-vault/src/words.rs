@@ -3,7 +3,7 @@
 
 use crate::definition::{Charged, Definition};
 use crate::enrolled::Site;
-use crate::entry::Carried;
+use crate::entry::{Carried, Kind};
 use crate::store::{Listed, Standing};
 
 /// An entry as the owner reads it before approving: every field that
@@ -32,6 +32,12 @@ pub fn describe(listed: &Listed) -> String {
                 ),
                 _ => format!("the header {}: {}…", carried.header(), carried.prefix()),
             },
+        );
+    }
+    if entry.handle.kind() == Kind::SigningKey {
+        row(
+            "sent as",
+            "nothing: it signs a request, and is not in it".into(),
         );
     }
     for request in &entry.uses {
@@ -87,9 +93,9 @@ pub fn describe_definition(definition: &Definition) -> String {
     for (name, value) in &definition.headers {
         row("also sends", format!("the header {name}: {value:?}"));
     }
-    let Some(invoices) = definition.invoices() else {
+    if !definition.has_invoices() {
         return out;
-    };
+    }
     row(
         "fetches",
         format!("invoices from {:?}, by its definition", definition.name),
@@ -102,11 +108,27 @@ pub fn describe_definition(definition: &Definition) -> String {
     row("on a card", names.join(", "));
     row(
         "charged",
-        match invoices.charged {
-            Charged::SameMonth => "in the month an invoice is for".into(),
-            Charged::NextMonth => "in the month after the one an invoice is for".into(),
+        match definition.charged {
+            Some(Charged::SameMonth) => "in the month an invoice is for".into(),
+            Some(Charged::NextMonth) => "in the month after the one an invoice is for".into(),
+            None => "not stated".into(),
         },
     );
+    if let Some(aws) = &definition.aws {
+        row("account", format!("{:?}", aws.account));
+        row(
+            "signs",
+            format!(
+                "as the access key {:?}, two requests and no other: {} and {}",
+                aws.access_key_id,
+                crate::aws::LIST,
+                crate::aws::FILE
+            ),
+        );
+    }
+    let Some(invoices) = definition.invoices() else {
+        return out;
+    };
     let list = invoices.list;
     row(
         "lists with",
