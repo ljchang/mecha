@@ -74,7 +74,7 @@ class StartRouter(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_script(self):
+    def run_script(self, **extra):
         env = dict(
             os.environ,
             HF_HUB=str(self.cache.root),
@@ -82,6 +82,9 @@ class StartRouter(unittest.TestCase):
             LLAMA_SERVER=str(self.stub),
             MECHA_GRAFT_DIR=str(self.grafts),
         )
+        # The operator's own pick must not decide a case.
+        env.pop("MECHA_ROUTER_STARTUP_MODEL", None)
+        env.update(extra)
         out = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
         ini = self.runtime / "mecha-router" / "models.ini"
         return out.returncode, out.stdout, out.stderr, ini.read_text() if ini.exists() else ""
@@ -142,6 +145,39 @@ class StartRouter(unittest.TestCase):
         self.cache.production()
         _, _, err, ini = self.run_script()
         self.assertEqual(self.section(ini, "qwen3.6-35b-a3b").get("reasoning-preserve"), "true", err)
+
+    def startup(self, ini):
+        """Every section that loads at start."""
+        found, name = [], None
+        for line in ini.splitlines():
+            if line.startswith("["):
+                name = line.strip("[]")
+            elif line == "load-on-startup = true":
+                found.append(name)
+        return found
+
+    def test_the_startup_model_is_production_or_the_one_named(self):
+        self.cache.production()
+        self.cache.put(Q38, "r1", "Qwen3.8-27B-UD-Q4_K_XL.gguf")
+        self.cache.put(Q38, "r1", "mmproj-BF16.gguf")
+        _, _, err, plain = self.run_script()
+        self.assertEqual(self.startup(plain), ["qwen3.6-35b-a3b"], err)
+        code, out, err, named = self.run_script(MECHA_ROUTER_STARTUP_MODEL="qwen3.8-27b")
+        self.assertEqual(code, 0, err)
+        self.assertIn("started", out)
+        self.assertEqual(self.startup(named), ["qwen3.8-27b"])
+        # Only that line moved.
+        rest = lambda ini: [l for l in ini.splitlines() if l != "load-on-startup = true"]
+        self.assertEqual(rest(named), rest(plain))
+
+    def test_a_startup_model_that_is_not_here_keeps_production_and_says_so(self):
+        self.cache.production()
+        for name in ["qwen3.8-27b", "qwen3.6"]:  # not installed, and only part of a name
+            code, out, err, ini = self.run_script(MECHA_ROUTER_STARTUP_MODEL=name)
+            self.assertEqual(code, 0, err)
+            self.assertIn("started", out)
+            self.assertEqual(self.startup(ini), ["qwen3.6-35b-a3b"])
+            self.assertIn(f"names {name}, which has no preset here", err)
 
     def test_the_newest_copy_of_a_file_wins(self):
         self.cache.production()

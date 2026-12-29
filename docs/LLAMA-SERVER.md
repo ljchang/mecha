@@ -667,6 +667,13 @@ Measured on 2026-09-26 against `c841aee`, unless a bullet names another build:
 - **The section name is the model name.** The router overwrites `--alias`
   with it, so `[providers.*] model` must equal it — and in router mode that
   string *selects*, so a record naming it is naming what answered.
+- **A restart comes back on production unless a drop-in names another.**
+  `mecha model use` lasts as long as the router process. Set
+  `Environment=MECHA_ROUTER_STARTUP_MODEL=<section>` on `llama-local.service`,
+  and `default_provider` to that model's entry with `follow_loaded = true`, so
+  a run that sees no router asks for the same model. A name with no preset
+  keeps production and warns. On 2026-12-29 a crash put production back over
+  the owner's pick, and nothing said so.
 - **Swaps evict only an idle model.** A request for another model queues;
   the resident one finishes what it has in flight, is stopped (2.7 s), and
   the new one loads.
