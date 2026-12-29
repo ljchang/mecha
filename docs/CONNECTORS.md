@@ -22,7 +22,8 @@ more to go wrong for the same answer.
    invoice, the mail tools already read it and `mail_message_pdf` keeps it.
 2. **An official API or connector.** A small local MCP server over it (§3).
    An invoice API that takes one fixed token fits `invoice_fetch` instead,
-   as a vendor definition with no new code (`VAULT-DESIGN.md` §3, V18).
+   as a vendor definition with no new code (`VAULT-DESIGN.md` §3, V18), if its
+   charge appears on the owner's card statement: that is what selects a vendor.
 3. **A link the owner opens.** When only the owner's signed-in browser can
    see a price or pay, build the link and stop there.
 4. **The browser.** Last. Many sites refuse automated browsers, and a site
@@ -73,7 +74,7 @@ the tool's own.
 item against a fresh answer first, and refuse one that is unknown or sold out.
 
 **Every key lives in the vault, and there is no second place.** The owner
-ruled it (V7), and said it again on 2026-12-29, when a connector had kept its
+ruled it (`VAULT-DESIGN.md` V23) on 2026-12-29, when a connector had kept its
 key in a private file because the vault could not do that service's sign-in:
 connectors may differ in how they reach a service, and not in where a key is.
 
@@ -95,6 +96,8 @@ connectors may differ in how they reach a service, and not in where a key is.
 - The mail, calendar and document sign-ins predate the vault and are still in
   files under the mecha home. They are owed a move (`VAULT-DESIGN.md` §10)
   and are not a pattern to copy.
+- Somebody else's server that wants a key in its environment is not settled
+  (`VAULT-DESIGN.md` §10). Ask the owner before installing one.
 
 **Unknown is never clean.** An empty or odd answer is a failure and not "sold
 out" or "no orders". A list cut short says so. A total is labelled by what it
