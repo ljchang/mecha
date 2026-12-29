@@ -81,10 +81,14 @@ connectors may differ in how they reach a service, and not in where a key is.
   chat. The connector asks the vault to make a request and gets the answer;
   it never holds the key.
 - **If the vault cannot do a service's sign-in yet, teach the vault first.**
-  The connector waits. As of 2026-12-29 two things are missing: trading an
-  id and secret for a short-lived token, and a request that is not an
-  invoice fetch (`proto::Request` has `Fetch` and `Month` and no other read
-  of an API). A connector that needs a key waits on both.
+  The connector waits. It can carry a fixed token (`bearer`, or a header of
+  the service's own) and trade an id and secret for a short-lived pass
+  (`traded:<path>`). It cannot sign requests yet.
+- **How a connector asks.** The service gets a definition, a file root places
+  and the owner approves, whose `lookups` list each read by path. The
+  connector runs `mecha-vault lookup <vendor> <path>` and reads the status
+  from the first line and the answer after it. An account number or a client
+  id goes in the definition, and only the secret is typed in.
 - The vault already keeps the rest: one fixed host, only the requests its
   entry lists, no redirect that carries the key, no proxy, and refusals in
   fixed words.

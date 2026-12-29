@@ -174,7 +174,8 @@ Ask in this order; the first match wins.
    `docs/<TOPIC>-RESEARCH.md`
 6. **Is it a thing you are about to build, worked out before writing code?** →
    a new `docs/<TOPIC>-DESIGN.md`
-7. **Is it a user-visible change in this release?** → `CHANGELOG.md`
+7. **Is it a rule for connecting an outside service?** → `CONNECTORS.md`
+8. **Is it a user-visible change in this release?** → `CHANGELOG.md`
 
 If two of these match, it usually belongs in the *later* one, with a one-line
 pointer from the earlier. Duplication across documents is how they drift into
