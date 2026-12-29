@@ -72,18 +72,25 @@ the tool's own.
 **Code makes the link and does the arithmetic, not the model.** Check each
 item against a fresh answer first, and refuse one that is unknown or sold out.
 
-**A key is entered by the owner and never passes through a chat.**
+**Every key lives in the vault, and there is no second place.** The owner
+ruled it (V7), and said it again on 2026-12-29, when a connector had kept its
+key in a private file because the vault could not do that service's sign-in:
+connectors may differ in how they reach a service, and not in where a key is.
 
-- The vault is the first choice (V7).
-- Where the vault cannot do the sign-in yet, the key goes in an owner-only
-  file under the mecha home (`0600`), beside the mail tokens and out of the
-  path jail's reach. That is weaker: any unconfined process of the owner's
-  can read it. Tell the owner so, and only do it for a key that cannot spend.
-- The setup command refuses to run without a terminal, since a password
-  prompt with none echoes what is typed.
-- Send the key to one fixed host. Follow no redirect and use no proxy: most
-  HTTP clients follow a redirect by default and may take the key along.
-- No error message carries a key or the service's own text.
+- The owner enters the key on the vault's own page or command, never in a
+  chat. The connector asks the vault to make a request and gets the answer;
+  it never holds the key.
+- **If the vault cannot do a service's sign-in yet, teach the vault first.**
+  The connector waits. As of 2026-12-29 two things are missing: trading an
+  id and secret for a short-lived token, and a request that is not an
+  invoice fetch (`proto::Request` has `Fetch` and `Month` and no other read
+  of an API). A connector that needs a key waits on both.
+- The vault already keeps the rest: one fixed host, only the requests its
+  entry lists, no redirect that carries the key, no proxy, and refusals in
+  fixed words.
+- The mail, calendar and document sign-ins predate the vault and are still in
+  files under the mecha home. They are owed a move (`VAULT-DESIGN.md` §10)
+  and are not a pattern to copy.
 
 **Unknown is never clean.** An empty or odd answer is a failure and not "sold
 out" or "no orders". A list cut short says so. A total is labelled by what it
@@ -101,8 +108,7 @@ folder; tests use made-up names.
 ## 4. Before it is installed
 
 - **Tests on made-up answers**, including: a canary argument that must appear
-  in no request, a canary key that must appear in no output, a redirect that
-  is not followed, and each refusal in §3.
+  in no request, and each refusal in §3.
 - **One look at the real service**, read-only, compared by eye with something
   the owner already has, such as last month's receipt. Anything that creates
   a thing on the service, even an unpaid checkout, is asked for first.
@@ -143,6 +149,5 @@ order from mail, stock from the shop, then the link) is a skill in
 
 ## 6. What to tell the owner
 
-What it can do and cannot, where the key is and what that key could do in the
-wrong hands, whose data it shows on a shared account, and anything not tested
-yet.
+What it can do and cannot, what its key is allowed to do, whose data it shows
+on a shared account, and anything not tested yet.
