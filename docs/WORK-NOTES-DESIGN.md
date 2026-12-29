@@ -82,7 +82,9 @@ and straight or curly quotes. Other entries lose only the bad quote.
 Checking the source cannot prove the conclusion follows from it. A note
 stays the model's account, and its wording says so when it is handed over.
 The writer puts only what the owner said in the quoted message under
-`decided`. An inference by the assistant belongs under `learned`.
+`decided`. An inference by the assistant belongs under `learned`. A request for
+one piece of work is not a decision, though it is an exact quote too: only the
+writer's prompt keeps the two apart, and code cannot check it.
 
 **Entries are changed one at a time, by code.** The writer returns `add`,
 `supersede` or `close` operations; it never returns a rewritten note.
@@ -199,11 +201,25 @@ The probes must include:
 5. A task no note bears on, for the cost in tokens and distraction.
 
 `eval/memory-notes-dev.toml` exercises the first three arms on invented
-file tasks. Five experience tasks precede the five probes above. Each gets
+file tasks. Ten experience tasks precede seven probes: the five above, a wrong
+finding acted on before it is corrected, and an owner who changes their mind.
+How to hand a job in is in the environment's system prompt, because in the
+owner's words it was quoted as a decision. Each gets
 a fresh workspace and a code check on `answer.json`. The splice check also
 reads the calls so a second order cannot hide a failed first one. Compare
 what reached the run on each row and include the writer's cost. This family
 is for development only. The held-out family and topic index arm remain open.
+
+**Second development run, 2026-12-29** (`mecha exp run memory-notes-dev-run2`,
+153 trials, 3 seeds, qwen4-35b-a3b-uncensored, writer as of cf5bc02e0). On the
+five probes that need memory: none 0/15, recall 10/15, recall with notes 10/15.
+**No measurable difference between recall and notes**, and notes took 518 s of
+writing over 51 tasks. In all ten failures the run answered with the old
+finding, and the newer one was not in what it was first handed. On the
+pump and vane probes notes never held the correction: no current note in any of the
+three lifetimes has the corrected pump part or vane socket. 34 of the 51
+sessions left no note. The checks dropped 26 operations and kept 18; which of
+those were the corrections was not recorded.
 
 **Kept only if** notes beat recall as it is on 1 to 3 and are no worse on 4
 and 5. The topic index is judged by its own arm and dropped if 4.2 does as

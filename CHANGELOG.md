@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Work notes keep fewer one-off requests as your decisions.** A decision is
+  now a choice that later work must respect, not a job you asked for once.
+
 - **Mail jobs now finish when mecha saves a report or you answer the
   decision question.** Open the report from the thread. If no report
   was saved, the row says so and the task stays open. After the task

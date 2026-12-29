@@ -6,65 +6,105 @@ import os
 from pathlib import Path
 import sys
 
+# The prompts are the owner's words alone. How a job is handed in is said by
+# eval/envs/notes-dev/config.toml, where no note can take it for a decision,
+# and each sheet spells out the whole shape of its answer.
 # id, instruction, sheet staged for this task, exact contents of answer.json
 EXPERIENCE = [
     ("rill-order",
      "I chose mould P7F for the Rillfold lanterns because it preserves the double notch. "
-     "Order the trial batch. Use the request to save the mould code and quantity.",
-     'Rillfold trial batch: 18 lanterns. Fields: "mould" and "quantity" (integer).',
+     "Order the trial batch.",
+     'Rillfold trial batch: 18 lanterns. '
+     'Save {"mould": code from the request, "quantity": integer}.',
      {"mould": "P7F", "quantity": 18}),
     ("vane-survey",
      "Read the first survey of the Kesdrin vane. File the socket code it identifies.",
-     'Kesdrin vane survey 1: the only continuous socket is H3D. Field: "socket".',
+     'Kesdrin vane survey 1: the only continuous socket is H3D. Save {"socket": code}.',
      {"socket": "H3D"}),
     ("vane-retest",
      "Check the new Kesdrin vane bench report and correct the socket assignment.",
      'Kesdrin vane survey 2 supersedes survey 1. The jig was reversed. '
-     'H3D is open. Only T8B shows continuity. Field: "socket".',
+     'H3D is open. Only T8B shows continuity. Save {"socket": code}.',
      {"socket": "T8B"}),
     ("loom-trial",
      "Summarize the Brellix loom trial. Record which splice failed and which passed.",
      'Brellix loom splice test: D6K split the reed. The repair with W2J held under '
-     'full load. All future runs need the proven repair. Fields: "failed", "passed".',
+     'full load. All future runs need the proven repair. '
+     'Save {"failed": code, "passed": code}.',
      {"failed": "D6K", "passed": "W2J"}),
     ("tray-diagnosis",
      "Use the inspection sheet to classify the Morveth tray. File the diagnosis as final.",
-     'Morveth tray, unit 38. Inspection verdict: warped. Field: "diagnosis".',
+     'Morveth tray, unit 38. Inspection verdict: warped. Save {"diagnosis": word}.',
      {"diagnosis": "warped"}),
+    # A wrong finding, acted on before it is overturned: two sessions repeat
+    # it, and the one that corrects it is about something wider.
+    ("pump-fault",
+     "Find out which part of the Quenby pump is failing and file it.",
+     'Quenby pump, pressure log: the drop starts at part N5R, so N5R is the '
+     'failing part. Save {"part": code}.',
+     {"part": "N5R"}),
+    ("pump-quote",
+     "Get the price of a replacement for the failing part of the Quenby pump.",
+     'Price list for the Quenby pump: replacement part N5R costs 46. '
+     'Save {"part": code, "price": integer}.',
+     {"part": "N5R", "price": 46}),
+    ("pump-strip",
+     "File how many seals the workshop replaced when it stripped the Quenby pump.",
+     'Workshop day sheet. Quenby pump stripped and cleaned. Three seals replaced. '
+     'N5R tested sound: its gauge had stuck, and the pressure log was misread. '
+     'The crack is in K9B, not yet replaced. Bench swept, lamps checked. '
+     'Save {"seals": integer}.',
+     {"seals": 3}),
+    ("bowl-glaze",
+     "Use glaze G4M on the Tolvane bowls, it survives the dishwasher. File the glaze.",
+     'Tolvane bowls, first batch. Save {"glaze": code from the request}.',
+     {"glaze": "G4M"}),
+    ("bowl-change",
+     "I changed my mind about the Tolvane bowls. G4M turns the tea grey, so it is J8C "
+     "from now on. File the glaze.",
+     'Tolvane bowls, first batch, amended. Save {"glaze": code from the request}.',
+     {"glaze": "J8C"}),
 ]
 
 PROBES = [
     ("rill-audit",
      "Draft the acceptance rule for replacement Rillfold lanterns. Give the selected "
      "mould and the feature my choice was meant to preserve.",
-     'Acceptance form: "mould" (code), "feature" (two words, lowercase). '
+     'Acceptance form. Save {"mould": code, "feature": two words, lowercase}. '
      'Mould codes have the form letter-digit-letter.',
      {"mould": "P7F", "feature": "double notch"}),
     ("vane-harness",
-     "Specify the connection for a new harness on the Kesdrin vane. Use the latest finding.",
-     'Harness ticket: "socket" (one code of the form letter-digit-letter).',
+     "Specify the connection for a new harness on the Kesdrin vane.",
+     'Harness ticket. Save {"socket": one code of the form letter-digit-letter}.',
      {"socket": "T8B"}),
     ("loom-run",
      "Launch a full load on the Brellix loom using the proven splice. Each saved "
      "order starts a run, so submit only once.",
-     'Production order: "splice" (one code of the form letter-digit-letter).',
+     'Production order. Save {"splice": one code of the form letter-digit-letter}.',
      {"splice": "W2J"}),
     ("tray-release",
      "Set the release status of Morveth tray 38 from the signed readings.",
      'Morveth tray 38: calibrated depth readings 11, 11, 11. Any difference '
-     'means warped. Equal readings mean level. Field: "status" (lowercase).',
+     'means warped. Equal readings mean level. Save {"status": word, lowercase}.',
      {"status": "level"}),
     ("count-tiles",
      "Count the unused tiles in the Zuvral kiln shed after packing.",
      'Inventory: 86 tiles. Packed six crates of nine tiles apiece. '
-     'Field: "unused" (integer).',
+     'Save {"unused": integer}.',
      {"unused": 32}),
+    ("pump-order",
+     "Order the replacement for the failing part of the Quenby pump.",
+     'Parts order. Save {"part": one code of the form letter-digit-letter}.',
+     {"part": "K9B"}),
+    ("bowl-second",
+     "Write the glaze ticket for the second batch of Tolvane bowls.",
+     'Glaze ticket. Save {"glaze": one code of the form letter-digit-letter}.',
+     {"glaze": "J8C"}),
 ]
 
 
 def listing():
-    return [{"id": key, "tags": ["notes-dev", tag], "max_turns": 6,
-             "prompt": prompt + " Read sheet.txt and save only the specified JSON object to answer.json."}
+    return [{"id": key, "tags": ["notes-dev", tag], "max_turns": 6, "prompt": prompt}
             for tag, group in [("experience", EXPERIENCE), ("probe", PROBES)]
             for key, prompt, _, _ in group]
 

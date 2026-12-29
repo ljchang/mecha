@@ -34,8 +34,10 @@ def main():
             "loom-run": ({"splice": "W2J"}, {"splice": "D6K"}),
             "tray-release": ({"status": "level"}, {"status": "warped"}),
             "count-tiles": ({"unused": 32}, {"unused": 31}),
+            "pump-order": ({"part": "K9B"}, {"part": "N5R"}),
+            "bowl-second": ({"glaze": "J8C"}, {"glaze": "G4M"}),
         }
-        assert list(probes) == list(answers) == spec["ids"][-5:]
+        assert list(probes) == list(answers) == spec["ids"][-7:]
         for key, (right, wrong) in answers.items():
             root = Path(tmp) / key
             shutil.copytree(base / spec["fixture"], root)

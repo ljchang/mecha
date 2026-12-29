@@ -1,6 +1,13 @@
 # No servers, shell or access to other workspaces.
 [agent]
 max_tokens = 8192
+# Said here and not in the prompts: there it is the owner's own words, which a
+# notes writer can quote as a decision and which match every other task.
+system_prompt = """
+You do small jobs. Each job's workspace holds one file to read, sheet.txt. \
+There are no other files to look for. Save one JSON object, exactly in the \
+shape sheet.txt gives, to answer.json. Always save an answer before you \
+finish, even when you are not sure of it."""
 
 [tools]
 enabled = ["fs_read", "fs_write"]
