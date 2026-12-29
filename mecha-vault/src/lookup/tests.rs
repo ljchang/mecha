@@ -551,3 +551,29 @@ fn an_approval_shows_where_a_traded_secret_goes_and_what_is_sent_with_it() {
     }
     assert!(!shown.contains("invoices from"), "{shown}");
 }
+
+/// An API that takes `Token` and ends its paths with a slash.
+#[tokio::test]
+async fn a_token_goes_under_its_own_name_to_a_path_with_its_last_slash() {
+    let v = vendor(|_, _| (200, "{}".into())).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let written = written(PARTS, v.port, |d| {
+        d["carried"] = "token".into();
+        d.as_object_mut().unwrap().remove("client_id");
+        d["lookups"] = serde_json::json!(["GET /v1/studies/*/cost/"]);
+    });
+    let (s, definition) = service(tmp.path(), &written);
+    add(&s, &definition, true);
+    let got = s.looked(OWNER, "acme-parts", "/v1/studies/7/cost/").await;
+    assert_eq!(got.unwrap(), (200, b"{}".to_vec()));
+    assert!(s
+        .looked(OWNER, "acme-parts", "/v1/studies/7/cost")
+        .await
+        .is_err());
+    assert_eq!(v.lines(), ["GET /v1/studies/7/cost/"]);
+    let sent = v.nth(0);
+    assert!(
+        sent.contains(&format!("authorization: Token {CANARY}\r\n")),
+        "{sent}"
+    );
+}

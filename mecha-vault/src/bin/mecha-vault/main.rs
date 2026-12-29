@@ -119,7 +119,8 @@ enum Command {
         #[arg(long = "hop")]
         hops: Vec<HostPattern>,
         /// For a token: how it goes on a request, as `bearer`
-        /// (`Authorization: Bearer …`) or `header:<name>`. An OAuth
+        /// (`Authorization: Bearer …`), `token` (`Authorization: Token
+        /// …`) or `header:<name>`. An OAuth
         /// client secret, `traded:<path>`, needs a vendor's definition.
         #[arg(long = "as")]
         carried: Option<Carried>,
