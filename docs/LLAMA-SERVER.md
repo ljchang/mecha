@@ -672,7 +672,10 @@ Measured on 2026-09-26 against `c841aee`, unless a bullet names another build:
   `Environment=MECHA_ROUTER_STARTUP_MODEL=<section>` on `llama-local.service`,
   and `default_provider` to that model's entry with `follow_loaded = true`, so
   a run that sees no router asks for the same model. A name with no preset
-  keeps production and warns. On 2026-12-29 a crash put production back over
+  keeps production and warns. **Only `scripts/start-router.sh` reads it.** The
+  launcher `mecha setup chat` installs (`units/mecha-router`) has the same unit
+  name and ignores it: there `router_unit::presets_text` puts the line on
+  `PINNED_ALIAS`, and a restart still loads that. On 2026-12-29 a crash put production back over
   the owner's pick, and nothing said so.
 - **Swaps evict only an idle model.** A request for another model queues;
   the resident one finishes what it has in flight, is stopped (2.7 s), and
