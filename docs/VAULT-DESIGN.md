@@ -80,6 +80,7 @@ Taken on 2026-12-16 (V21) and 2026-12-17 (V22), for the vault on a Mac (§12):
 |---|---|
 | V21 | **On a Mac the vault's key is a file only the vault's user can read, kept out of Time Machine.** Asked as O13, with (a), the Secure Enclave, and (b), this, laid out. The owner first put two needs: "we need to make sure the agent can access the vault without owner permission and that things work reliably". Asked whether (b) answered them, the owner's answer was "yes". Read as: §12.3's (b), the installer making the key as root into the vault's home and excluding it from backups, the service reading it at every start with no one at the Mac, and a start refused by name for each reason §12.3 lists, an access list on the file among them, which the mode does not show. (a) is not built; it would come back to the owner. |
 | V22 | **On a Mac the installer refuses with FileVault off; afterwards FileVault off is warned of, never a refused start** (2026-12-17). Under V21 FileVault is the whole of what keeps the key from a copied or removed disk (§12.3). Put to the owner as a recommendation: the installer refuses unless `--allow-no-filevault` takes the risk by name, an installed vault's start warns on its log, and `mecha doctor` names it, neither refusing, since a start that refused would trade the vault's reliability for a setting that rarely changes. The owner's answer was "yes". §12.2 has what was measured. |
+| V23 | **A connector written for mecha keeps its key in the vault, and nowhere else** (2026-12-29). Said when a connector had kept its key in a private file because the vault could not yet do that service's sign-in: "it's confusing if we have many different ways to do this. it's fine if connectors use a different approach, but lets be consistent". Read as: for a new connector V7 is a rule and not a direction, and a sign-in the vault cannot do is added to the vault first. It does not settle §10's item 4, somebody else's server that takes a key in its environment. `CONNECTORS.md` is the checklist. |
 
 The 2026-11-18 ruling was that vault research waits until autonomous work
 has a shape, so its use cases are known. The owner asking for it with a use
@@ -1167,7 +1168,8 @@ Stated so nobody mistakes it for closed.
      needs the proxy to carry a websocket, and the second can only be
      served by handing the value to a child process, which is the verb §3
      says does not exist. Each needs a design of its own, and the second
-     may stay outside the vault.
+     may stay outside the vault. A connector written for mecha is not the
+     second: it asks the vault (V23).
 - **The browser route (step 2) on a Mac.** Step 1 on macOS is §12,
   measured and ruled (V21) on 2026-12-16; the signed-in browser
   there is `SITE-SESSIONS-DESIGN.md`.

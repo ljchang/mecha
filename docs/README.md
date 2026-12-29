@@ -22,6 +22,7 @@ belonged in three other places.
 | [`TRIFECTA.md`](TRIFECTA.md) | The ways a session assembles the lethal trifecta, which mechanism owns each, and every opt-in switch with its cost. Read before loosening anything | present | rarely |
 | [`EGRESS-DESIGN.md`](EGRESS-DESIGN.md) | Why the third leg is a class rather than a bool, and which control owns each class. `TRIFECTA.md` channel 2b is its map entry | present | once |
 | [`LLAMA-SERVER.md`](LLAMA-SERVER.md) | The local model server: slot geometry, the KV arithmetic, the measured `-np` table, and what each flag cost to learn | present | with the server |
+| [`CONNECTORS.md`](CONNECTORS.md) | Adding an outside service or a site: which route to try first, the rules a connector keeps, and what to show before installing it | present | when a new connector teaches something |
 | `*-RESEARCH.md` | One question, researched once, with evidence and a date. One exception: `APPLE-CONTAINER-RESEARCH.md`'s §1 release row and §8 measured blocks are the reference for Apple's `container` itself, and are edited, each reading with its date, when a later `container` changes them | past | one per question |
 | `*-DESIGN.md` | One thing, designed before it is built — the decisions, and what is deliberately not in scope | present, then past | one per thing |
 | [`LEARNING-AUTONOMY-DESIGN.md`](LEARNING-AUTONOMY-DESIGN.md) | Why learning is ungated in every domain, what replaces the gate, and the cost of that in `behavior`. Read §3 before loosening anything further | present | once |
@@ -173,7 +174,8 @@ Ask in this order; the first match wins.
    `docs/<TOPIC>-RESEARCH.md`
 6. **Is it a thing you are about to build, worked out before writing code?** →
    a new `docs/<TOPIC>-DESIGN.md`
-7. **Is it a user-visible change in this release?** → `CHANGELOG.md`
+7. **Is it a rule for connecting an outside service?** → `CONNECTORS.md`
+8. **Is it a user-visible change in this release?** → `CHANGELOG.md`
 
 If two of these match, it usually belongs in the *later* one, with a one-line
 pointer from the earlier. Duplication across documents is how they drift into
