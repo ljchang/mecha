@@ -20,7 +20,7 @@
 //! it means the whole list was read and no invoice is for that month.
 
 use crate::attach::{Limits, Net};
-use crate::definition::Definition;
+use crate::definition::Invoices;
 use crate::entry::{Handle, Invalid, Kind, Method};
 use crate::service::{NotSent, Service};
 use crate::store::Refusal;
@@ -180,6 +180,8 @@ impl Default for FetchLimits {
 pub enum NotFetched {
     /// The vendor has no definition, so there is nothing to fetch by.
     NoDefinition(String),
+    /// Its definition is for lookups and says nothing of invoices.
+    NoInvoices(String),
     /// The entry would not be used, or a request would not be sent.
     NotSent(NotSent),
     /// The list answered with something other than 200.
@@ -212,6 +214,12 @@ impl fmt::Display for NotFetched {
                 write!(
                     f,
                     "{vendor} has no definition, so there is nothing to fetch by"
+                )
+            }
+            NotFetched::NoInvoices(vendor) => {
+                write!(
+                    f,
+                    "{vendor}'s definition does not say how invoices are fetched"
                 )
             }
             NotFetched::NotSent(why) => write!(f, "{why}"),
@@ -298,11 +306,11 @@ fn cents(value: &serde_json::Value) -> Option<i64> {
 /// The invoices on one page of the list that are for `period`, and how
 /// many invoices the page had.
 fn read_page(
-    definition: &Definition,
+    invoices: &Invoices<'_>,
     period: Period,
     body: &[u8],
 ) -> Result<(Vec<Listed>, usize), NotFetched> {
-    let list = &definition.list;
+    let list = invoices.list;
     let answer: serde_json::Value =
         serde_json::from_slice(body).map_err(|_| NotFetched::ListUnreadable("it is not JSON"))?;
     let items = answer
@@ -338,7 +346,7 @@ fn read_page(
             }
         };
         // Checked here, where it is read: it goes into a path.
-        if definition.file_target(&id).is_none() {
+        if invoices.file_target(&id).is_none() {
             return Err(NotFetched::ListUnreadable(
                 "an invoice's id is not a plain path segment",
             ));
@@ -397,14 +405,15 @@ impl Service {
             })?
             .ok_or_else(no_definition)?;
         let approved_for = definition.digest();
+        let by = definition
+            .invoices()
+            .ok_or_else(|| NotFetched::NoInvoices(vendor.to_string()))?;
         let period = match which {
             Which::Invoiced(period) => period,
-            Which::Charged(month) => definition
-                .invoiced(month)
-                .ok_or(NotFetched::NoMonthBefore(month))?,
+            Which::Charged(month) => by.invoiced(month).ok_or(NotFetched::NoMonthBefore(month))?,
         };
 
-        let pages = definition.list.pages.as_ref().map_or(1, |pages| pages.max);
+        let pages = by.list.pages.as_ref().map_or(1, |pages| pages.max);
         let mut listed: Vec<Listed> = Vec::new();
         for page in 1..=pages {
             let answer = self
@@ -413,7 +422,7 @@ impl Service {
                     &handle,
                     &approved_for,
                     Method::Get,
-                    &definition.list_target(page),
+                    &by.list_target(page),
                     &limits.list,
                 )
                 .await
@@ -421,7 +430,7 @@ impl Service {
             if answer.status != 200 {
                 return Err(NotFetched::ListStatus(answer.status));
             }
-            let (found, on_page) = read_page(definition, period, &answer.body)?;
+            let (found, on_page) = read_page(&by, period, &answer.body)?;
             // A list that moves while it is read shows an invoice on two
             // pages, and a vendor that ignores the page shows every one
             // on each. An invoice is one invoice: the first is kept.
@@ -443,18 +452,16 @@ impl Service {
             // then: an invoice found before the last page allowed does
             // not say there is no other further on, and part of a month
             // is not handed over as the month.
-            if page == pages && definition.list.pages.is_some() {
+            if page == pages && by.list.pages.is_some() {
                 return Err(NotFetched::ListNotReadWhole { pages });
             }
         }
 
         let mut invoices = Vec::with_capacity(listed.len());
         for Listed { id, amount_cents } in listed {
-            let target = definition
-                .file_target(&id)
-                .ok_or(NotFetched::ListUnreadable(
-                    "an invoice's id is not a plain path segment",
-                ))?;
+            let target = by.file_target(&id).ok_or(NotFetched::ListUnreadable(
+                "an invoice's id is not a plain path segment",
+            ))?;
             let answer = self
                 .attach_for(
                     net,
@@ -490,6 +497,7 @@ impl Service {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::definition::Definition;
     use crate::proto::{Request, Response};
     use crate::seal::{Key, Secret};
     use crate::store::Store;

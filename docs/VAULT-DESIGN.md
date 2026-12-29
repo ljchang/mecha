@@ -297,6 +297,15 @@ answer back. Step 1 needs only a PDF download, but a model provider's
 streamed reply and a timer's push go through the same door later, and a
 door built for one download would be rebuilt.
 
+*Built 2026-12-29, for connectors that read an API:* a **lookup**
+(`Request::Lookup`). The caller names a vendor and one of the reads its
+definition lists; the vault adds the key and hands back the whole answer,
+bounded. `GET` only, and not streamed: a provider's reply and a push still
+wait for the general door. With it, an API whose id and secret are traded
+for a short pass (`carried: "traded:<path>"`), the trade made inside the
+vault. A lookup hands the vendor's text to the caller, which an invoice
+fetch never did, so a connector labels what it returns as untrusted.
+
 **Where the key lives**, and what each choice protects against:
 
 | | Protects against | Does not protect against |
@@ -1044,6 +1053,10 @@ Stated so nobody mistakes it for closed.
   becomes true of every key: a provider's entry lists the request that
   spends money, as the environment variable it replaces allowed, less the
   ability to carry the key away.
+- **A lookup's `*` and query values are the caller's.** An owner's process
+  can put text of its own into a request to that vendor, and to nobody
+  else. The connector's rules keep a model from doing it (no free text in an
+  argument); the vault does not know who wrote a value.
 - **Root, and the vendor service itself.** Whoever owns either owns every
   stored secret's *use* and every live session.
 - **An emailed link is only as good as rung 3's bounds and the account

@@ -313,6 +313,28 @@ impl Client {
         self.with_files(BUDGET, |client| client.fetch_files(vendor, period))
     }
 
+    /// One of the reads a vendor's definition lists as a lookup: the
+    /// status it was answered with, and the body.
+    pub fn lookup(&mut self, vendor: &str, target: &str) -> Result<(u16, Vec<u8>), Refused> {
+        let request = Request::Lookup {
+            vendor: vendor.to_string(),
+            target: target.to_string(),
+        };
+        self.with_files(crate::lookup::BUDGET, |client| {
+            match client.ask(&request, None)? {
+                Response::Looked { status, len } if len <= crate::lookup::MAX_BODY => {
+                    let mut body = vec![0u8; len];
+                    client.stream.read_exact(&mut body).map_err(transport)?;
+                    Ok((status, body))
+                }
+                Response::Looked { .. } => Err(transport(io::Error::other(
+                    "the answer is larger than any answer",
+                ))),
+                other => Err(unexpected(other)),
+            }
+        })
+    }
+
     /// One request whose answer is a frame and then files, waited for
     /// `wait` and a little more.
     fn with_files<T>(

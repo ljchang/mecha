@@ -18,10 +18,12 @@
 //! a `GET`, only once, and with nothing attached: [`link`] takes no
 //! secret, so there is none in scope to send.
 
-use crate::entry::{Entry, Kind, Method};
+use crate::entry::{Carried, Entry, Kind, Method, Origin};
 use crate::seal::Secret;
+use crate::store::written_as;
 use reqwest::header::{HeaderName, HeaderValue, CONTENT_TYPE, LOCATION};
 use reqwest::Url;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
@@ -130,6 +132,14 @@ pub enum Refused {
     NotListed { method: Method, target: String },
     /// The value cannot be written as a header.
     Unsendable,
+    /// The value is one that is traded for a pass, and no pass was given:
+    /// it goes on no request itself.
+    OnlyTraded,
+    /// The vendor did not trade the secret for a pass. `status` is 200
+    /// when what it sent was not one.
+    NoPass { status: u16 },
+    /// The answer has the key in it, so it is not handed over.
+    HoldsKey,
     /// The name did not resolve.
     Unresolved { host: String },
     /// The name resolves to this machine or its networks.
@@ -160,6 +170,18 @@ impl fmt::Display for Refused {
                 write!(f, "the entry does not list {method} {target}")
             }
             Refused::Unsendable => f.write_str("the value cannot be written as a header"),
+            Refused::OnlyTraded => {
+                f.write_str("the value is only traded for a pass, and goes on no request itself")
+            }
+            Refused::NoPass { status: 200 } => {
+                f.write_str("the vendor's answer to the sign-in is not a pass")
+            }
+            Refused::NoPass { status } => {
+                write!(f, "the vendor did not accept the sign-in (status {status})")
+            }
+            Refused::HoldsKey => {
+                f.write_str("the vendor's answer has the key in it, so it is not handed over")
+            }
             Refused::Unresolved { host } => write!(f, "{host} did not resolve"),
             Refused::Internal { host } => write!(
                 f,
@@ -191,6 +213,9 @@ impl Refused {
         match self {
             Refused::NotAttached(_)
             | Refused::Unsendable
+            | Refused::OnlyTraded
+            | Refused::NoPass { .. }
+            | Refused::HoldsKey
             | Refused::BadHop
             | Refused::HopKeepsMethod
             | Refused::TooManyHops
@@ -214,13 +239,15 @@ impl Refused {
     }
 }
 
-/// One request to one URL, vetted and pinned. `carries` is the header the
-/// token rides in, when this hop has one.
+/// One request to one URL, vetted and pinned. `headers` has the one the
+/// token rides in, when this hop has one. `form` is a body, and only a
+/// sign-in has one.
 async fn hop(
     net: &Net,
     url: &Url,
     method: Method,
-    carries: Option<(&HeaderName, &HeaderValue)>,
+    headers: &[(HeaderName, HeaderValue)],
+    form: Option<&[u8]>,
     limits: &Limits,
 ) -> Result<reqwest::Response, Refused> {
     let host = url.host_str().ok_or(Refused::BadHop)?.to_string();
@@ -254,8 +281,14 @@ async fn hop(
     let method = reqwest::Method::from_bytes(method.as_str().as_bytes())
         .expect("every method an entry lists is one");
     let mut request = client.request(method, url.clone());
-    if let Some((name, value)) = carries {
+    for (name, value) in headers {
         request = request.header(name, value);
+    }
+    if let Some(form) = form {
+        // The client's copy is not wiped, like a header's.
+        request = request
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(form.to_vec());
     }
     request.send().await.map_err(failed)
 }
@@ -308,6 +341,113 @@ async fn answer(
     })
 }
 
+/// A pass a client secret was traded for. Its own type, so that a secret
+/// which is only ever traded cannot be sent in the pass's place.
+pub(crate) struct Pass(Secret);
+
+impl Pass {
+    /// Whether these bytes hold the pass.
+    pub(crate) fn is_in(&self, bytes: &[u8]) -> bool {
+        holds(bytes, &self.0)
+    }
+}
+
+/// Whether an answer holds a value, as it was sent or in a form an answer
+/// would write it in. A backstop for a vendor that echoes a request back,
+/// not a search for every encoding of it.
+pub(crate) fn holds(bytes: &[u8], secret: &Secret) -> bool {
+    let has = |form: &[u8]| bytes.windows(form.len()).any(|w| w == form);
+    has(secret.expose())
+        || std::str::from_utf8(secret.expose())
+            .is_ok_and(|value| written_as(value).iter().any(|form| has(form.as_bytes())))
+}
+
+/// What goes in the entry's header: the stored value, or a pass.
+pub(crate) enum Value<'a> {
+    Stored(&'a Secret),
+    Pass(&'a Pass),
+}
+
+fn origin_url(net: &Net, origin: &Origin, target: &str) -> Result<Url, Refused> {
+    let at = match (net.scheme, origin.port()) {
+        ("https", 443) | ("http", 80) => format!("{}://{}{target}", net.scheme, origin.host()),
+        (scheme, port) => format!("{scheme}://{}:{port}{target}", origin.host()),
+    };
+    // What the entry's rules let through is plain segments and plain query
+    // values, so this parses to the host it was built from. Checked all
+    // the same, since the token goes where this says.
+    let url = Url::parse(&at).map_err(|_| Refused::BadHop)?;
+    if url.host_str() != Some(origin.host()) || !url.username().is_empty() {
+        return Err(Refused::BadHop);
+    }
+    Ok(url)
+}
+
+/// Appends a form value, percent-encoded, to a buffer that is wiped.
+fn form_value(form: &mut Zeroizing<Vec<u8>>, value: &[u8]) {
+    for &b in value {
+        if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-') {
+            form.push(b);
+        } else {
+            let hex = |n: u8| b"0123456789ABCDEF"[n as usize];
+            form.extend([b'%', hex(b >> 4), hex(b & 15)]);
+        }
+    }
+}
+
+/// Trades the entry's client secret for a pass, by OAuth's client
+/// credentials grant: one `POST` to the one path the entry was sealed
+/// with, on its own host. No redirect is followed, since the secret is in
+/// the body. Gives the pass and the seconds the vendor says it lasts.
+pub(crate) async fn trade(
+    net: &Net,
+    entry: &Entry,
+    client_id: &str,
+    secret: &Secret,
+    limits: &Limits,
+) -> Result<(Pass, u64), Refused> {
+    let kind = entry.handle.kind();
+    let (Kind::ApiToken, Some(Carried::Traded(path)), Some(origin)) =
+        (kind, entry.carried.as_ref(), entry.origins.first())
+    else {
+        return Err(Refused::NotAttached(kind));
+    };
+    let url = origin_url(net, origin, path)?;
+    // Room for the longest there is, so that it never grows and leaves a
+    // copy of the secret behind.
+    let room = 128 + 3 * (client_id.len() + secret.expose().len());
+    let mut form = Zeroizing::new(Vec::with_capacity(room));
+    form.extend_from_slice(b"grant_type=client_credentials&client_id=");
+    form_value(&mut form, client_id.as_bytes());
+    form.extend_from_slice(b"&client_secret=");
+    form_value(&mut form, secret.expose());
+    let response = hop(net, &url, Method::Post, &[], Some(&form), limits).await?;
+    let status = response.status().as_u16();
+    if status != 200 {
+        // Its words are not read: they can quote what was sent.
+        return Err(Refused::NoPass { status });
+    }
+    let limits = Limits {
+        max_bytes: limits.max_bytes.min(64 * 1024),
+        ..*limits
+    };
+    let body = Zeroizing::new(answer(response, origin.host(), &limits).await?.body);
+    #[derive(serde::Deserialize)]
+    struct Granted {
+        access_token: String,
+        #[serde(default)]
+        expires_in: u64,
+    }
+    let not_one = Refused::NoPass { status };
+    let granted: Granted = serde_json::from_slice(&body).map_err(|_| not_one.clone())?;
+    // One word of plain characters, so it is one header and nothing more.
+    if !granted.access_token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(not_one);
+    }
+    let pass = Secret::new(granted.access_token.into_bytes()).map_err(|_| not_one)?;
+    Ok((Pass(pass), granted.expires_in))
+}
+
 /// Sends one request the entry lists, with its token attached.
 ///
 /// `target` is a path and, after a `?`, a query. The host is the entry's.
@@ -321,11 +461,42 @@ pub async fn send(
     target: &str,
     limits: &Limits,
 ) -> Result<Answer, Refused> {
+    send_with(
+        net,
+        entry,
+        Value::Stored(secret),
+        &BTreeMap::new(),
+        method,
+        target,
+        limits,
+    )
+    .await
+}
+
+/// The same, with a pass where the entry's secret is traded for one, and
+/// with `fixed`: headers its definition states, which go to the entry's
+/// own host as the token does and on no other hop.
+pub(crate) async fn send_with(
+    net: &Net,
+    entry: &Entry,
+    value: Value<'_>,
+    fixed: &BTreeMap<String, String>,
+    method: Method,
+    target: &str,
+    limits: &Limits,
+) -> Result<Answer, Refused> {
     let kind = entry.handle.kind();
     let (Kind::ApiToken, Some(carried), Some(origin)) =
         (kind, entry.carried.as_ref(), entry.origins.first())
     else {
         return Err(Refused::NotAttached(kind));
+    };
+    let secret = match (carried, value) {
+        (Carried::Traded(_), Value::Pass(Pass(pass))) => pass,
+        // The stored value of such an entry is never put on a request.
+        (Carried::Traded(_), Value::Stored(_)) => return Err(Refused::OnlyTraded),
+        (_, Value::Stored(secret)) => secret,
+        (_, Value::Pass(_)) => return Err(Refused::Unsendable),
     };
     let name =
         HeaderName::from_bytes(carried.header().as_bytes()).map_err(|_| Refused::Unsendable)?;
@@ -337,6 +508,13 @@ pub async fn send(
     // the client's to hold and are not wiped; a process that can read the
     // vault's memory is outside what any of this protects against.
     value.set_sensitive(true);
+    let mut headers = vec![(name, value)];
+    for (name, value) in fixed {
+        headers.push((
+            HeaderName::from_bytes(name.as_bytes()).map_err(|_| Refused::Unsendable)?,
+            HeaderValue::from_str(value).map_err(|_| Refused::Unsendable)?,
+        ));
+    }
 
     let mut method = method;
     let mut target = target.to_string();
@@ -346,18 +524,8 @@ pub async fn send(
         if !entry.admits(method, &target) {
             return Err(Refused::NotListed { method, target });
         }
-        let at = match (net.scheme, origin.port()) {
-            ("https", 443) | ("http", 80) => format!("{}://{}{target}", net.scheme, origin.host()),
-            (scheme, port) => format!("{scheme}://{}:{port}{target}", origin.host()),
-        };
-        // What `admits` let through is plain segments and plain query
-        // values, so this parses to the host it was built from. Checked
-        // all the same, since the token goes where this says.
-        let url = Url::parse(&at).map_err(|_| Refused::BadHop)?;
-        if url.host_str() != Some(origin.host()) || !url.username().is_empty() {
-            return Err(Refused::BadHop);
-        }
-        let response = hop(net, &url, method, Some((&name, &value)), limits).await?;
+        let url = origin_url(net, origin, &target)?;
+        let response = hop(net, &url, method, &headers, None, limits).await?;
         let status = response.status().as_u16();
         if !redirects(status) {
             return answer(response, origin.host(), limits).await;
@@ -412,7 +580,7 @@ async fn link_hop(net: &Net, entry: &Entry, url: Url, limits: &Limits) -> Result
     if !entry.hops.iter().any(|listed| listed.matches(&host)) {
         return Err(Refused::HopNotListed { host });
     }
-    let response = hop(net, &url, Method::Get, None, limits).await?;
+    let response = hop(net, &url, Method::Get, &[], None, limits).await?;
     if redirects(response.status().as_u16()) {
         return Err(Refused::SecondHop { host });
     }
@@ -442,7 +610,7 @@ pub(crate) async fn save(
         host: host.clone(),
         why,
     };
-    let mut response = hop(net, &url, Method::Get, None, limits).await?;
+    let mut response = hop(net, &url, Method::Get, &[], None, limits).await?;
     let status = response.status().as_u16();
     if redirects(status) {
         return Err(Refused::SecondHop { host });
@@ -478,7 +646,7 @@ pub(crate) async fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entry::{Carried, EntryId, Handle, HostPattern, NewEntry, Origin, Use};
+    use crate::entry::{EntryId, Handle, HostPattern, NewEntry, Use};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

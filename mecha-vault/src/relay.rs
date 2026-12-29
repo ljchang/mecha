@@ -404,6 +404,10 @@ fn vendors(socket: &Path) -> Result<Value, Value> {
     let mut approved = Vec::new();
     let mut not_approved = Vec::new();
     for definition in &definitions.found {
+        // One that is for lookups alone has no charge to match.
+        if definition.invoices().is_none() {
+            continue;
+        }
         let digest = definition.digest();
         let is_approved = definition.handle().is_ok_and(|handle| {
             listing.entries.iter().any(|listed| {
