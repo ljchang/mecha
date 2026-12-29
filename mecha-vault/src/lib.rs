@@ -33,6 +33,7 @@ pub mod definition;
 pub mod enrolled;
 mod entry;
 pub mod fetch;
+pub mod lookup;
 pub mod month;
 pub mod page;
 pub mod passkey;

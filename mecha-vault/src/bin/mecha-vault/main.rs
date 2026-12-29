@@ -119,7 +119,8 @@ enum Command {
         #[arg(long = "hop")]
         hops: Vec<HostPattern>,
         /// For a token: how it goes on a request, as `bearer`
-        /// (`Authorization: Bearer …`) or `header:<name>`.
+        /// (`Authorization: Bearer …`) or `header:<name>`. An OAuth
+        /// client secret, `traded:<path>`, needs a vendor's definition.
         #[arg(long = "as")]
         carried: Option<Carried>,
     },
@@ -161,6 +162,15 @@ enum Command {
         /// Where the files go. Nothing there is replaced.
         #[arg(long)]
         out: PathBuf,
+    },
+    /// Read one thing from a vendor, with its approved token: one of the
+    /// reads its definition lists as a lookup. Prints the answer's status
+    /// on a line of its own, then the answer as it came.
+    Lookup {
+        /// The vendor, as its handle names it.
+        vendor: String,
+        /// A path and query, as `/v2/orders?page=1`. Never a host.
+        target: String,
     },
     /// Say which vendors a month needs an invoice from: the ones with a
     /// charge in it. mecha sets this from the month's statement; this
@@ -480,6 +490,17 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Command::Lookup { vendor, target } => {
+            use std::io::Write;
+            let (status, body) = connect(&socket)?
+                .lookup(&vendor, &target)
+                .map_err(|e| e.to_string())?;
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "{status}")
+                .and_then(|()| out.write_all(&body))
+                .and_then(|()| out.flush())
+                .map_err(|e| e.to_string())
+        }
         Command::Vendors { check: Some(file) } => {
             let definition = mecha_vault::definition::check_file(&file)
                 .map_err(|why| format!("{} is not a definition: {why}", file.display()))?;
@@ -541,6 +562,11 @@ fn entry_to_add(socket: &Path, stated: NewEntry) -> Result<(NewEntry, Option<Def
         }
         Ok(None) if stated.origins.is_empty() => Err(format!(
             "say where it may be used: --origin https://host ({vendor} has no definition)"
+        )),
+        // Who a client secret signs in as is a definition's to say, so
+        // without one it could never be used.
+        Ok(None) if matches!(stated.carried, Some(Carried::Traded(_))) => Err(format!(
+            "a secret that is traded for a pass needs a definition, and {vendor} has none"
         )),
         Ok(None) => Ok((stated, None)),
     }

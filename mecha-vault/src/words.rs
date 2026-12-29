@@ -3,6 +3,7 @@
 
 use crate::definition::{Charged, Definition};
 use crate::enrolled::Site;
+use crate::entry::Carried;
 use crate::store::{Listed, Standing};
 
 /// An entry as the owner reads it before approving: every field that
@@ -22,7 +23,15 @@ pub fn describe(listed: &Listed) -> String {
     if let Some(carried) = &entry.carried {
         row(
             "sent as",
-            format!("the header {}: {}…", carried.header(), carried.prefix()),
+            match carried {
+                Carried::Traded(path) => format!(
+                    "a client secret, only to POST {path}; the short pass it is traded for goes \
+                     in the header {}: {}…",
+                    carried.header(),
+                    carried.prefix()
+                ),
+                _ => format!("the header {}: {}…", carried.header(), carried.prefix()),
+            },
         );
     }
     for request in &entry.uses {
@@ -60,6 +69,27 @@ pub fn describe_definition(definition: &Definition) -> String {
     let mut row = |label: &str, value: String| out.push_str(&format!("  {label:<12}{value}\n"));
     // Quoted like an account name: text from a file, shown where the
     // owner is deciding.
+    // The requests themselves are the entry's, listed with it; what is
+    // said here is what the definition adds to them.
+    if !definition.lookups.is_empty() {
+        row(
+            "looks up",
+            format!(
+                "in {:?}, whatever a program of yours asks for among: {}",
+                definition.name,
+                definition.lookups.join(", ")
+            ),
+        );
+    }
+    if let Some(client_id) = &definition.client_id {
+        row("signs in as", format!("{client_id:?}"));
+    }
+    for (name, value) in &definition.headers {
+        row("also sends", format!("the header {name}: {value:?}"));
+    }
+    let Some(invoices) = definition.invoices() else {
+        return out;
+    };
     row(
         "fetches",
         format!("invoices from {:?}, by its definition", definition.name),
@@ -72,21 +102,17 @@ pub fn describe_definition(definition: &Definition) -> String {
     row("on a card", names.join(", "));
     row(
         "charged",
-        match definition.charged {
+        match invoices.charged {
             Charged::SameMonth => "in the month an invoice is for".into(),
             Charged::NextMonth => "in the month after the one an invoice is for".into(),
         },
     );
-    let list = &definition.list;
+    let list = invoices.list;
     row(
         "lists with",
         match &list.pages {
-            None => format!("GET {}", definition.list_target(1)),
-            Some(pages) => format!(
-                "GET {}, up to page {}",
-                definition.list_target(1),
-                pages.max
-            ),
+            None => format!("GET {}", invoices.list_target(1)),
+            Some(pages) => format!("GET {}, up to page {}", invoices.list_target(1), pages.max),
         },
     );
     let mut places = format!("id {:?}, month {:?}", list.id, list.period);
@@ -97,7 +123,7 @@ pub fn describe_definition(definition: &Definition) -> String {
         "reads",
         format!("each invoice in {:?}: {places}", list.items),
     );
-    row("file from", format!("GET {}", definition.file.path));
+    row("file from", format!("GET {}", invoices.file.path));
     out
 }
 

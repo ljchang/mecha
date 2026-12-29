@@ -888,7 +888,7 @@ fn read_capped(path: &Path) -> io::Result<String> {
 
 /// `value` in the forms a page can show it in. Not every one there is: a page
 /// that sets out to hide it from this can.
-fn written_as(value: &str) -> Vec<zeroize::Zeroizing<String>> {
+pub(crate) fn written_as(value: &str) -> Vec<zeroize::Zeroizing<String>> {
     use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
     use base64::Engine;
     use std::fmt::Write;

@@ -121,6 +121,13 @@ pub enum Request {
         vendor: String,
         period: Period,
     },
+    /// One read of a vendor's, with its approved token on it. `target` is
+    /// a path and query, and has to be one its definition lists as a
+    /// lookup. The host, the token and every header are the vault's.
+    Lookup {
+        vendor: String,
+        target: String,
+    },
     /// Sets the vendors a month needs an invoice from: the ones with a
     /// charge on the owner's statement for it. The owner's side sets
     /// it; a call for the month cannot.
@@ -197,6 +204,12 @@ pub enum Response {
     /// `len` bytes. A file is never inside the JSON.
     Fetched {
         invoices: Vec<Fetched>,
+    },
+    /// Followed on the wire by the answer's body, `len` bytes. The status
+    /// is the vendor's: a 404 is an answer.
+    Looked {
+        status: u16,
+        len: usize,
     },
     /// The list as it was stored: each vendor once, in order.
     Needed {
@@ -312,7 +325,7 @@ impl From<Refusal> for Response {
 impl From<NotFetched> for Response {
     fn from(why: NotFetched) -> Response {
         let kind = match &why {
-            NotFetched::NoDefinition(_) => RefusalKind::NoDefinition,
+            NotFetched::NoDefinition(_) | NotFetched::NoInvoices(_) => RefusalKind::NoDefinition,
             NotFetched::NoMonthBefore(_) => RefusalKind::Invalid,
             // The entry's own refusal keeps its own word.
             NotFetched::NotSent(NotSent::Entry(refusal)) => return refusal.clone().into(),

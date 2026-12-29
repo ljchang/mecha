@@ -287,6 +287,10 @@ pub enum Carried {
     Bearer,
     /// `<name>: <value>`, for an API with a header of its own.
     Header(String),
+    /// An OAuth client secret. It is posted to this one path on the
+    /// entry's host, and to nothing else, for a pass that lasts minutes;
+    /// the pass goes on the entry's requests as `Authorization: Bearer`.
+    Traded(String),
 }
 
 /// Headers an entry may not name as its own. Each either decides where a
@@ -306,32 +310,50 @@ const NOT_A_KEY_HEADER: [&str; 12] = [
     "user-agent",
 ];
 
+/// Whether a header is an API's own: one a key may go in, or a definition
+/// may send a fixed value in.
+pub(crate) fn own_header(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !NOT_A_KEY_HEADER.contains(&name)
+        && !name.starts_with("proxy-")
+        && !name.starts_with("sec-")
+}
+
 impl Carried {
     pub fn parse(s: &str) -> Result<Carried, Invalid> {
         if s == "bearer" {
             return Ok(Carried::Bearer);
         }
+        if let Some(path) = s.strip_prefix("traded:") {
+            // One literal path: a sealed value has one place to go.
+            let literal = path.len() > 1 && !path.contains('*');
+            if !literal || PathPattern::parse(path).is_err() {
+                return invalid(format!(
+                    "{path:?} is not where a secret is traded: one path, with no `*`"
+                ));
+            }
+            return Ok(Carried::Traded(path.to_string()));
+        }
         let name = s.strip_prefix("header:").unwrap_or_default();
-        let ok = !name.is_empty()
-            && name.len() <= 64
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && !NOT_A_KEY_HEADER.contains(&name)
-            && !name.starts_with("proxy-")
-            && !name.starts_with("sec-");
+        let ok = own_header(name);
         if !ok {
             return invalid(format!(
-                "{s:?} is not how a token is carried: `bearer`, or `header:<name>` in lowercase"
+                "{s:?} is not how a token is carried: `bearer`, `header:<name>` in lowercase, or \
+                 `traded:<path>`"
             ));
         }
         Ok(Carried::Header(name.to_string()))
     }
 
-    /// The header's name, in lowercase.
+    /// The header's name, in lowercase. For a traded secret, the one its
+    /// pass goes in.
     pub fn header(&self) -> &str {
         match self {
-            Carried::Bearer => "authorization",
+            Carried::Bearer | Carried::Traded(_) => "authorization",
             Carried::Header(name) => name,
         }
     }
@@ -339,7 +361,7 @@ impl Carried {
     /// What stands in front of the value.
     pub fn prefix(&self) -> &'static str {
         match self {
-            Carried::Bearer => "Bearer ",
+            Carried::Bearer | Carried::Traded(_) => "Bearer ",
             Carried::Header(_) => "",
         }
     }
@@ -350,6 +372,7 @@ impl fmt::Display for Carried {
         match self {
             Carried::Bearer => f.write_str("bearer"),
             Carried::Header(name) => write!(f, "header:{name}"),
+            Carried::Traded(path) => write!(f, "traded:{path}"),
         }
     }
 }

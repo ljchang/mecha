@@ -1,10 +1,11 @@
-//! A vendor's definition: everything about fetching its invoices except
-//! the secret, as data the vault reads.
+//! A vendor's definition: everything about reading from it except the
+//! secret, as data the vault reads. It says how the vendor's invoices are
+//! fetched, or which reads a caller may ask for (its lookups), or both.
 //!
 //! **A definition is a file root wrote, never code in this repository**
 //! (docs/VAULT-DESIGN.md V18). Which vendors an owner has accounts with
-//! is the owner's business, and a definition names one: its host, the two
-//! reads that fetch an invoice, how to find an invoice's id, month and
+//! is the owner's business, and a definition names one: its host, the
+//! reads it may be asked for, how to find an invoice's id, month and
 //! amount in the answer, and the names its charges appear under on a card
 //! statement. The files sit in a directory only root can write. A process
 //! of the owner's that could write one could point an approved token at
@@ -16,8 +17,8 @@
 //! the entry is no longer the approved one until the owner looks again.
 
 use crate::entry::{
-    Carried, Digest, Entry, EntryId, Handle, HostPattern, Invalid, Kind, Method, NewEntry, Origin,
-    Use,
+    own_header, Carried, Digest, Entry, EntryId, Handle, HostPattern, Invalid, Kind, Method,
+    NewEntry, Origin, Use,
 };
 use crate::store::Unreadable;
 use serde::{Deserialize, Serialize};
@@ -95,15 +96,44 @@ pub struct Definition {
     pub vendor: String,
     /// The vendor as the owner reads it.
     pub name: String,
-    /// What its charges are called on a card statement.
+    /// What its charges are called on a card statement. With `charged`,
+    /// `list` and `file`, what fetching its invoices takes: a definition
+    /// states all four or none ([`Definition::invoices`]).
+    #[serde(default)]
     pub descriptors: Vec<String>,
     pub origin: Origin,
     pub carried: Carried,
     #[serde(default)]
     pub hops: Vec<HostPattern>,
+    #[serde(default)]
+    pub charged: Option<Charged>,
+    #[serde(default)]
+    pub list: Option<List>,
+    #[serde(default)]
+    pub file: Option<File>,
+    // Every field from here on is left out of the text when it is not
+    // stated. An approval names a digest of that text, and one given
+    // before the field existed still stands.
+    /// Reads a caller may ask for by name, as `GET /v2/orders?page` or
+    /// `GET /v2/orders/*`: never anything but a `GET`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lookups: Vec<String>,
+    /// Who the secret signs in as, where it is traded for a pass. An
+    /// identifier and not a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// Headers every lookup carries as they are: an account's number, a
+    /// language. Never a key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+}
+
+/// What a definition says of a vendor's invoices.
+#[derive(Debug, Clone, Copy)]
+pub struct Invoices<'a> {
     pub charged: Charged,
-    pub list: List,
-    pub file: File,
+    pub list: &'a List,
+    pub file: &'a File,
 }
 
 /// Whether text from outside may stand as one segment of a path or one
@@ -182,6 +212,49 @@ impl Definition {
         }
         self.handle()?;
         shown_text("the name", &self.name, 1, 64)?;
+        if self.hops.len() > 8 {
+            return invalid("a definition lists at most 8 hosts to follow to");
+        }
+        match self.invoices() {
+            Some(invoices) => {
+                self.check_descriptors()?;
+                invoices.check()?;
+            }
+            None if self.charged.is_some()
+                || self.list.is_some()
+                || self.file.is_some()
+                || !self.descriptors.is_empty() =>
+            {
+                return invalid(
+                    "a definition states all of `descriptors`, `charged`, `list` and `file`, \
+                     or none of them",
+                );
+            }
+            None if self.lookups.is_empty() => {
+                return invalid("a definition states how invoices are fetched, or lookups");
+            }
+            None => {}
+        }
+        self.check_lookups()?;
+        // And the whole entry, under the entry's own rules.
+        self.entry(None)?.check()
+    }
+
+    /// The handle of the entry this definition is for.
+    pub fn handle(&self) -> Result<Handle, Invalid> {
+        Handle::new(&self.vendor, Kind::ApiToken)
+    }
+
+    /// How its invoices are fetched, where it says.
+    pub fn invoices(&self) -> Option<Invoices<'_>> {
+        Some(Invoices {
+            charged: self.charged?,
+            list: self.list.as_ref()?,
+            file: self.file.as_ref()?,
+        })
+    }
+
+    fn check_descriptors(&self) -> Result<(), Invalid> {
         if self.descriptors.is_empty() || self.descriptors.len() > 16 {
             return invalid("a definition states 1 to 16 names its charges appear under");
         }
@@ -190,9 +263,98 @@ impl Definition {
             // line is matched by containing one of these.
             shown_text("the statement name", descriptor, 4, 40)?;
         }
-        if self.hops.len() > 8 {
-            return invalid("a definition lists at most 8 hosts to follow to");
+        Ok(())
+    }
+
+    fn check_lookups(&self) -> Result<(), Invalid> {
+        for lookup in self.looks_up()? {
+            if lookup.method != Method::Get {
+                return invalid(format!("a lookup only reads, and {lookup} is not a GET"));
+            }
         }
+        let traded = matches!(self.carried, Carried::Traded(_));
+        if traded != self.client_id.is_some() {
+            return invalid("a traded secret has a `client_id`, and no other does");
+        }
+        if let Some(client_id) = &self.client_id {
+            shown_text("the client id", client_id, 1, 128)?;
+        }
+        // An invoice is fetched with the stored token and nothing else.
+        if self.invoices().is_some() && (traded || !self.headers.is_empty()) {
+            return invalid("a traded secret and fixed headers are for lookups, not for invoices");
+        }
+        if self.headers.len() > 16 {
+            return invalid("a definition states at most 16 headers");
+        }
+        for (name, value) in &self.headers {
+            if !own_header(name) || name == self.carried.header() {
+                return invalid(format!("{name:?} is not a header a definition can state"));
+            }
+            shown_text("the header's value", value, 1, 128)?;
+        }
+        Ok(())
+    }
+
+    /// The reads a caller may ask for.
+    pub fn looks_up(&self) -> Result<Vec<Use>, Invalid> {
+        self.lookups.iter().map(|text| Use::parse(text)).collect()
+    }
+
+    /// Every request the entry lists.
+    fn uses(&self) -> Result<Vec<Use>, Invalid> {
+        let mut uses = match self.invoices() {
+            Some(invoices) => Vec::from(invoices.uses()?),
+            None => Vec::new(),
+        };
+        uses.extend(self.looks_up()?);
+        Ok(uses)
+    }
+
+    /// The entry this definition is for, with the owner's account name.
+    /// `Err` only for a definition that did not come through [`check`]:
+    /// one built by hand, or read off a wire from a build that lets
+    /// something else through.
+    ///
+    /// [`check`]: Definition::check
+    pub fn entry(&self, account: Option<String>) -> Result<NewEntry, Invalid> {
+        Ok(NewEntry {
+            handle: self.handle()?,
+            username: account,
+            origins: vec![self.origin.clone()],
+            uses: self.uses()?,
+            hops: self.hops.clone(),
+            carried: Some(self.carried.clone()),
+        })
+    }
+
+    /// Whether an entry is the one this definition describes: its handle,
+    /// its one host, exactly these requests and hosts to follow to, and
+    /// how the token is carried. The account name is the owner's.
+    pub fn describes(&self, entry: &Entry) -> bool {
+        let Ok(want) = self
+            .entry(entry.username.clone())
+            .and_then(|new| Entry::make(new, EntryId([0; 16]), 0))
+        else {
+            return false;
+        };
+        want.handle == entry.handle
+            && want.origins == entry.origins
+            && want.uses == entry.uses
+            && want.hops == entry.hops
+            && want.carried == entry.carried
+    }
+
+    /// What an approval names. Over the definition as read, so that
+    /// spacing in the file is not part of it and every field is.
+    pub fn digest(&self) -> Digest {
+        let mut bytes = b"mecha-vault definition v1\0".to_vec();
+        bytes.extend(serde_json::to_vec(self).expect("a definition is plain data"));
+        Digest::of(&bytes)
+    }
+}
+
+impl Invoices<'_> {
+    fn check(&self) -> Result<(), Invalid> {
         if self.list.path.contains('*') {
             return invalid("the list is one request: its path has no `*`");
         }
@@ -240,13 +402,7 @@ impl Definition {
                 "the file request {fetched:?} is not one an entry can list"
             ));
         }
-        // And the whole entry, under the entry's own rules.
-        self.entry(None)?.check()
-    }
-
-    /// The handle of the entry this definition is for.
-    pub fn handle(&self) -> Result<Handle, Invalid> {
-        Handle::new(&self.vendor, Kind::ApiToken)
+        Ok(())
     }
 
     /// The two requests: the list, then the file.
@@ -292,48 +448,6 @@ impl Definition {
     /// path, so one with a slash, a dot-dot or a `%` is not used.
     pub fn file_target(&self, id: &str) -> Option<String> {
         plain_segment(id).then(|| self.file.path.replace("{id}", id))
-    }
-
-    /// The entry this definition is for, with the owner's account name.
-    /// `Err` only for a definition that did not come through [`check`]:
-    /// one built by hand, or read off a wire from a build that lets
-    /// something else through.
-    ///
-    /// [`check`]: Definition::check
-    pub fn entry(&self, account: Option<String>) -> Result<NewEntry, Invalid> {
-        Ok(NewEntry {
-            handle: self.handle()?,
-            username: account,
-            origins: vec![self.origin.clone()],
-            uses: Vec::from(self.uses()?),
-            hops: self.hops.clone(),
-            carried: Some(self.carried.clone()),
-        })
-    }
-
-    /// Whether an entry is the one this definition describes: its handle,
-    /// its one host, exactly these requests and hosts to follow to, and
-    /// how the token is carried. The account name is the owner's.
-    pub fn describes(&self, entry: &Entry) -> bool {
-        let Ok(want) = self
-            .entry(entry.username.clone())
-            .and_then(|new| Entry::make(new, EntryId([0; 16]), 0))
-        else {
-            return false;
-        };
-        want.handle == entry.handle
-            && want.origins == entry.origins
-            && want.uses == entry.uses
-            && want.hops == entry.hops
-            && want.carried == entry.carried
-    }
-
-    /// What an approval names. Over the definition as read, so that
-    /// spacing in the file is not part of it and every field is.
-    pub fn digest(&self) -> Digest {
-        let mut bytes = b"mecha-vault definition v1\0".to_vec();
-        bytes.extend(serde_json::to_vec(self).expect("a definition is plain data"));
-        Digest::of(&bytes)
     }
 }
 
@@ -541,14 +655,20 @@ pub(crate) mod tests {
         let uses = d.uses().unwrap();
         assert_eq!(uses[0].to_string(), "GET /v2/invoices?page&per_page");
         assert_eq!(uses[1].to_string(), "GET /v2/invoices/*/pdf");
-        assert_eq!(d.list_target(2), "/v2/invoices?per_page=100&page=2");
         assert_eq!(
-            d.file_target("inv-1.a_b~c").as_deref(),
+            d.invoices().unwrap().list_target(2),
+            "/v2/invoices?per_page=100&page=2"
+        );
+        assert_eq!(
+            d.invoices().unwrap().file_target("inv-1.a_b~c").as_deref(),
             Some("/v2/invoices/inv-1.a_b~c/pdf")
         );
         // Each request as sent is one the entry lists.
-        assert!(uses[0].admits(Method::Get, &d.list_target(3)));
-        assert!(uses[1].admits(Method::Get, &d.file_target("inv-1").unwrap()));
+        assert!(uses[0].admits(Method::Get, &d.invoices().unwrap().list_target(3)));
+        assert!(uses[1].admits(
+            Method::Get,
+            &d.invoices().unwrap().file_target("inv-1").unwrap()
+        ));
 
         let entry = Entry::make(
             d.entry(Some("lab@example.org".into())).unwrap(),
@@ -568,9 +688,9 @@ pub(crate) mod tests {
         for id in [
             "", ".", "..", "a/b", "a%2Fb", "a b", "a?b=c", "a#b", "{id}", "*",
         ] {
-            assert_eq!(d.file_target(id), None, "{id:?}");
+            assert_eq!(d.invoices().unwrap().file_target(id), None, "{id:?}");
         }
-        assert_eq!(d.file_target(&"a".repeat(129)), None);
+        assert_eq!(d.invoices().unwrap().file_target(&"a".repeat(129)), None);
     }
 
     #[test]
@@ -684,7 +804,7 @@ pub(crate) mod tests {
             v["list"]["items"] = "".into();
         })
         .unwrap();
-        assert_eq!(lean.list_target(1), "/v2/invoices");
+        assert_eq!(lean.invoices().unwrap().list_target(1), "/v2/invoices");
         // The two escapes there are, are taken.
         assert!(with(|v| v["list"]["id"] = "/a~1b/c~0d".into()).is_ok());
         assert_eq!(lean.uses().unwrap()[0].to_string(), "GET /v2/invoices");
@@ -967,5 +1087,118 @@ pub(crate) mod tests {
         assert!(all.of(&handle("unheard-of/api_token")).is_err());
         // A password has no definition whatever the directory holds.
         assert_eq!(all.of(&handle("unheard-of/password")), Ok(None));
+    }
+
+    /// An approval names a definition's digest. This one was taken from the
+    /// build before lookups existed: if it moves, every vendor approved
+    /// before then asks for its owner again.
+    #[test]
+    fn a_definition_from_before_lookups_keeps_its_digest() {
+        assert_eq!(
+            acme().digest().to_string(),
+            "f5ff01c95ee842bdf74ed0469d300d02353e75326e1b925e847824bc9021de44"
+        );
+    }
+
+    pub(crate) const PARTS: &str = r#"{
+        "version": 1,
+        "vendor": "acme-parts",
+        "name": "Acme Parts",
+        "origin": "https://parts.example.com",
+        "carried": "traded:/v1/oauth2/token",
+        "client_id": "a-client",
+        "headers": {"x-acme-client-id": "a-client", "x-acme-account": "1107"},
+        "lookups": ["GET /v4/orders?from&page", "GET /v4/orders/*"]
+    }"#;
+
+    fn parts(edit: impl FnOnce(&mut serde_json::Value)) -> Result<Definition, Invalid> {
+        let mut value: serde_json::Value = serde_json::from_str(PARTS).unwrap();
+        edit(&mut value);
+        Definition::parse(&value.to_string())
+    }
+
+    #[test]
+    fn a_definition_for_lookups_alone_describes_an_entry_with_those_reads() {
+        let d = parts(|_| {}).unwrap();
+        assert!(d.invoices().is_none());
+        let entry = Entry::make(d.entry(None).unwrap(), EntryId([1; 16]), 5).unwrap();
+        let listed: Vec<String> = entry.uses.iter().map(Use::to_string).collect();
+        assert_eq!(listed, ["GET /v4/orders?from&page", "GET /v4/orders/*"]);
+        assert!(d.describes(&entry));
+        // Where the secret is traded is the entry's as well as the
+        // definition's: one sealed for another path is another entry.
+        let mut elsewhere = entry.clone();
+        elsewhere.carried = Some(Carried::parse("traded:/v1/other").unwrap());
+        assert!(!d.describes(&elsewhere));
+        assert_ne!(elsewhere.binding(), entry.binding());
+        // And what the lookups carry is what was approved.
+        let other = parts(|v| v["headers"]["x-acme-account"] = "2".into()).unwrap();
+        assert_ne!(other.digest(), d.digest());
+    }
+
+    #[test]
+    fn lookups_stand_beside_a_vendors_invoices() {
+        let d = with(|v| v["lookups"] = serde_json::json!(["GET /v2/balance"])).unwrap();
+        let entry = Entry::make(d.entry(None).unwrap(), EntryId([1; 16]), 5).unwrap();
+        assert_eq!(entry.uses.len(), 3);
+        assert!(entry.admits(Method::Get, "/v2/balance"));
+        assert!(d.invoices().is_some());
+    }
+
+    #[test]
+    fn a_definition_of_lookups_that_could_do_more_than_read_is_refused() {
+        type Edit = fn(&mut serde_json::Value);
+        let refused: [(&str, Edit); 14] = [
+            ("nothing to do", |v| {
+                v.as_object_mut().unwrap().remove("lookups");
+            }),
+            ("a write", |v| {
+                v["lookups"] = serde_json::json!(["POST /v4/orders"])
+            }),
+            ("a host", |v| {
+                v["lookups"] = serde_json::json!(["GET //evil.example.net/x"])
+            }),
+            ("no client", |v| {
+                v.as_object_mut().unwrap().remove("client_id");
+            }),
+            ("a client and a bearer", |v| v["carried"] = "bearer".into()),
+            ("a wildcard to trade at", |v| {
+                v["carried"] = "traded:/v1/*".into()
+            }),
+            ("nowhere to trade at", |v| v["carried"] = "traded:/".into()),
+            ("another host to trade at", |v| {
+                v["carried"] = "traded://evil.example.net/x".into()
+            }),
+            ("a second authorization", |v| {
+                v["headers"]["authorization"] = "Bearer x".into()
+            }),
+            ("a host header", |v| v["headers"]["host"] = "x".into()),
+            ("a name in capitals", |v| {
+                v["headers"]["X-Acme"] = "x".into()
+            }),
+            ("a line break", |v| v["headers"]["x-a"] = "x\r\ny: z".into()),
+            ("half of invoices", |v| {
+                v["file"] = serde_json::json!({"path": "/v4/invoices/{id}"})
+            }),
+            ("a name on a statement and no invoices", |v| {
+                v["descriptors"] = serde_json::json!(["ACME PARTS"])
+            }),
+        ];
+        for (what, edit) in refused {
+            assert!(parts(edit).is_err(), "{what}");
+        }
+        // Invoices are fetched with the stored token and nothing else.
+        assert!(with(|v| v["headers"] = serde_json::json!({"x-a": "b"})).is_err());
+        assert!(with(|v| {
+            v["carried"] = "traded:/v1/token".into();
+            v["client_id"] = "a".into();
+        })
+        .is_err());
+        // The key's own header is not a fixed one's.
+        assert!(parts(|v| {
+            v["carried"] = "header:x-acme-account".into();
+            v.as_object_mut().unwrap().remove("client_id");
+        })
+        .is_err());
     }
 }

@@ -4517,14 +4517,14 @@ client left to its defaults would send the header there.
 **A value leaves the store in one place** (`Store::take`, private to the
 crate): only for the entry the owner approved, re-read and compared so a
 file swapped between the check and the read is a refusal, and counted
-before it is handed over. Its one caller is `Service::attach`, which
+before it is handed over. Its one caller is `Service::taken`, for an
+attach or a lookup, which
 checks the request against the entry's list first, so a refused request
 is not a use, and which holds the store only while the value is taken out
 and never across the request. **The socket has no request for attach
-yet**: the design's forwarding door (`docs/VAULT-DESIGN.md` §3) is this
-function behind a socket request with a streamed answer, added with its
-first client. Until then nothing outside the service can ask for a token
-to be put on a request. No refusal holds a value or a server's own
+itself**: a caller outside the service asks for a month's invoices or for
+a lookup (below), and the design's streamed door for any method
+(`docs/VAULT-DESIGN.md` §3) waits for its first client. No refusal holds a value or a server's own
 prose, and a failed connection names the host and not the path. A
 refusal after a redirect does name where the server sent the request:
 the path on the entry's own host, or the other host, each as `Url`
@@ -4532,7 +4532,8 @@ normalised it.
 
 **What a token is used for is a file root placed, and the approval
 names it** (`definition.rs`, V18). A vendor's definition is data in a
-closed format with no script: one host, one fixed list request, one file
+closed format with no script: one host, and either or both of its lookups
+(below) and how its invoices are fetched: one fixed list request, one file
 request with an id in it, fixed pointers to an invoice's id, month and
 amount, and the names its charges appear under on a statement. It is
 never code in this repository, which is also what keeps a vendor's name
@@ -4553,7 +4554,11 @@ added (`RefusalKind::Definition`), so one place says where a vendor's
 token goes. `approve` shows the entry and the definition and sends both
 digests; the service approves for `Definition::digest`, which is what
 `Store::usable` was built to compare, and `Service::attach` asks for the
-definition as it is now. So a file edited after the approval, or taken
+definition as it is now. **The digest is over the definition's text with
+unstated newer fields left out**, so a field added to the format does not
+void the approvals given before it
+(`a_definition_from_before_lookups_keeps_its_digest` pins one). So a file
+edited after the approval, or taken
 away, or placed for a vendor approved without one, each leaves the entry
 `ChangedSinceApproval` until the owner looks again. A definition is
 checked by building the real thing: `Definition::check` makes the two
@@ -4561,6 +4566,34 @@ checked by building the real thing: `Definition::check` makes the two
 would be sent, so a bad one is refused when read and not on the first
 fetch. An invoice's id is a vendor's text that goes into a path, and
 `file_target` takes only a plain segment.
+
+**A lookup is a read the definition lists, and the caller picks which**
+(`lookup.rs`, `Request::Lookup`, `Client::lookup`, `mecha-vault lookup`).
+It is how a connector uses a key it never holds. The caller says a vendor
+and a path with its query; `Service::look` sends it only if one of the
+definition's `lookups` covers it, always as a `GET`, and hands back the
+status and at most `MAX_BODY` bytes. The invoice requests of the same
+definition are not lookups. The store is asked for every one, so an entry
+removed or a definition edited stops the next request and not the next
+sign-in. `headers` in the definition are fixed text the owner approved (an
+account number, a language) and go to the entry's own host only; an answer
+that holds the key is refused (`Refused::HoldsKey`), a backstop and not a
+search for every encoding. A lookup takes the characters a `Use` admits, so
+an id with a slash or a `+` in it cannot be asked for.
+
+**A client secret is traded and never sent on a request**
+(`Carried::Traded`, `attach::trade`). Where an API gives an id and a secret
+and takes neither on a read, the secret goes in the body of one `POST` for
+a pass that lasts minutes, and the pass is what each read carries. The path
+it is posted to is in `Carried`, so it is in the entry's binding: an edited
+one stops the value opening. That a secret cannot go out in the pass's place
+is in the types (`Value::Stored` with `Carried::Traded` is
+`Refused::OnlyTraded`). No redirect is followed from the sign-in, since the
+secret is in its body, and a failed one's words are not read, since they can
+quote it. The pass is held in memory for one entry id and one approved
+definition, is dropped a minute early or on a 401, and callers who come
+together sign in once. The client id is the definition's: it is an
+identifier, and the owner reads it when approving.
 
 **A month's invoices are fetched by the definition, read once**
 (`fetch.rs`, `Service::fetch`). The caller names a vendor and a month and
@@ -4584,10 +4617,10 @@ page comes back empty, whatever was found before it, and an invoice
 shown on two pages is one invoice. A total is hundredths or `None`,
 never zero for "not read". No refusal holds a vendor's words.
 
-**A fetch is the one request that waits on a vendor, and it does not
-hold the store** (`Request::Fetch`, `Service::fetched`). Every other
+**A fetch waits on a vendor, as a lookup does, and does not hold the
+store** (`Request::Fetch`, `Service::fetched`). Every other
 request goes through `Service::answer`, one at a time under the store's
-lock; a fetch is answered on its own connection, takes the lock only
+lock; either is answered on its own connection, takes the lock only
 while a value is taken out, and is bounded as a whole (`fetch::BUDGET`),
 which the client outwaits. The caller says a vendor and a month and
 nothing else. The files follow the frame as raw bytes, each its stated

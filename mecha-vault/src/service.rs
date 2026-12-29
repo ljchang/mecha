@@ -53,12 +53,14 @@ pub struct Service {
     pub(crate) door: Option<Arc<crate::page::Door>>,
     /// How a vendor is reached: the system's resolver and the list of
     /// internal addresses, except in a test.
-    net: Net,
-    fetch_limits: FetchLimits,
+    pub(crate) net: Net,
+    pub(crate) fetch_limits: FetchLimits,
     /// The months' need lists, what was fetched for them, and the
     /// fetches running.
     pub(crate) months: crate::month::Months,
     pub(crate) signings: crate::signing::Signings,
+    /// The passes traded secrets were given, until they run out.
+    pub(crate) passes: crate::lookup::Passes,
 }
 
 pub(crate) fn unix_now() -> u64 {
@@ -106,6 +108,7 @@ impl Service {
             browser: None,
             door: None,
             signings: Default::default(),
+            passes: Default::default(),
             net: Net::system(),
             fetch_limits: FetchLimits::default(),
         })
@@ -232,6 +235,7 @@ impl Service {
             | Request::Page
             | Request::Passkeys
             | Request::Fetch { .. }
+            | Request::Lookup { .. }
             | Request::Need { .. }
             | Request::Month { .. }
             | Request::SignIn { .. }
@@ -378,6 +382,7 @@ impl Service {
             // holds the store. The connection answers it (`fetched`).
             (
                 Request::Fetch { .. }
+                | Request::Lookup { .. }
                 | Request::Month { .. }
                 | Request::SignIn { .. }
                 | Request::SignInWith { .. }
@@ -466,13 +471,12 @@ impl Service {
     /// Makes one request an approved entry lists, with its token on it.
     ///
     /// The first caller is the vault's own work, the fetch of an invoice.
-    /// **The socket has no request for it yet.** The design's forwarding
-    /// door (docs/VAULT-DESIGN.md §3, V7) is this function behind a socket
-    /// request with a streamed answer, and it is added with the first
-    /// client that needs it, not before. What the socket does take is a
-    /// fetch (`Request::Fetch`), which reaches this for the two requests
-    /// a vendor's definition names and no other: a caller says a vendor
-    /// and a month, never a request.
+    /// **The socket has no request for it.** What the socket takes is a
+    /// fetch (`Request::Fetch`), where a caller says a vendor and a month
+    /// and never a request, and a lookup (`Request::Lookup`), where it
+    /// says one of the reads the vendor's definition lists
+    /// (`lookup.rs`). The design's streamed door for any method
+    /// (docs/VAULT-DESIGN.md §3, V7) waits for a client that needs it.
     ///
     /// The store is held only while the value is taken out, never across
     /// the request, so a slow vendor does not stop an add or a listing.
@@ -503,27 +507,37 @@ impl Service {
         target: &str,
         limits: &Limits,
     ) -> Result<Answer, NotSent> {
-        let (entry, secret) = {
-            let store = match self.store.lock() {
-                Ok(store) => store,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            // Checked before the value is taken: a request the entry does
-            // not list is not a use, and is not counted as one.
-            let entry = store.usable(handle, approved_for).map_err(NotSent::Entry)?;
-            if !entry.admits(method, target) {
-                return Err(NotSent::Request(attach::Refused::NotListed {
-                    method,
-                    target: target.to_string(),
-                }));
-            }
-            store
-                .take(handle, approved_for, (self.now)())
-                .map_err(NotSent::Entry)?
-        };
+        let (entry, secret) = self.taken(handle, approved_for, method, target)?;
         attach::send(net, &entry, &secret, method, target, limits)
             .await
             .map_err(NotSent::Request)
+    }
+
+    /// The approved entry and its value, for one request it lists. One
+    /// use is counted.
+    pub(crate) fn taken(
+        &self,
+        handle: &Handle,
+        approved_for: &Digest,
+        method: Method,
+        target: &str,
+    ) -> Result<(Entry, Secret), NotSent> {
+        let store = match self.store.lock() {
+            Ok(store) => store,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        // Checked before the value is taken: a request the entry does
+        // not list is not a use, and is not counted as one.
+        let entry = store.usable(handle, approved_for).map_err(NotSent::Entry)?;
+        if !entry.admits(method, target) {
+            return Err(NotSent::Request(attach::Refused::NotListed {
+                method,
+                target: target.to_string(),
+            }));
+        }
+        store
+            .take(handle, approved_for, (self.now)())
+            .map_err(NotSent::Entry)
     }
 }
 
@@ -729,6 +743,18 @@ pub(crate) async fn connection(service: Arc<Service>, mut stream: UnixStream) ->
                     for invoice in &invoices {
                         stream.write_all(&invoice.file).await?;
                     }
+                    stream.flush().await?;
+                }
+            }
+            continue;
+        }
+        if let Request::Lookup { vendor, target } = &request {
+            match service.looked(peer, vendor, target).await {
+                Err(refused) => write_frame(&mut stream, &refused).await?,
+                Ok((status, body)) => {
+                    let len = body.len();
+                    write_frame(&mut stream, &Response::Looked { status, len }).await?;
+                    stream.write_all(&body).await?;
                     stream.flush().await?;
                 }
             }
