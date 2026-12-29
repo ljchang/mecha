@@ -87,7 +87,8 @@ connectors may differ in how they reach a service, and not in where a key is.
   (`traded:<path>`). It cannot sign requests yet.
 - A service that wants `Authorization: Token …` is `token` in its definition.
   Give a path its last slash where the service's own has one: `/a/` and `/a`
-  are two paths to the vault, and it follows no redirect from one to the other.
+  are two paths to the vault, and a redirect to the other spelling is a new
+  request, checked against the listed paths like a first one.
 - **How a connector asks.** The service gets a definition, a file root places
   and the owner approves, whose `lookups` list each read by path. The
   connector runs `mecha-vault lookup <vendor> <path>` and reads the status
