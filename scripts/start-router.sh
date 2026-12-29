@@ -554,6 +554,25 @@ else
   warn "skipping muse-glimmer-1.5-30b: weights, projector or drafter not on disk at the pinned revision: hf download meta-models/Muse-Glimmer-1.5-30B-GGUF $GW $GP $GD --revision $GLIMMER_REV"
 fi
 
+# Which model a restart comes back on. Production, unless the owner names
+# another section in a drop-in: `mecha model use` lasts only as long as the
+# process, and the 2026-12-29 crash put production back over the owner's pick
+# with nothing said. The line is moved, never added, so exactly one section
+# has it. A name with no section here, or none installed, keeps production
+# and says so: a router with nothing loaded at boot answers no better.
+STARTUP="${MECHA_ROUTER_STARTUP_MODEL:-}"
+if [ -n "$STARTUP" ]; then
+  if grep -qxF "[$STARTUP]" "$OUT"; then
+    awk -v want="[$STARTUP]" '
+      $0 == "load-on-startup = true" { next }
+      { print }
+      $0 == want { print "load-on-startup = true" }' "$OUT" >"$OUT.startup"
+    mv "$OUT.startup" "$OUT"
+  else
+    warn "MECHA_ROUTER_STARTUP_MODEL names $STARTUP, which has no preset here; loading production at start"
+  fi
+fi
+
 # **An empty cache, or the router offers every GGUF on the machine.** Presets
 # are one of three sources; the Hugging Face cache is another and is always
 # on. Measured 2026-09-26: without this, GET /models listed sixteen models —

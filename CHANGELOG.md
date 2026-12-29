@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The model router can come back on the model you choose after a restart.**
+  Where `scripts/start-router.sh` runs the router, set
+  `MECHA_ROUTER_STARTUP_MODEL` on its service to a model it serves. Without
+  it, and on a router made by `mecha setup chat`, a restart still loads the
+  usual one.
+
 - **Mail jobs now finish when mecha saves a report or you answer the
   decision question.** Open the report from the thread. If no report
   was saved, the row says so and the task stays open. After the task
