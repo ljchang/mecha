@@ -20,6 +20,7 @@
 
 use crate::entry::{Carried, Entry, Kind, Method, Origin};
 use crate::seal::Secret;
+use crate::sigv4::{self, Scope, Signed};
 use crate::store::written_as;
 use reqwest::header::{HeaderName, HeaderValue, CONTENT_TYPE, LOCATION};
 use reqwest::Url;
@@ -125,8 +126,8 @@ pub struct Answer {
 /// percent-encoded path and a host name and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
-    /// The entry is not a token. A password is filled, and signing is not
-    /// built.
+    /// The entry is not one this request is made with: a password is
+    /// filled, a signing key signs, and a token does neither.
     NotAttached(Kind),
     /// The entry does not list this request.
     NotListed { method: Method, target: String },
@@ -240,14 +241,14 @@ impl Refused {
 }
 
 /// One request to one URL, vetted and pinned. `headers` has the one the
-/// token rides in, when this hop has one. `form` is a body, and only a
-/// sign-in has one.
+/// token rides in, when this hop has one. `body` is a type and its bytes,
+/// and only a sign-in or a signed request has one.
 async fn hop(
     net: &Net,
     url: &Url,
     method: Method,
     headers: &[(HeaderName, HeaderValue)],
-    form: Option<&[u8]>,
+    body: Option<(&'static str, &[u8])>,
     limits: &Limits,
 ) -> Result<reqwest::Response, Refused> {
     let host = url.host_str().ok_or(Refused::BadHop)?.to_string();
@@ -284,11 +285,9 @@ async fn hop(
     for (name, value) in headers {
         request = request.header(name, value);
     }
-    if let Some(form) = form {
+    if let Some((of, body)) = body {
         // The client's copy is not wiped, like a header's.
-        request = request
-            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(form.to_vec());
+        request = request.header(CONTENT_TYPE, of).body(body.to_vec());
     }
     request.send().await.map_err(failed)
 }
@@ -421,7 +420,8 @@ pub(crate) async fn trade(
     form_value(&mut form, client_id.as_bytes());
     form.extend_from_slice(b"&client_secret=");
     form_value(&mut form, secret.expose());
-    let response = hop(net, &url, Method::Post, &[], Some(&form), limits).await?;
+    let body = ("application/x-www-form-urlencoded", form.as_slice());
+    let response = hop(net, &url, Method::Post, &[], Some(body), limits).await?;
     let status = response.status().as_u16();
     if status != 200 {
         // Its words are not read: they can quote what was sent.
@@ -556,6 +556,66 @@ pub(crate) async fn send_with(
         };
     }
     Err(Refused::TooManyHops)
+}
+
+/// Sends one signed request: a `POST` of `body` to the entry's host, with
+/// `target` as the operation. The secret signs it and is not in it. No
+/// redirect is followed; one is an answer like another. The operation and
+/// the body are the vault's own ([`crate::aws`]), never a caller's.
+pub(crate) async fn signed(
+    net: &Net,
+    entry: &Entry,
+    secret: &Secret,
+    scope: &Scope<'_>,
+    (target, body): (&'static str, &[u8]),
+    now: u64,
+    limits: &Limits,
+) -> Result<Answer, Refused> {
+    const OF: &str = "application/x-amz-json-1.0";
+    let kind = entry.handle.kind();
+    let (Kind::SigningKey, Some(origin)) = (kind, entry.origins.first()) else {
+        return Err(Refused::NotAttached(kind));
+    };
+    if !entry.admits(Method::Post, "/") {
+        return Err(Refused::NotListed {
+            method: Method::Post,
+            target: "/".into(),
+        });
+    }
+    let url = origin_url(net, origin, "/")?;
+    // As the client writes it: the port only where it is not the scheme's.
+    let host = match url.port() {
+        Some(port) => format!("{}:{port}", origin.host()),
+        None => origin.host().to_string(),
+    };
+    let stamp = sigv4::stamp(now);
+    let line = sigv4::authorization(
+        secret,
+        scope,
+        &stamp,
+        &Signed {
+            method: "POST",
+            path: "/",
+            query: "",
+            headers: &[
+                ("content-type", OF),
+                ("host", &host),
+                ("x-amz-date", &stamp),
+                ("x-amz-target", target),
+            ],
+            body,
+        },
+    );
+    let value = |text: &str| HeaderValue::from_str(text).map_err(|_| Refused::Unsendable);
+    let mut signature = value(&line)?;
+    signature.set_sensitive(true);
+    let headers = [
+        (HeaderName::from_static("authorization"), signature),
+        (HeaderName::from_static("x-amz-date"), value(&stamp)?),
+        (HeaderName::from_static("x-amz-target"), value(target)?),
+    ];
+    let response = hop(net, &url, Method::Post, &headers, Some((OF, body)), limits).await?;
+    answer(response, origin.host(), limits).await
 }
 
 /// Fetches a link an answer returned: the file an invoice endpoint points

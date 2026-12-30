@@ -102,7 +102,10 @@ pub struct Definition {
     #[serde(default)]
     pub descriptors: Vec<String>,
     pub origin: Origin,
-    pub carried: Carried,
+    /// How a token goes on a request. Absent where the secret signs and
+    /// is sent nowhere (`aws`).
+    #[serde(default)]
+    pub carried: Option<Carried>,
     #[serde(default)]
     pub hops: Vec<HostPattern>,
     #[serde(default)]
@@ -126,12 +129,44 @@ pub struct Definition {
     /// language. Never a key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub headers: BTreeMap<String, String>,
+    /// For the one API whose requests are signed. How its invoices are
+    /// asked for is the vault's code (`aws.rs`), so `list` and `file` are
+    /// not stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aws: Option<Aws>,
+}
+
+/// Whose AWS invoices, and which key signs for them. Neither is a secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Aws {
+    pub account: String,
+    pub access_key_id: String,
+}
+
+impl Aws {
+    fn check(&self) -> Result<(), Invalid> {
+        if self.account.len() != 12 || !self.account.bytes().all(|b| b.is_ascii_digit()) {
+            return invalid("an AWS account is its 12 digits");
+        }
+        // `AKIA` is a user's own key. The other kinds need a session token
+        // beside them, which nothing here sends.
+        let key = &self.access_key_id;
+        if !key.starts_with("AKIA")
+            || !(16..=128).contains(&key.len())
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        {
+            return invalid("an AWS access key id is a user's own: AKIA and capitals and digits");
+        }
+        Ok(())
+    }
 }
 
 /// What a definition says of a vendor's invoices.
 #[derive(Debug, Clone, Copy)]
 pub struct Invoices<'a> {
-    pub charged: Charged,
     pub list: &'a List,
     pub file: &'a File,
 }
@@ -215,12 +250,16 @@ impl Definition {
         if self.hops.len() > 8 {
             return invalid("a definition lists at most 8 hosts to follow to");
         }
+        if self.aws.is_some() != self.carried.is_none() {
+            return invalid("a definition states how its token is `carried`, or `aws`, not both");
+        }
         match self.invoices() {
-            Some(invoices) => {
+            _ if self.aws.is_some() => self.check_aws()?,
+            Some(invoices) if self.charged.is_some() => {
                 self.check_descriptors()?;
                 invoices.check()?;
             }
-            None if self.charged.is_some()
+            _ if self.charged.is_some()
                 || self.list.is_some()
                 || self.file.is_some()
                 || !self.descriptors.is_empty() =>
@@ -233,7 +272,7 @@ impl Definition {
             None if self.lookups.is_empty() => {
                 return invalid("a definition states how invoices are fetched, or lookups");
             }
-            None => {}
+            _ => {}
         }
         self.check_lookups()?;
         // And the whole entry, under the entry's own rules.
@@ -242,16 +281,51 @@ impl Definition {
 
     /// The handle of the entry this definition is for.
     pub fn handle(&self) -> Result<Handle, Invalid> {
-        Handle::new(&self.vendor, Kind::ApiToken)
+        let kind = match self.aws {
+            Some(_) => Kind::SigningKey,
+            None => Kind::ApiToken,
+        };
+        Handle::new(&self.vendor, kind)
+    }
+
+    /// Whether it says how the vendor's invoices are fetched, either way.
+    pub fn has_invoices(&self) -> bool {
+        self.aws.is_some() || self.invoices().is_some()
+    }
+
+    fn check_aws(&self) -> Result<(), Invalid> {
+        if let Some(aws) = &self.aws {
+            aws.check()?;
+        }
+        self.check_descriptors()?;
+        if self.charged.is_none() {
+            return invalid("a definition for `aws` states `charged`");
+        }
+        if self.list.is_some() || self.file.is_some() || !self.lookups.is_empty() {
+            return invalid("how AWS is asked is the vault's: leave out list, file and lookups");
+        }
+        // Each invoice is a link to another host.
+        if self.hops.is_empty() {
+            return invalid("a definition for `aws` lists the host its files are on in `hops`");
+        }
+        Ok(())
     }
 
     /// How its invoices are fetched, where it says.
     pub fn invoices(&self) -> Option<Invoices<'_>> {
         Some(Invoices {
-            charged: self.charged?,
             list: self.list.as_ref()?,
             file: self.file.as_ref()?,
         })
+    }
+
+    /// The month of the invoice a charge in `charged` pays for. `None`
+    /// for the first month there is, charged a month on.
+    pub fn invoiced(&self, charged: crate::fetch::Period) -> Option<crate::fetch::Period> {
+        match self.charged? {
+            Charged::SameMonth => Some(charged),
+            Charged::NextMonth => charged.before(),
+        }
     }
 
     fn check_descriptors(&self) -> Result<(), Invalid> {
@@ -272,7 +346,7 @@ impl Definition {
                 return invalid(format!("a lookup only reads, and {lookup} is not a GET"));
             }
         }
-        let traded = matches!(self.carried, Carried::Traded(_));
+        let traded = matches!(self.carried, Some(Carried::Traded(_)));
         if traded != self.client_id.is_some() {
             return invalid("a traded secret has a `client_id`, and no other does");
         }
@@ -280,14 +354,14 @@ impl Definition {
             shown_text("the client id", client_id, 1, 128)?;
         }
         // An invoice is fetched with the stored token and nothing else.
-        if self.invoices().is_some() && (traded || !self.headers.is_empty()) {
+        if self.has_invoices() && (traded || !self.headers.is_empty()) {
             return invalid("a traded secret and fixed headers are for lookups, not for invoices");
         }
         if self.headers.len() > 16 {
             return invalid("a definition states at most 16 headers");
         }
         for (name, value) in &self.headers {
-            if !own_header(name) || name == self.carried.header() {
+            if !own_header(name) || self.carried.as_ref().is_some_and(|c| c.header() == name) {
                 return invalid(format!("{name:?} is not a header a definition can state"));
             }
             shown_text("the header's value", value, 1, 128)?;
@@ -303,6 +377,9 @@ impl Definition {
     /// Every request the entry lists.
     fn uses(&self) -> Result<Vec<Use>, Invalid> {
         let mut uses = match self.invoices() {
+            // Every operation is this one request. Which two are signed is
+            // in `aws.rs`, and shown to the owner in words.
+            _ if self.aws.is_some() => vec![Use::new(Method::Post, "/", &[])?],
             Some(invoices) => Vec::from(invoices.uses()?),
             None => Vec::new(),
         };
@@ -323,7 +400,7 @@ impl Definition {
             origins: vec![self.origin.clone()],
             uses: self.uses()?,
             hops: self.hops.clone(),
-            carried: Some(self.carried.clone()),
+            carried: self.carried.clone(),
         })
     }
 
@@ -434,15 +511,6 @@ impl Invoices<'_> {
         }
     }
 
-    /// The month of the invoice a charge in `charged` pays for. `None`
-    /// for the first month there is, charged a month on.
-    pub fn invoiced(&self, charged: crate::fetch::Period) -> Option<crate::fetch::Period> {
-        match self.charged {
-            Charged::SameMonth => Some(charged),
-            Charged::NextMonth => charged.before(),
-        }
-    }
-
     /// The file request for one invoice, or `None` for an id that is not
     /// a plain path segment. An id is a vendor's text and goes into a
     /// path, so one with a slash, a dot-dot or a `%` is not used.
@@ -531,7 +599,7 @@ impl Definitions {
     /// entry whose definition is unreadable must not be treated as an
     /// entry with none.
     pub fn of(&self, handle: &Handle) -> Result<Option<&Definition>, Unreadable> {
-        if handle.kind() != Kind::ApiToken {
+        if !matches!(handle.kind(), Kind::ApiToken | Kind::SigningKey) {
             return Ok(None);
         }
         let file = format!("{}{SUFFIX}", handle.vendor());
@@ -1198,6 +1266,67 @@ pub(crate) mod tests {
         assert!(parts(|v| {
             v["carried"] = "header:x-acme-account".into();
             v.as_object_mut().unwrap().remove("client_id");
+        })
+        .is_err());
+    }
+
+    pub(crate) const SIGNS: &str = r#"{
+        "version": 1,
+        "vendor": "acme-aws",
+        "name": "Acme on AWS",
+        "origin": "https://invoicing.example.com",
+        "hops": ["*.files.example.com"],
+        "aws": {"account": "123456789012", "access_key_id": "AKIAEXAMPLE1234567"},
+        "descriptors": ["ACME*AWS"],
+        "charged": "next_month"
+    }"#;
+
+    fn signs(edit: impl FnOnce(&mut serde_json::Value)) -> Result<Definition, Invalid> {
+        let mut value: serde_json::Value = serde_json::from_str(SIGNS).unwrap();
+        edit(&mut value);
+        Definition::parse(&value.to_string())
+    }
+
+    #[test]
+    fn a_definition_that_signs_is_for_a_signing_key_and_one_request() {
+        let d = signs(|_| {}).unwrap();
+        assert!(d.has_invoices());
+        let entry = Entry::make(d.entry(None).unwrap(), EntryId([1; 16]), 5).unwrap();
+        assert_eq!(entry.handle.to_string(), "acme-aws/signing_key");
+        assert_eq!(entry.carried, None);
+        let uses: Vec<String> = entry.uses.iter().map(Use::to_string).collect();
+        assert_eq!(uses, ["POST /"]);
+        assert!(d.describes(&entry));
+        type Edit = fn(&mut serde_json::Value);
+        let refused: [(&str, Edit); 9] = [
+            ("a token as well", |v| v["carried"] = "bearer".into()),
+            ("a short account", |v| v["aws"]["account"] = "1234".into()),
+            ("a session's key", |v| {
+                v["aws"]["access_key_id"] = "ASIAEXAMPLE1234567".into()
+            }),
+            ("a line in the key's id", |v| {
+                v["aws"]["access_key_id"] = "AKIAEXAMPLE12345\n7".into()
+            }),
+            ("nowhere for its files", |v| {
+                v.as_object_mut().unwrap().remove("hops");
+            }),
+            ("no month it is charged in", |v| {
+                v.as_object_mut().unwrap().remove("charged");
+            }),
+            ("no name on a statement", |v| {
+                v.as_object_mut().unwrap().remove("descriptors");
+            }),
+            ("a lookup", |v| v["lookups"] = serde_json::json!(["GET /x"])),
+            ("a list of its own", |v| {
+                v["file"] = serde_json::json!({"path": "/v4/invoices/{id}"})
+            }),
+        ];
+        for (what, edit) in refused {
+            assert!(signs(edit).is_err(), "{what}");
+        }
+        // And a definition with neither is not one.
+        assert!(with(|v| {
+            v.as_object_mut().unwrap().remove("carried");
         })
         .is_err());
     }

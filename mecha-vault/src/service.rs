@@ -42,7 +42,7 @@ const IDLE: Duration = Duration::from_secs(30);
 pub struct Service {
     pub(crate) store: Arc<Mutex<Store>>,
     owner: u32,
-    now: fn() -> u64,
+    pub(crate) now: fn() -> u64,
     idle: Duration,
     /// Where the vendors' definitions are, and whose the directory and
     /// its files must be. `None` is a vault with no vendors.

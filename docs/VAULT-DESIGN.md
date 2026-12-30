@@ -208,7 +208,9 @@ Both report success or a typed refusal, and nothing else.
 second API vendor was read (§2). Some APIs take no header key: the request
 is signed with a secret, so the vault signs, with the fourth kind of
 entry (`signing_key`). That is attach by another code path: the signature
-goes on the request the entry lists and nothing comes back. And the answer
+goes on the request the entry lists and nothing comes back. (Built
+2026-12-29 for AWS's two invoice operations, `aws.rs`; `ARCHITECTURE.md`
+§The vault says how the key is bounded.) And the answer
 can be a link to the file on a different host, good for minutes, which the
 next rule covers.
 

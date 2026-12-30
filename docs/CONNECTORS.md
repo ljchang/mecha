@@ -84,7 +84,8 @@ connectors may differ in how they reach a service, and not in where a key is.
 - **If the vault cannot do a service's sign-in yet, teach the vault first.**
   The connector waits. It can carry a fixed token (`bearer`, or a header of
   the service's own) and trade an id and secret for a short-lived pass
-  (`traded:<path>`). It cannot sign requests yet.
+  (`traded:<path>`). It signs requests for AWS's invoices only: each
+  operation signed is named in the vault's code.
 - **How a connector asks.** The service gets a definition, a file root places
   and the owner approves, whose `lookups` list each read by path. The
   connector runs `mecha-vault lookup <vendor> <path>` and reads the status
