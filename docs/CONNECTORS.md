@@ -82,11 +82,12 @@ connectors may differ in how they reach a service, and not in where a key is.
   chat. The connector asks the vault to make a request and gets the answer;
   it never holds the key.
 - **If the vault cannot do a service's sign-in yet, teach the vault first.**
-  The connector waits. It can carry a fixed token (`bearer`, or a header of
-  the service's own) and trade an id and secret for a short-lived pass
-  (`traded:<path>`). It cannot sign requests yet.
-- A service that wants `Authorization: Token …` is `token` in its definition.
-  Give a path its last slash where the service's own has one: `/a/` and `/a`
+  The connector waits. It can carry a fixed token (`bearer`, `token` for a
+  service that wants `Authorization: Token …`, or a header of the service's
+  own) and trade an id and secret for a short-lived pass
+  (`traded:<path>`). It signs requests for AWS's invoices only: each
+  operation signed is named in the vault's code.
+- Give a path its last slash where the service's own has one: `/a/` and `/a`
   are two paths to the vault, and a redirect to the other spelling is a new
   request, checked against the listed paths like a first one.
 - **How a connector asks.** The service gets a definition, a file root places

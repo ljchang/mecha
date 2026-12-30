@@ -9,35 +9,37 @@ use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// With characters a form has to encode.
-const CANARY: &str = "canary+secret/7d&x=1";
+pub(crate) const CANARY: &str = "canary+secret/7d&x=1";
 const ENCODED: &str = "canary%2Bsecret%2F7d%26x%3D1";
 const OWNER: u32 = 4242;
 const LOCAL: std::net::IpAddr = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
 
 /// One request as the vendor saw it, whole.
 #[derive(Clone, Debug)]
-struct Seen {
+pub(crate) struct Seen {
     line: String,
-    text: String,
+    pub(crate) text: String,
 }
 
-struct Vendor {
-    port: u16,
+pub(crate) struct Vendor {
+    pub(crate) port: u16,
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl Vendor {
-    fn lines(&self) -> Vec<String> {
+    pub(crate) fn lines(&self) -> Vec<String> {
         let seen = self.seen.lock().unwrap();
         seen.iter().map(|s| s.line.clone()).collect()
     }
-    fn nth(&self, n: usize) -> String {
+    pub(crate) fn nth(&self, n: usize) -> String {
         self.seen.lock().unwrap()[n].text.clone()
     }
 }
 
 /// `reply` is given the request's text and how many came before it.
-async fn vendor(reply: impl Fn(&str, usize) -> (u16, String) + Send + Sync + 'static) -> Vendor {
+pub(crate) async fn vendor(
+    reply: impl Fn(&str, usize) -> (u16, String) + Send + Sync + 'static,
+) -> Vendor {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
@@ -117,7 +119,7 @@ async fn gives_a_pass(lasts: u64) -> Vendor {
     .await
 }
 
-fn written(of: &str, port: u16, edit: impl FnOnce(&mut serde_json::Value)) -> String {
+pub(crate) fn written(of: &str, port: u16, edit: impl FnOnce(&mut serde_json::Value)) -> String {
     let mut value: serde_json::Value = serde_json::from_str(of).unwrap();
     let host = value["origin"].as_str().unwrap().to_string();
     value["origin"] = format!("{host}:{port}").into();
@@ -135,7 +137,7 @@ fn place(dir: &Path, definition: &str) -> Definition {
     made
 }
 
-fn add(s: &Service, definition: &Definition, approved: bool) {
+pub(crate) fn add(s: &Service, definition: &Definition, approved: bool) {
     let request = Request::Add {
         entry: definition.entry(None).unwrap(),
         secret_len: CANARY.len(),
@@ -155,7 +157,7 @@ fn add(s: &Service, definition: &Definition, approved: bool) {
     }
 }
 
-fn service(tmp: &Path, definition: &str) -> (Service, Definition) {
+pub(crate) fn service(tmp: &Path, definition: &str) -> (Service, Definition) {
     let dir = tmp.join("vendors");
     let made = place(&dir, definition);
     let me = std::fs::metadata(&dir).unwrap().uid();
@@ -164,6 +166,8 @@ fn service(tmp: &Path, definition: &str) -> (Service, Definition) {
         ("parts.example.com", LOCAL),
         ("api.example.com", LOCAL),
         ("evil.example.net", LOCAL),
+        ("invoicing.example.com", LOCAL),
+        ("us.files.example.com", LOCAL),
     ]);
     let s = Service::new(store, OWNER)
         .unwrap()

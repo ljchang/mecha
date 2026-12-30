@@ -106,7 +106,8 @@ impl Site {
                             "list the link's exact host among the site's own addresses".into()
                         );
                     }
-                    // One slash may end it: the parser's own rule.
+                    // One slash may end it, by the parser's rule. It means
+                    // nothing here: matching a link trims it.
                     if path.len() <= 1
                         || path.len() > MAX_PATH
                         || path.contains('*')

@@ -333,6 +333,7 @@ impl From<NotFetched> for Response {
             // Not `NotSent`: it ran out of time after requests went out.
             NotFetched::TookTooLong => RefusalKind::TookTooLong,
             NotFetched::ListStatus(_)
+            | NotFetched::AwsRefused(_)
             | NotFetched::ListUnreadable(_)
             | NotFetched::ListNotReadWhole { .. }
             | NotFetched::TooMany { .. }

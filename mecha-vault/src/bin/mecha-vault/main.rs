@@ -559,6 +559,9 @@ fn entry_to_add(socket: &Path, stated: NewEntry) -> Result<(NewEntry, Option<Def
             let entry = definition
                 .entry(stated.username)
                 .map_err(|e| e.to_string())?;
+            if entry.handle != stated.handle {
+                return Err(format!("{vendor}'s key is added as {}", entry.handle));
+            }
             Ok((entry, Some(definition.clone())))
         }
         Ok(None) if stated.origins.is_empty() => Err(format!(
