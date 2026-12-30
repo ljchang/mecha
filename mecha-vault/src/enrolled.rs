@@ -106,11 +106,12 @@ impl Site {
                             "list the link's exact host among the site's own addresses".into()
                         );
                     }
-                    let prefix = path.strip_suffix('/').unwrap_or(path);
-                    if prefix.len() <= 1
+                    // One slash may end it, by the parser's rule. It means
+                    // nothing here: matching a link trims it.
+                    if path.len() <= 1
                         || path.len() > MAX_PATH
                         || path.contains('*')
-                        || crate::PathPattern::parse(prefix).is_err()
+                        || crate::PathPattern::parse(path).is_err()
                     {
                         return no("give a path like /sign/in, more than just /".into());
                     }
@@ -246,6 +247,7 @@ pub(crate) mod tests {
             code(11),
             link(own, "/"),
             link(own, "//"),
+            link(own, "/login//"),
             link(own, "/login/../"),
             link(own, "/login%2f"),
             link("other.example", "/x"),

@@ -285,6 +285,8 @@ stored_as_its_string!(HostPattern);
 pub enum Carried {
     /// `Authorization: Bearer <value>`.
     Bearer,
+    /// `Authorization: Token <value>`, as some APIs spell it.
+    Token,
     /// `<name>: <value>`, for an API with a header of its own.
     Header(String),
     /// An OAuth client secret. It is posted to this one path on the
@@ -328,6 +330,9 @@ impl Carried {
         if s == "bearer" {
             return Ok(Carried::Bearer);
         }
+        if s == "token" {
+            return Ok(Carried::Token);
+        }
         if let Some(path) = s.strip_prefix("traded:") {
             // One literal path: a sealed value has one place to go.
             let literal = path.len() > 1 && !path.contains('*');
@@ -342,8 +347,8 @@ impl Carried {
         let ok = own_header(name);
         if !ok {
             return invalid(format!(
-                "{s:?} is not how a token is carried: `bearer`, `header:<name>` in lowercase, or \
-                 `traded:<path>`"
+                "{s:?} is not how a token is carried: `bearer`, `token`, `header:<name>` in \
+                 lowercase, or `traded:<path>`"
             ));
         }
         Ok(Carried::Header(name.to_string()))
@@ -353,7 +358,7 @@ impl Carried {
     /// pass goes in.
     pub fn header(&self) -> &str {
         match self {
-            Carried::Bearer | Carried::Traded(_) => "authorization",
+            Carried::Bearer | Carried::Token | Carried::Traded(_) => "authorization",
             Carried::Header(name) => name,
         }
     }
@@ -362,6 +367,7 @@ impl Carried {
     pub fn prefix(&self) -> &'static str {
         match self {
             Carried::Bearer | Carried::Traded(_) => "Bearer ",
+            Carried::Token => "Token ",
             Carried::Header(_) => "",
         }
     }
@@ -371,6 +377,7 @@ impl fmt::Display for Carried {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Carried::Bearer => f.write_str("bearer"),
+            Carried::Token => f.write_str("token"),
             Carried::Header(name) => write!(f, "header:{name}"),
             Carried::Traded(path) => write!(f, "traded:{path}"),
         }
@@ -440,15 +447,21 @@ fn plain(b: u8) -> bool {
 }
 
 /// Splits a path into segments under the one rule both a pattern and a
-/// request are read by. `None` for anything else: no leading slash, an
-/// empty segment (`//`, a trailing slash), `.` or `..`, or a character
-/// outside [`plain`].
+/// request are read by. One slash may end a path, as some APIs' do, and is
+/// then an empty last segment: `/a/` and `/a` are two paths. `None` for
+/// anything else: no leading slash, an empty segment before the end
+/// (`//`), `.` or `..`, or a character outside [`plain`].
 fn segments(path: &str) -> Option<Vec<&str>> {
     let rest = path.strip_prefix('/')?;
     if rest.is_empty() {
         return Some(Vec::new());
     }
-    rest.split('/')
+    let (rest, ends) = match rest.strip_suffix('/') {
+        Some(rest) => (rest, Some("")),
+        None => (rest, None),
+    };
+    let mut found: Vec<&str> = rest
+        .split('/')
         .map(|seg| {
             let ok = !seg.is_empty()
                 && seg != "."
@@ -456,7 +469,9 @@ fn segments(path: &str) -> Option<Vec<&str>> {
                 && (seg == "*" || seg.bytes().all(plain));
             ok.then_some(seg)
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    found.extend(ends);
+    Some(found)
 }
 
 /// A path an entry lists. A segment is literal, or `*` for any one
@@ -484,7 +499,7 @@ impl PathPattern {
                 .zip(&got)
                 // A request's own `*` is not a wildcard; it is a segment
                 // no literal equals, and it matches only a pattern's `*`.
-                .all(|(w, g)| *w == "*" || w == g)
+                .all(|(w, g)| w == g || (*w == "*" && !g.is_empty()))
     }
 }
 
@@ -957,6 +972,12 @@ mod tests {
             (bearer.header(), bearer.prefix()),
             ("authorization", "Bearer ")
         );
+        let token = Carried::parse("token").unwrap();
+        assert_eq!(
+            (token.header(), token.prefix()),
+            ("authorization", "Token ")
+        );
+        assert_eq!(token.to_string(), "token");
         let own = Carried::parse("header:x-api-key").unwrap();
         assert_eq!((own.header(), own.prefix()), ("x-api-key", ""));
         assert_eq!(own.to_string(), "header:x-api-key");
@@ -964,6 +985,7 @@ mod tests {
         // is not one a token rides in, and a name has one spelling.
         for bad in [
             "Bearer",
+            "Token",
             "basic",
             "header:",
             "header:X-Api-Key",
@@ -1006,11 +1028,22 @@ mod tests {
         let literal = PathPattern::parse("/v2/invoices/latest").unwrap();
         assert!(!literal.matches("/v2/invoices/*"));
         assert!(PathPattern::parse("/").unwrap().matches("/"));
+        // A slash at the end is part of the path, in both, and `*` is
+        // never nothing.
+        let ends = PathPattern::parse("/v2/*/cost/").unwrap();
+        assert_eq!(ends.to_string(), "/v2/*/cost/");
+        assert!(ends.matches("/v2/a/cost/"));
+        for other in ["/v2/a/cost", "/v2/a/cost//", "/v2//cost/", "/v2/a/cost/x"] {
+            assert!(!ends.matches(other), "{other}");
+        }
+        assert!(!PathPattern::parse("/v2/*").unwrap().matches("/v2/"));
+        assert!(!PathPattern::parse("/").unwrap().matches("//"));
 
         for bad in [
             "",
             "v2",
-            "/v2/",
+            "//",
+            "/v2//",
             "/v2//x",
             "/v2/..",
             "/v2/a*",

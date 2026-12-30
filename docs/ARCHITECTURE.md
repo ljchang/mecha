@@ -4475,7 +4475,8 @@ understand.** An origin is `https` to a host by name, never an address:
 the vault is to resolve a name itself and vet each answer
 (`mecha-netguard`), and an entry naming an address would skip that. A
 path is plain segments with `*` for any one, with no `%`, since an
-encoded slash is a second spelling of a path. Each type is stored as the
+encoded slash is a second spelling of a path. One slash may end it and is
+part of it: `/a/` and `/a` are two paths, and `*` is never nothing. Each type is stored as the
 string it was parsed from and loads through the same parser, and every
 struct denies unknown fields. A file this build cannot read (a later
 version, a kind it does not know, a copy under another name, a link) is
@@ -4490,7 +4491,7 @@ silence.
 **A token goes on a request to its entry's one host, and the caller
 never names a host** (`attach.rs`). The caller gives a method and a path;
 where the request goes, which requests it may be, and how the token is
-carried (`Carried`: `Authorization: Bearer`, or a header the entry names)
+carried (`Carried`: `Authorization: Bearer` or `Token`, or a header the entry names)
 are the entry's, fixed when it was made and inside what the owner
 approved. A header that decides where a request goes or how it is framed
 (`host`, `cookie`, `content-length`, anything `proxy-`) is not one an
